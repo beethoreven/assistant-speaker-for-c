@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- 檔名和路徑只用英文：hook 由 Git Bash 執行；看得到的名稱在 AssemblyTitle -->
+    <AssemblyName>assistant-arthur-desktop</AssemblyName>
+    <AssemblyTitle>助教阿蛇</AssemblyTitle>
+    <Product>助教阿蛇</Product>
+    <StartupObject>AssistantArthurDesktop.Program</StartupObject>
+    <UseWPF>true</UseWPF>
+    <!-- 只借用右下角通知區的圖示，WPF 沒有內建 -->
+    <UseWindowsForms>true</UseWindowsForms>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>icon.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- WFO 是給 Windows Forms 程式的建議（DPI 設定的寫法、屬性不要每次回傳新的），這是 WPF 程式，不適用 -->
+    <NoWarn>$(NoWarn);WFO0003;WFO2000</NoWarn>
+    <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- .NET 跟程式放在一起（dotnet 資料夾），使用者不用另外裝。開發時用電腦裡的 -->
+    <AppHostDotNetSearch Condition="'$(Bundled)' == 'true'">AppRelative</AppHostDotNetSearch>
+    <AppHostRelativeDotNet Condition="'$(Bundled)' == 'true'">dotnet</AppHostRelativeDotNet>
+    <!-- 每個對話會常駐一支 -bridge，記憶體用越少越好 -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="System.Windows" />
+    <Using Include="System.Windows.Controls" />
+    <Using Include="System.Windows.Media" />
+    <InternalsVisibleTo Include="Tests" />
+    <Resource Include="icon.ico" />
+    <EmbeddedResource Include="../../assets/expressions.json" LogicalName="expressions.json" />
+    <!-- 人物引擎由 scripts/bundle-windows.sh 下載。沒有它也能編譯，只是人物出不來 -->
+    <None Include="../../dist/p2lrt-sdk-*/lib/p2l_runtime.dll" Link="p2l_runtime.dll" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+</Project>

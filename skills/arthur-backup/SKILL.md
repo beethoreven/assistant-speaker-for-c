@@ -1,0 +1,21 @@
+---
+name: arthur-backup
+description: 手動備份：/arthur-backup global 備份全域設定；/arthur-backup 專案名稱… 備份一個或多個專案的 CLAUDE.md 與專案層級 skill，可以混著一次帶，例如 /arthur-backup global my-project other-project。使用者輸入 /arthur-backup，或說「現在備份全域設定」「備份這個專案」「把某某專案備份起來」時使用。
+---
+
+# 手動備份
+
+用 Bash 執行這個 skill 資料夾裡的 `backupctl manual`，把使用者給的參數原樣接在後面：
+
+| 使用者的意思 | 指令 |
+|---|---|
+| `/arthur-backup global`、「現在備份全域設定」 | `backupctl manual global` |
+| `/arthur-backup my-project other-project` | `backupctl manual my-project other-project` |
+| `/arthur-backup global my-project` | `backupctl manual global my-project` |
+| 「備份這個專案」（沒說名稱） | 用目前專案資料夾的名稱，例如 `backupctl manual my-project` |
+| `/arthur-backup`（沒帶參數） | 不要猜，問使用者要備份 global 還是哪些專案 |
+
+- 專案名稱用 Codebase 資料夾（Mac：`~/Codebase`，Windows：`I:\Codebase`）底下的資料夾全名；使用者講縮寫或對不到時，先問清楚，不要自己猜。
+- 全域備份放在 assistant-arthur repo 的 `global_backup/<平台>/`，專案備份放在 `project_backup/<平台>/<專案名稱>/`（平台是 mac 或 windows，兩台各自存、互不覆蓋），有變更才提交並推上 GitHub。
+- 手動備份不受總開關影響；總開關只管每天中午的自動備份。
+- 執行完照輸出逐項回報：成功、沒有變更、找不到專案、推送失敗。有檔案因為疑似祕密或本機資訊沒備份時，把檔名列給使用者。

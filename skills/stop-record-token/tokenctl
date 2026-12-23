@@ -1,0 +1,3 @@
+#!/bin/bash
+# 轉呼叫 ../start-record-token/tokenctl（不用符號連結：Windows 的 git 不建）。
+exec "$(dirname "$(realpath "$0")")/../start-record-token/tokenctl" "$@"

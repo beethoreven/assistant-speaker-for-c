@@ -1,0 +1,137 @@
+"""總開關與 /arthur 控制台。"""
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from assistant_arthur import arthurctl, backup, features, install, state
+
+ROOT = Path(__file__).resolve().parent.parent
+ENGLISH = (
+    "I found the Stop hook documentation. The hook receives last_assistant_message "
+    "and stop_hook_active, and it can block stopping by printing a JSON object with "
+    "decision set to block. Multiple hooks run in parallel and the default timeout "
+    "is six hundred seconds."
+)
+
+
+@pytest.fixture(autouse=True)
+def isolated(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+
+def test_defaults_existing_on_new_off():
+    assert features.enabled("langcheck") and features.enabled("handoff") and features.enabled("speak")
+    assert not features.enabled("step_announce")
+
+
+def test_toggle_by_chinese_name(capsys):
+    assert arthurctl.main(["off", "語言檢查"]) == 0
+    assert not features.enabled("langcheck")
+    assert arthurctl.main(["on", "念步驟名稱"]) == 0
+    assert features.enabled("step_announce")
+    assert arthurctl.main(["off", "不存在"]) == 1
+
+
+def test_child_needs_parent(capsys):
+    features.set_enabled("speak", False)
+    assert arthurctl.main(["on", "念步驟名稱"]) == 1
+    assert "朗讀" in capsys.readouterr().out and not features.switched_on("step_announce")
+    features.set_enabled("step_announce", True)
+    assert not features.enabled("step_announce")
+    arthurctl.main(["list"])
+    assert "「朗讀」關著，鎖定為關" in capsys.readouterr().out
+
+
+def test_all_off_and_on():
+    features.set_all(False)
+    assert not any(features.enabled(f.key) for f in features.FEATURES)
+    features.set_all(True)
+    assert all(features.enabled(f.key) for f in features.FEATURES if "avatar" not in (f.key, f.parent))  # 人物看 App 有沒有開著
+
+
+@pytest.fixture
+def linked(tmp_path, monkeypatch):
+    """這台裝的就是這一份程式。回傳 ~/.claude/skills 裡有哪些。"""
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    (state.state_dir() / "installed.json").write_text(json.dumps({"program": str(state.REPO), "build": ""}), encoding="utf-8")
+    install.link_skills(Path.home())
+    return lambda: {p.name for p in (Path.home() / ".claude" / "skills").iterdir()}
+
+
+def test_skills_come_and_go_with_their_switch(linked):
+    everything = linked()
+    assert everything == {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
+    features.set_enabled("handoff", False)
+    assert everything - linked() == {"handoff", "work-journal"}
+    mine = Path.home() / ".claude" / "skills" / "handoff"
+    mine.mkdir()  # 使用者自己放的同名 skill 不動
+    features.set_all(False)
+    assert linked() == {"arthur", "speak", "handoff"} and mine.is_dir()
+    mine.rmdir()
+    features.set_all(True)
+    assert linked() == everything
+
+
+def test_another_copy_of_the_program_leaves_the_skills_alone(linked):
+    (state.state_dir() / "installed.json").write_text(json.dumps({"program": "/somewhere/else", "build": ""}), encoding="utf-8")
+    before = linked()
+    features.set_all(False)
+    assert linked() == before
+
+
+def test_backup_needs_a_place_first(monkeypatch, capsys):
+    monkeypatch.setattr(backup, "origin", lambda: "")
+    features.set_enabled("backup", False)
+    assert arthurctl.main(["on", "備份"]) == 1 and "GitHub" in capsys.readouterr().out
+    assert not features.enabled("backup") and features.locked_by("global_backup").key == "backup"
+    monkeypatch.setattr(backup, "origin", lambda: "https://example.com/x.git")
+    assert arthurctl.main(["on", "備份"]) == 0 and features.enabled("backup")
+
+
+def test_corrupt_file_falls_back_to_defaults():
+    (state.state_dir() / "features.json").write_text("{壞掉", encoding="utf-8")
+    assert features.enabled("langcheck") and not features.enabled("step_announce")
+
+
+def test_list_shows_last_run(capsys):
+    features.mark_run("handoff")
+    arthurctl.main(["list"])
+    out = capsys.readouterr().out
+    assert "【開】交接紀錄" in out and "還沒跑過" in out and out.count("    上次執行：") == len(features.FEATURES) and "/handoff、/work-journal（跟著這個開關）" in out and "- /speak：" in out and "- /handoff：" not in out
+
+
+def _stop(payload, tmp_path):
+    import os
+
+    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
+    env.pop("ASSISTANT_ARTHUR_LANGCHECK", None)
+    return subprocess.run(
+        [sys.executable, str(ROOT / "hooks" / "stop_hook.py")],
+        input=json.dumps(payload), capture_output=True, text=True, env=env,
+    )
+
+
+def test_stop_hook_respects_langcheck_switch(tmp_path):
+    payload = {"session_id": "s1", "last_assistant_message": ENGLISH, "stop_hook_active": False}
+    assert "block" in _stop(payload, tmp_path).stdout
+    features.set_enabled("langcheck", False)
+    assert _stop(payload, tmp_path).stdout == ""
+
+
+def test_prompt_hook_silent_when_speak_switch_off(tmp_path):
+    import os
+
+    state.set_speak_mode("s1", "on")
+    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
+    run = lambda: subprocess.run(
+        [sys.executable, str(ROOT / "hooks" / "prompt_hook.py")],
+        input=json.dumps({"session_id": "s1"}), capture_output=True, text=True, env=env,
+    ).stdout
+    assert "我做了什麼" in json.loads(run())["hookSpecificOutput"]["additionalContext"]
+    features.set_enabled("speak", False)
+    assert run() == ""

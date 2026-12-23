@@ -1,0 +1,324 @@
+; 助教阿蛇的 Windows 安裝程式（Inno Setup 7）。由 package-windows.sh 編譯：要裝的東西它會先放進 Stage，精靈的圖放在 Art。
+; 只裝給目前的使用者，不需要系統管理員。設定、紀錄和金鑰都不在安裝資料夾裡，更新和移除都不會動到。
+
+#define Name "助教阿蛇"
+#define Id "assistant-arthur-desktop"
+#define Exe Id + ".exe"
+
+[Setup]
+; assistant_arthur/avatar.py 靠 AppId 找到裝在哪裡
+AppId={#Id}
+AppName={#Name}
+AppVersion={#Version}
+AppVerName={#Name} {#Version}
+VersionInfoVersion={#Version}
+VersionInfoDescription={#Name}安裝程式
+MinVersion=10.0.17763
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+PrivilegesRequired=lowest
+; 放在家目錄底下、不放 AppData：hook 由 Claude 執行裡面的 Python，有些防毒會攔下從 AppData 執行的程式
+DefaultDirName={%USERPROFILE}\.local\share\assistant-arthur
+DisableDirPage=auto
+DirExistsWarning=no
+DisableProgramGroupPage=yes
+DisableReadyPage=yes
+Compression=lzma2/max
+SolidCompression=yes
+SetupIconFile=..\desktop\windows\app\icon.ico
+UninstallDisplayName={#Name}
+UninstallDisplayIcon={app}\{#Exe}
+; 更新時由下面的 PrepareToInstall 請它們自己結束
+CloseApplications=no
+; 預設會擋掉一般使用者建立的資料夾連結，連從這裡打開的 App 也一起擋；skill 和外掛就是用這種連結掛到 Claude Code 的
+RedirectionGuard=no
+; 外觀跟 App 的「柔光」一樣，不用系統預設的樣子。位置在下面的 InitializeWizard 排
+WizardStyle=modern windows11 hidebevels
+WizardBackColor=#F1F4FE
+WizardBackImageFile={#Art}\back-*.png
+WizardImageFile=
+WizardSmallImageFile=
+
+[Languages]
+Name: "zh"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
+
+[Messages]
+zh.WizardSelectDir=要裝在哪裡？
+zh.SelectDirDesc=用預設的位置就可以，C 槽快滿再換到別的磁碟。
+zh.DiskSpaceMBLabel=需要 [mb] MB 的空間。
+zh.WizardReady=更新到 {#Version}
+zh.ReadyLabel1=開著的話會先關掉，更新完再打開。
+zh.ReadyLabel2b=人物、設定和紀錄都不會動到。
+zh.WizardPreparing=準備安裝
+zh.PreparingDesc=正在關掉執行中的程式。
+zh.WizardInstalling=正在安裝
+zh.InstallingLabel=大約要一分鐘。
+zh.StatusExtractFiles=正在放好檔案…
+zh.CannotContinue=按「取消」離開，再執行一次安裝檔。
+zh.ExitSetupMessage=還沒裝好，現在要離開嗎？
+zh.WizardUninstalling=正在移除
+zh.UninstallStatusLabel=大約要半分鐘。
+zh.UninstalledAll=%1移除好了。
+zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定和紀錄會留在這台電腦上，之後重裝可以接著用。
+
+[InstallDelete]
+; 整個換新，新版已經不用的檔案才不會留著。backend 要最後刪：Upgrading 每一行都重新判斷，要看 backend 裡的檔案
+Type: filesandordirs; Name: "{app}\dotnet"; Check: Upgrading
+Type: filesandordirs; Name: "{app}\mod"; Check: Upgrading
+Type: filesandordirs; Name: "{app}\backend"; Check: Upgrading
+
+[Files]
+Source: "{#Art}\*.png"; Excludes: "back-*"; Flags: dontcopy
+Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
+
+[Icons]
+Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}"
+
+[Run]
+Filename: "{app}\{#Exe}"; Description: "打開{#Name}"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+Filename: "{app}\backend\.venv\Scripts\python.exe"; Parameters: "-m assistant_arthur.app_setup uninstall"; WorkingDir: "{app}\backend"; Flags: runhidden; RunOnceId: "take-down"
+Filename: "{app}\{#Exe}"; Parameters: "--exit"; Flags: runhidden; RunOnceId: "exit"
+
+[UninstallDelete]
+; 執行時 Python 可能多寫了幾個快取檔
+Type: filesandordirs; Name: "{app}\backend"
+Type: dirifempty; Name: "{app}"
+
+[Code]
+const
+  Edge = 232; // 右邊內容的左緣和寬度
+  Wide = 332;
+
+var
+  Go, Stop, Browse: TBitmapButton;
+  Track, Filled: TBitmapImage; // 進度條：底和已經完成的部分
+  Replacing: Boolean;
+
+{ ---- 裝在哪裡、換掉舊的 ---- }
+
+{ 這裡裝著舊的。不能只看 App 的執行檔：它可能被防毒收走了，重裝就是為了修好它，照樣要先停掉背景服務、清掉舊檔。 }
+function Ours(Folder: String): Boolean;
+begin
+  Folder := AddBackslash(Folder);
+  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\build.json');
+end;
+
+function Upgrading: Boolean;
+begin
+  Result := Ours(ExpandConstant('{app}'));
+end;
+
+function Occupied(Folder: String): Boolean;
+var
+  Item: TFindRec;
+begin
+  Result := False;
+  if not FindFirst(AddBackslash(Folder) + '*', Item) then Exit;
+  try
+    repeat
+      Result := (Item.Name <> '.') and (Item.Name <> '..');
+    until Result or not FindNext(Item);
+  finally
+    FindClose(Item);
+  end;
+end;
+
+function NextButtonClick(Page: Integer): Boolean;
+begin
+  Result := True;
+  if (Page <> wpSelectDir) or Ours(WizardDirValue) then Exit;
+  if Occupied(WizardDirValue) then
+  begin
+    // 移除時會刪掉這裡面的資料夾，不能跟別的東西混在一起
+    SuppressibleMsgBox('這個資料夾裡已經有別的東西了，請選一個空的資料夾。', mbError, MB_OK, IDOK);
+    Result := False;
+  end
+  else if Pos(Lowercase(ExpandConstant('{localappdata}')), Lowercase(WizardDirValue)) = 1 then
+    Result := SuppressibleMsgBox('不建議裝在 AppData 裡：有些防毒軟體會攔下 Claude 從那裡執行的程式，嚴重時會讓電腦當機。' + #13#10#13#10 + '還是要裝在這裡嗎？',
+      mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Folder: String;
+  Code: Integer;
+begin
+  Result := '';
+  Replacing := Upgrading;
+  if not Replacing then Exit;
+  // 執行中的檔案換不掉：先停背景服務，再請 App 和每個對話連著的那支結束
+  Folder := ExpandConstant('{app}');
+  Exec(Folder + '\backend\.venv\Scripts\python.exe', '-m assistant_arthur.app_setup stop', Folder + '\backend', SW_HIDE, ewWaitUntilTerminated, Code);
+  // 1 才是還在執行（Link.Exit）。別的代碼是檔案壞了、跑不起來，照樣要裝，不然就沒辦法靠重裝修好
+  if Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 1) then
+    Result := '{#Name}還在執行，沒辦法更新。請在螢幕右下角的圖示按右鍵、選「結束」。';
+end;
+
+{ ---- 外觀：左邊是背景圖裡的色塊，內容排在右邊。數字是 100% 縮放時的點數 ---- }
+
+{ 圖片按鈕按下去，等於按原本那一顆：原本的移到看不見的地方，Enter 和 Esc 照樣有用。 }
+procedure Press(Sender: TObject);
+var
+  Button: TNewButton;
+begin
+  if Sender = Go then Button := WizardForm.NextButton
+  else if Sender = Stop then Button := WizardForm.CancelButton
+  else Button := WizardForm.DirBrowseButton;
+  if Button.Enabled then Button.OnClick(Button);
+end;
+
+{ 把適合這台縮放比例的圖解出來，回傳路徑。 }
+function Picture(Name: String): String;
+var
+  Zoom: Integer;
+  Size: String;
+begin
+  Zoom := ScaleY(100);
+  if Zoom < 113 then Size := '100'
+  else if Zoom < 138 then Size := '125'
+  else if Zoom < 175 then Size := '150'
+  else if Zoom < 225 then Size := '200'
+  else Size := '250';
+  Name := Name + '-' + Size + '.png';
+  Result := ExpandConstant('{tmp}\') + Name;
+  if not FileExists(Result) then ExtractTemporaryFile(Name);
+end;
+
+procedure Paint(Button: TBitmapButton; Name, Caption: String);
+begin
+  Button.PngImage.LoadFromFile(Picture(Name));
+  Button.Caption := Caption;
+end;
+
+function Pill(Place: TWinControl; Name, Caption: String; Size: Integer): TBitmapButton;
+begin
+  Result := TBitmapButton.Create(WizardForm);
+  Result.Stretch := True;
+  Result.Width := ScaleX(Size);
+  Result.Height := ScaleY(36);
+  Result.Cursor := crHand;
+  Result.OnClick := @Press;
+  Result.Parent := Place;
+  Paint(Result, Name, Caption);
+end;
+
+function Bar(Name: String; Size: Integer): TBitmapImage;
+begin
+  Result := TBitmapImage.Create(WizardForm);
+  Result.Stretch := True;
+  Result.PngImage.LoadFromFile(Picture(Name));
+  Result.SetBounds(0, ScaleY(46), ScaleX(Size), ScaleY(10));
+  Result.Parent := WizardForm.InstallingPage;
+end;
+
+procedure CurInstallProgressChanged(Now, All: Integer);
+var
+  Size: Integer;
+begin
+  if All <= 0 then Exit;
+  Size := Filled.Height + (Track.Width - Filled.Height) * Now div All;
+  if Size <> Filled.Width then Filled.Width := Size;
+end;
+
+procedure Title(Text: TNewStaticText; Left, Top: Integer);
+begin
+  Text.AutoSize := True;
+  Text.Font.Size := 17;
+  Text.Font.Style := [fsBold];
+  Text.Left := ScaleX(Left);
+  Text.Top := ScaleY(Top);
+end;
+
+procedure Line(Text: TNewStaticText; Left, Top: Integer);
+begin
+  Text.Font.Size := 10;
+  Text.SetBounds(ScaleX(Left), ScaleY(Top), ScaleX(Wide), ScaleY(20));
+end;
+
+procedure InitializeWizard;
+begin
+  with WizardForm do
+  begin
+    MainPanel.SetBounds(ScaleX(200), 0, ClientWidth - ScaleX(200), ScaleY(104));
+    Title(PageNameLabel, Edge - 200, 40);
+    Line(PageDescriptionLabel, Edge - 200, 80);
+    InnerNotebook.SetBounds(ScaleX(Edge), ScaleY(106), ScaleX(Wide), ScaleY(236));
+
+    SelectDirBitmapImage.Hide;
+    SelectDirLabel.Hide;
+    SelectDirBrowseLabel.Hide;
+    DirEdit.Font.Size := 10;
+    DirEdit.SetBounds(0, ScaleY(18), ScaleX(Wide), DirEdit.Height);
+    Browse := Pill(SelectDirPage, 'browse', '換位置', 84);
+    Browse.Left := ScaleX(Wide - 84);
+    Browse.Top := DirEdit.Top + DirEdit.Height + ScaleY(12);
+    Line(DiskSpaceLabel, 0, 0);
+    DiskSpaceLabel.Width := Browse.Left;
+    DiskSpaceLabel.Top := Browse.Top + (Browse.Height - DiskSpaceLabel.Height) div 2;
+
+    Line(ReadyLabel, 0, 0);
+    ReadyMemo.Hide;
+
+    Line(StatusLabel, 0, 16);
+    FilenameLabel.Hide;
+    ProgressGauge.Hide;
+    Track := Bar('track', Wide);
+    Filled := Bar('filled', 10);
+
+    Title(FinishedHeadingLabel, Edge, 40);
+    RunList.Font.Size := 10;
+
+    Go := Pill(WizardForm, 'install', '安裝', 104);
+    Go.Left := ScaleX(Edge + Wide - 104);
+    Go.Top := ClientHeight - ScaleY(32) - Go.Height;
+    Stop := Pill(WizardForm, 'cancel', '取消', 84);
+    Stop.Top := Go.Top;
+    BackButton.Left := ScaleX(Edge);
+    BackButton.Top := Go.Top + (Go.Height - BackButton.Height) div 2;
+    NextButton.Left := -ScaleX(2000);
+    CancelButton.Left := -ScaleX(2000);
+    DirBrowseButton.Left := -ScaleX(2000);
+  end;
+end;
+
+procedure InitializeUninstallProgressForm;
+begin
+  with UninstallProgressForm do
+  begin
+    ClientHeight := ScaleY(200);
+    MainPanel.SetBounds(0, 0, ClientWidth, ScaleY(104));
+    Title(PageNameLabel, 40, 40);
+    Line(PageDescriptionLabel, 40, 80);
+    InnerNotebook.SetBounds(ScaleX(40), ScaleY(106), ClientWidth - ScaleX(80), ScaleY(60));
+    StatusLabel.Hide;
+    ProgressBar.SetBounds(0, ScaleY(20), InnerNotebook.Width, ScaleY(12));
+    CancelButton.Hide;
+  end;
+end;
+
+procedure CurPageChanged(Page: Integer);
+begin
+  Go.Visible := WizardForm.NextButton.Visible and WizardForm.NextButton.Enabled; // 準備時出錯，只能取消
+  Stop.Visible := WizardForm.CancelButton.Visible;
+  Stop.Left := ScaleX(Edge + Wide) - Stop.Width;
+  if Go.Visible then Stop.Left := Go.Left - ScaleX(10) - Stop.Width;
+  case Page of
+    wpSelectDir: WizardForm.ActiveControl := WizardForm.NextButton; // 不然會停在路徑欄，把整段路徑反白
+    wpReady: Paint(Go, 'update', '更新');
+    wpFinished:
+    begin
+      Paint(Go, 'finish', '完成');
+      // 換到這一頁時它會自己重排，所以字和位置都在這裡才設
+      with WizardForm do
+      begin
+        FinishedHeadingLabel.Caption := '裝好了';
+        FinishedLabel.Caption := '打開之後會帶你做第一次設定。';
+        if Replacing then FinishedLabel.Caption := '已經更新到 {#Version}。';
+        Line(FinishedLabel, Edge, 80);
+        RunList.SetBounds(ScaleX(Edge - 4), ScaleY(114), ScaleX(Wide), ScaleY(40));
+      end;
+    end;
+  end;
+end;

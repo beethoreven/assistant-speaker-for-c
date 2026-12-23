@@ -1,0 +1,141 @@
+// 角色的個性與聲音。改了馬上存，桌面上的人物會跟著變。
+import AppKit
+import SwiftUI
+
+struct CharacterEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @State var character: Persona
+    @State private var app = App.shared
+    @State private var service = Service.shared
+    @State private var asking = false
+    @State private var note = ""
+    @State private var removing = false
+    @State private var saving: Task<Void, Never>?
+
+    private var faces: [String] { app.state.avatars.first { $0.id == character.id }?.faces ?? [] }
+    private var current: Bool { app.state.avatar == character.id }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 16) {
+                    Card {
+                        HStack(spacing: 14) {
+                            Portrait(path: character.portrait, size: 64)
+                            VStack(alignment: .leading, spacing: 5) {
+                                Text("名字").font(.caption).foregroundStyle(Look.shared.theme.muted)
+                                TextField("名字", text: $character.name).field()
+                            }
+                        }
+                        if !current {
+                            LabeledContent("換成這個角色，才看得到調整的效果") { Button("換成\(character.name)") { app.send("avatar", ["id": character.id]) }.buttonStyle(.main) }
+                        }
+                    }
+                    Card("個性") {
+                        TextField("用一句話描述，例如：很冷淡，從來不笑，但其實很關心人", text: $character.description, axis: .vertical).lineLimit(2...5).field()
+                        HStack {
+                            Button("請 Claude 照描述調整") { tune() }.disabled(asking || character.description.trimmingCharacters(in: .whitespaces).isEmpty)
+                            if asking { ProgressView().controlSize(.small) }
+                            Text(note).font(.callout).foregroundStyle(Look.shared.theme.muted)
+                        }
+                        slider("笑的程度", "不會笑", "愛笑", $character.style.smile, 0...1)
+                        slider("表情的幅度", "冷淡", "誇張", $character.style.energy, 0.3...1.5)
+                        slider("眼睛", "慵懶", "有精神", $character.style.eyes, 0.5...1.2)
+                        slider("嘴角", "往下", "往上", $character.style.mouth, -0.8...0.6)
+                        if character.style != Persona.Style() { Button("恢復預設") { character.style = Persona.Style() } }
+                    }
+                    Card("表情", note: "按表情的名字，人物會做出它原本的樣子給你看。覺得不適合這個角色，右邊可以改成別的，隨時能改回原本的。") {
+                        ForEach(faces, id: \.self) { face in
+                            HStack {
+                                Button { app.send("face", ["name": face]) } label: { Label(face, systemImage: "play.fill") }.disabled(!current)
+                                Spacer()
+                                if face != "平常" {
+                                    Picker("\(face)改成", selection: Binding(get: { character.replace[face] ?? face }, set: { character.replace[face] = $0 == face ? nil : $0 })) {
+                                        Text("做「\(face)」（原本的）").tag(face)
+                                        Divider()
+                                        ForEach(faces.filter { $0 != face }, id: \.self) { Text("改成「\($0)」").tag($0) }
+                                    }
+                                    .labelsHidden().fixedSize()
+                                }
+                            }
+                        }
+                    }
+                    if let speech = service.state?.speech {
+                        Card("聲音", note: "換成這個角色時，會自動換成這個聲音。") {
+                            LabeledContent("配的聲音") {
+                                Picker("聲音", selection: $character.voice) {
+                                    if !speech.voices.contains(where: { $0.id == character.voice }) { Text("還沒配，用目前選的").tag(character.voice) }
+                                    ForEach(speech.voices) { Text("\($0.name)（\($0.note)）").tag($0.id) }
+                                }
+                                .labelsHidden().fixedSize()
+                                Button("試聽") { Task { do { try await service.preview(character.voice) } catch { note = error.localizedDescription } } }.disabled(character.voice.isEmpty)
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            Divider()
+            HStack {
+                Button("刪除這個角色…", role: .destructive) { removing = true }
+                Spacer()
+                Button("完成") { dismiss() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
+            }
+            .padding(14)
+        }
+        .frame(width: 600, height: 680)
+        .themed()
+        .onChange(of: character) { save() }
+        .onDisappear { Task { await Modeling.shared.refresh() } }
+        .confirmationDialog("刪除「\(character.name)」？", isPresented: $removing) {
+            Button("移到垃圾桶", role: .destructive) { remove() }
+        } message: { Text("角色檔和調好的個性會移到垃圾桶，後悔了可以從垃圾桶放回去。") }
+    }
+
+    private func slider(_ name: String, _ low: String, _ high: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        LabeledContent(name) {
+            Slider(value: value, in: range) { EmptyView() } minimumValueLabel: { Text(low).font(.caption).foregroundStyle(Look.shared.theme.muted) }
+                maximumValueLabel: { Text(high).font(.caption).foregroundStyle(Look.shared.theme.muted) }.frame(width: 330)
+        }
+    }
+
+    /// 拉桿會連續變動，停下來一下再存。
+    private func save() {
+        saving?.cancel()
+        let now = character
+        saving = Task {
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            do {
+                try await service.post("/api/characters/save", ["id": now.id, "name": now.name, "description": now.description, "style": now.style.fields,
+                                                                "replace": now.replace, "voice": now.voice])
+            } catch { note = error.localizedDescription }
+        }
+    }
+
+    private func tune() {
+        struct Answer: Decodable { let style: Persona.Style; let replace: [String: String]; let summary: String }
+        asking = true
+        note = ""
+        Task {
+            do {
+                let data = try await service.post("/api/characters/tune", ["description": character.description, "faces": faces])
+                let answer = try JSONDecoder().decode(Answer.self, from: data)
+                character.style = answer.style
+                character.replace = answer.replace
+                note = answer.summary
+            } catch { note = error.localizedDescription }
+            asking = false
+        }
+    }
+
+    private func remove() {
+        saving?.cancel()
+        let base = ProcessInfo.processInfo.environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.local/state"
+        do {
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: base).appendingPathComponent("assistant-arthur/avatars/\(character.id)"), resultingItemURL: nil)
+            app.send("reload")
+            dismiss()
+        } catch { note = "刪不掉：\(error.localizedDescription)" }
+    }
+}

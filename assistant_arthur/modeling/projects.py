@@ -1,0 +1,285 @@
+"""建模的流程。使用者只做兩件事：給參考圖、把 ChatGPT 生好的圖放回來；其他由背景執行緒一路做完。
+
+每個角色一個資料夾（狀態資料夾的 modeling/<代號>/），進度寫在 project.json。儀表板服務重開後會從沒做完的那一步接著做。
+只有切圖例外：次數很少，所以一定是使用者放進圖或按了按鈕才切。額度用完、切到一半中斷都停著，不會自己再切。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import threading
+import time
+import uuid
+from pathlib import Path
+
+from assistant_arthur import state
+from assistant_arthur.modeling import characters, pictures, prompts, rig, seethrough, style
+from assistant_arthur.modeling.ask import AskError
+
+# 由背景執行緒做的步驟，照順序
+WORKING = ("writing", "checking", "cutting", "repairing", "rigging")
+SAY = {"writing": "Claude 正在看圖寫提示詞", "checking": "Claude 正在檢查這張圖", "cutting": "正在切成圖層，大約一兩分鐘",
+       "repairing": "正在用原圖修正圖層", "rigging": "正在綁定動作，大約一分鐘"}
+KEEP_SECONDS = 30 * 24 * 3600  # 停著沒動多久就刪掉
+PUBLIC = ("id", "name", "step", "message", "problems", "fix", "retry_at", "updated")
+
+_lock = threading.RLock()
+_wake = threading.Event()
+_started = False
+
+
+class Stale(Exception):
+    """做到一半，使用者換了圖或刪掉了；結果不要。"""
+
+
+def root() -> Path:
+    return state.state_dir() / "modeling"
+
+
+def _path(project: str) -> Path:
+    if not re.fullmatch(r"[a-z0-9-]{1,40}", project):
+        raise ValueError("找不到這個角色。")
+    return root() / project
+
+
+def _read(project: str) -> dict:
+    try:
+        return json.loads((_path(project) / "project.json").read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError) as error:
+        raise ValueError("找不到這個角色。") from error
+
+
+def _update(project: str, expected: int | None = None, **changes) -> dict:
+    with _lock:
+        data = _read(project)
+        if expected is not None and data["revision"] != expected:
+            raise Stale
+        data.update(changes, updated=time.time())
+        state.write_atomic(_path(project) / "project.json", json.dumps(data, ensure_ascii=False, indent=1))
+    return data
+
+
+def _all() -> list[dict]:
+    found = []
+    for path in root().glob("*/project.json"):
+        try:
+            found.append(json.loads(path.read_text(encoding="utf-8")))
+        except ValueError:
+            pass
+    return sorted(found, key=lambda data: data["created"], reverse=True)
+
+
+def listing() -> list[dict]:
+    result = []
+    for data in _all():
+        folder = _path(data["id"])
+        picture = next((folder / name for name in ("drawn.png", "reference.jpg") if (folder / name).exists()), None)
+        result.append({**{key: data.get(key) for key in PUBLIC}, "picture": str(picture or ""), "prompt": _prompt(data), "custom": bool(data.get("appearance")),
+                       "recovered": data["step"] == "waiting" and (data.get("retry_at") or 0) <= time.time(),
+                       "expires": None if data["step"] in (*WORKING, "done") else data["updated"] + KEEP_SECONDS})
+    return result
+
+
+def _prompt(data: dict) -> str:
+    """每次重新組，換了畫風規格馬上反映出來。"""
+    return prompts.build(**{key: data.get(key, "") for key in ("name", "appearance", "adjust", "background", "details", "wish")})
+
+
+# ---- 使用者做的事 ----
+
+def create(picture: str, name: str = "", details: str = "") -> str:
+    project = f"{time.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6]}"
+    folder = _path(project)
+    folder.mkdir(parents=True)
+    try:
+        style.copy_picture(picture, folder / "reference.jpg", "jpeg")
+    except ValueError:
+        shutil.rmtree(folder)
+        raise
+    data = {"id": project, "name": name.strip()[:30], "details": details.strip()[:6000], "step": "writing", "message": SAY["writing"], "problems": [], "fix": "", "retry_at": None, "revision": 1, "mouth": "unknown", "created": time.time()}
+    state.write_atomic(folder / "project.json", json.dumps({**data, "updated": time.time()}, ensure_ascii=False, indent=1))
+    _wake.set()
+    return project
+
+
+def rewrite(project: str, wish: str = "") -> None:
+    """請 Claude 重寫提示詞；wish 是使用者另外的要求。"""
+    _next(project, "writing", wish=wish.strip()[:1000])
+
+
+def pack(project: str) -> dict:
+    """要給 ChatGPT 的東西一次準備好：提示詞，和要一起拖進去的檔案（角色參考圖、畫風規格）。"""
+    data = _update(project)  # 算是有在動，重新計算保留的時間
+    files = style.pack(_path(project) / "給 ChatGPT", data["name"], _path(project) / "reference.jpg")
+    return {"prompt": _prompt(data), "files": [str(path) for path in files]}
+
+
+def draw(project: str, picture: str, anyway: bool = False) -> None:
+    """放進 ChatGPT 生好的圖，之後一路自動做完。anyway：檢查說有問題，使用者還是要用這張。"""
+    if anyway:
+        _next(project, "cutting", problems=[], fix="")
+        return
+    fresh = _path(project) / "drawn.new.png"
+    _read(project)
+    style.copy_picture(picture, fresh, "png")
+    with _lock:
+        fresh.replace(_path(project) / "drawn.png")
+        (_path(project) / "cut.psd").unlink(missing_ok=True)
+        _next(project, "checking", problems=[], fix="", mouth="unknown")
+
+
+def use_psd(project: str, source: str) -> None:
+    """使用者自己到網站切好的 PSD：次數用完又不想等的時候用。"""
+    path = Path(source).expanduser()
+    if not path.is_file() or path.read_bytes()[:4] != b"8BPS":
+        raise ValueError("這不是 PSD 檔。")
+    if not (_path(project) / "drawn.png").exists():
+        raise ValueError("要先放進生好的圖。")
+    with _lock:
+        shutil.copyfile(path, _path(project) / "cut.psd")
+        _next(project, "repairing")
+
+
+def retry(project: str) -> None:
+    """從做壞的那一步再試一次。"""
+    data = _read(project)
+    _next(project, data.get("failed_at") or ("cutting" if data["step"] == "waiting" else data["step"]))
+
+
+def remove(project: str) -> None:
+    with _lock:
+        _read(project)
+        (_path(project) / "project.json").unlink()  # 沒有進度檔就不算一個角色。正在用的檔案 Windows 刪不掉，留給 clean
+        state.remove_tree(_path(project))
+
+
+def clean() -> None:
+    """停著太久沒動的刪掉。正在做的、做好的不算。"""
+    with _lock:
+        for item in listing():
+            if item["expires"] and item["expires"] < time.time():
+                remove(item["id"])
+        for folder in root().glob("*"):
+            if not (folder / "project.json").exists() and folder.stat().st_mtime < time.time() - 24 * 3600:
+                state.remove_tree(folder)
+
+
+def _next(project: str, step: str, **changes) -> None:
+    if step not in WORKING:
+        raise ValueError("這一步不能重來。")
+    with _lock:
+        _update(project, step=step, message=SAY[step], retry_at=None, failed_at=None, revision=_read(project)["revision"] + 1, **changes)
+    _wake.set()
+
+
+# ---- 背景執行緒 ----
+
+def start() -> None:
+    """由儀表板服務啟動，只會有一條。"""
+    global _started
+    if _started:
+        return
+    _started = True
+    threading.Thread(target=_loop, daemon=True, name="modeling").start()
+
+
+def _loop() -> None:
+    for data in _all():
+        if data["step"] == "cutting":
+            _stop(data["id"], data["revision"], step="failed", failed_at="cutting", message="切圖做到一半被中斷了。要再切一次的話，按「再試一次」，會用掉一次額度")
+    while True:
+        _wake.clear()
+        for data in reversed(_all()):  # 先來的先做
+            if data["step"] in WORKING:
+                run(data["id"])
+        if not any(data["step"] in WORKING for data in _all()):
+            _wake.wait()
+
+
+def run(project: str) -> None:
+    """從目前的步驟一路做到完成，或停在需要使用者、需要等的地方。"""
+    while True:
+        try:
+            data = _read(project)
+        except ValueError:
+            return  # 已經刪掉了
+        step, revision = data["step"], data["revision"]
+        if step not in WORKING:
+            return
+        try:
+            _update(project, revision, **STEPS[step](data, _path(project)))
+        except Stale:
+            continue
+        except seethrough.Busy as busy:
+            lost = "切圖網站沒有認出你的 token。" if busy.anonymous and seethrough.has_token() else ""
+            _stop(project, revision, step="waiting", retry_at=busy.retry_at, message=f"{lost}{busy}")
+        except Exception as error:
+            state.log_error(f"modeling {project} {step}", error)
+            _stop(project, revision, step="failed", failed_at=step, message=str(error) or "發生錯誤")
+
+
+def _stop(project: str, revision: int, **changes) -> None:
+    try:
+        _update(project, revision, **changes)
+    except (Stale, ValueError):
+        pass
+
+
+def _go(step: str, **changes) -> dict:
+    return {"step": step, "message": SAY.get(step, ""), **changes}
+
+
+def _write(data: dict, folder: Path) -> dict:
+    try:
+        found = prompts.describe(folder / "reference.jpg", data["name"], data.get("details", ""), data.get("wish", ""))
+    except AskError as error:  # 固定的提示詞一樣能用
+        return {"step": "ready", "message": f"Claude 沒有回答，先用固定的提示詞。（{error}）"}
+    return {"step": "ready", "message": "", "name": data["name"] or found["name"][:30], **{key: found[key] for key in ("appearance", "adjust", "background")}}
+
+
+def _check(data: dict, folder: Path) -> dict:
+    try:
+        found = prompts.check(folder / "drawn.png")
+    except AskError:  # 問不到就直接做，最多是成品不理想
+        return _go("cutting")
+    mouth = "yes" if found["mouth_open"] else "no"
+    problems = [text for text in found["problems"] if text.strip()]
+    if problems:
+        return {"step": "rejected", "message": "這張圖做出來會有問題", "problems": problems, "fix": found["fix"], "mouth": mouth}
+    return _go("cutting", mouth=mouth)
+
+
+def _cut(data: dict, folder: Path) -> dict:
+    _image_step("prepare", folder / "drawn.png", folder / "square.png")
+    seethrough.cut((folder / "square.png").read_bytes(), folder / "cut.psd")
+    return _go("repairing")
+
+
+def _repair(data: dict, folder: Path) -> dict:
+    if not (folder / "square.png").exists():
+        _image_step("prepare", folder / "drawn.png", folder / "square.png")
+    notes = _image_step("repair", folder / "square.png", folder / "cut.psd", folder / "character.psd", data.get("mouth", "unknown"))
+    return _go("rigging", notes=notes)
+
+
+def _rig(data: dict, folder: Path) -> dict:
+    names = folder / "character.layers"
+    blush = names.exists() and "blush" in names.read_text(encoding="utf-8").splitlines()
+    model = rig.build(folder / "character.psd", folder, blush=blush)
+    portrait = folder / "portrait.jpg"
+    pictures.convert(folder / "square.png", portrait, "jpeg", 600)
+    characters.add(data["id"], data["name"], model, portrait)
+    state.notify("助教阿蛇：建模", f"「{data['name'] or '新角色'}」做好了，已經放進角色清單。")
+    return {"step": "done", "message": "做好了"}
+
+
+STEPS = {"writing": _write, "checking": _check, "cutting": _cut, "repairing": _repair, "rigging": _rig}
+
+
+def _image_step(*arguments) -> str:
+    done = pictures.process(*arguments)
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "影像處理失敗。")
+    return done.stdout.strip()

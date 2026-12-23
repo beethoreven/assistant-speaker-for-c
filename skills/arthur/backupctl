@@ -1,0 +1,7 @@
+#!/bin/bash
+# 全域設定備份與還原（見 assistant_arthur/backup.py）。
+project="$(cd "$(dirname "$(realpath "$0")")/../.." && pwd)"
+py="$project/.venv/bin/python"
+[ -x "$py" ] || py="$project/.venv/Scripts/python.exe"  # Windows（Git Bash）
+export PYTHONUTF8=1  # Windows 主控台預設 cp950，中文輸出會壞
+cd "$project" && exec "$py" -m assistant_arthur.backup "$@"

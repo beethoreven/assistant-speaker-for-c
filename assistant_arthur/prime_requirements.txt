@@ -1,0 +1,6 @@
+# 執行本機聲音模型（prime_tts.py）的套件，跟主程式的分開放，刪掉聲音時才刪得乾淨。
+# Mac：onnxruntime 停在 1.23.2，之後的版本沒有 Intel Mac（x86_64）的 wheel；它最高支援 Python 3.13，所以環境用 3.13。
+onnxruntime==1.23.2 ; sys_platform == 'darwin'
+numpy==2.5.5 ; sys_platform == 'darwin'
+# Windows：用主程式的 Python 和 numpy
+onnxruntime==1.32.0 ; sys_platform == 'win32'

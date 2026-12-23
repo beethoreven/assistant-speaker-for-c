@@ -1,0 +1,9 @@
+#!/bin/bash
+# 找到 assistant-arthur 專案（這個檔案可能是透過連結被呼叫），用專案的 Python 執行 token 紀錄程式。
+# 不切換目錄：要靠目前的資料夾找對話紀錄。
+project="$(cd "$(dirname "$(realpath "$0")")/../.." && pwd)"
+py="$project/.venv/bin/python"
+[ -x "$py" ] || py="$project/.venv/Scripts/python.exe"  # Windows（Git Bash）
+export PYTHONUTF8=1  # Windows 主控台預設 cp950，中文輸出會壞
+# -P：不從目前資料夾載入模組。這裡可能是別人的專案，裡面同名的 .py 會被當成我們的程式執行
+PYTHONPATH="$project" exec "$py" -P -m assistant_arthur.tokenctl "$@"

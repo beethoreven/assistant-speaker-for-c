@@ -1,0 +1,66 @@
+"""影像處理的步驟，由 pictures 開成子程序執行：做完就結束，用掉的幾百 MB 記憶體一起還回去。
+
+python -m assistant_arthur.modeling.build convert 圖 輸出 jpeg|png 長邊（0 是不縮）
+python -m assistant_arthur.modeling.build prepare 圖 輸出.png
+python -m assistant_arthur.modeling.build repair 圖.png 切好的.psd 輸出.psd yes|no|unknown
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageOps
+
+SIZE = 1344
+
+
+def convert(source: Path, target: Path, kind: str, longest: int) -> None:
+    """Windows 的轉檔（Mac 用系統的 sips）。JPEG 沒有透明，透明的地方變成白色。"""
+    image = ImageOps.exif_transpose(Image.open(source))
+    image = image.convert("RGBA" if image.has_transparency_data else "RGB")
+    if longest:
+        image.thumbnail((longest, longest), Image.LANCZOS)
+    if kind == "jpeg" and image.mode == "RGBA":
+        paper = Image.new("RGB", image.size, "white")
+        paper.paste(image, mask=image.getchannel("A"))
+        image = paper
+    image.save(target, kind, **({"quality": 90} if kind == "jpeg" else {}))
+
+
+def prepare(source: Path, target: Path) -> None:
+    """補成正方形並調整大小。補的顏色取自圖片邊緣，才不會多出一條界線。"""
+    image = ImageOps.exif_transpose(Image.open(source)).convert("RGB")
+    if min(image.size) < 512:
+        raise ValueError("圖太小了，短邊至少要 512。")
+    side = max(image.size)
+    pixels = np.asarray(image)
+    edge = np.concatenate([pixels[0], pixels[:, 0], pixels[:, -1]])
+    canvas = Image.new("RGB", (side, side), tuple(int(v) for v in np.median(edge, 0)))
+    canvas.paste(image, ((side - image.width) // 2, side - image.height))  # 上下不夠時補在上面，下面本來就會裁掉
+    canvas.resize((SIZE, SIZE), Image.LANCZOS).save(target)
+
+
+def repair(source: Path, cut: Path, target: Path, mouth: str) -> None:
+    from assistant_arthur.modeling import psd  # scipy 載入要一陣子，只有這一步用得到
+    from assistant_arthur.modeling.repair import Repair
+
+    work = Repair(Image.open(source), psd.read(cut), {"yes": True, "no": False}.get(mouth))
+    layers = work.run()
+    psd.write(target, layers, work.size)
+    target.with_suffix(".layers").write_text("\n".join(name for name, _ in layers), encoding="utf-8")
+    print("、".join(work.log) or "不用修")
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "convert":
+            convert(Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4], int(sys.argv[5]))
+        elif sys.argv[1] == "prepare":
+            prepare(Path(sys.argv[2]), Path(sys.argv[3]))
+        else:
+            repair(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[5])
+    except (ValueError, OSError) as error:  # 圖本身的問題，說明原因就好
+        print(error, file=sys.stderr)
+        sys.exit(2)

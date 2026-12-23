@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.pytest-tmp/
+
+# token 用量紀錄：含對話標題，而且每台電腦各記各的
+token_record.md
+
+# 做好的安裝檔
+/dist/
+.DS_Store

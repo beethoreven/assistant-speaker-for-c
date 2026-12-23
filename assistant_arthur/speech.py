@@ -1,0 +1,320 @@
+"""把回覆整理成適合念的文字，在背景用選好的聲音（voices.py）念出來；那個來源不能用（例如沒有微軟金鑰）
+或產生失敗，就改用系統內建聲音（macOS 的 say、Windows 的 SAPI）。Mac 與 Windows 的差異都集中在這個檔案的「播放控制」段落。"""
+
+from __future__ import annotations
+
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from assistant_arthur import avatar, sections, state, voices
+
+DEFAULT_VOICE = "Meijia"  # macOS 內建的台灣中文聲音（美佳），只在選的聲音不能用時當備援
+# Windows 沒指定 ASSISTANT_ARTHUR_VOICE 時，挑第一個台灣中文（zh-TW）的 SAPI 聲音，沒有就用系統預設聲音
+
+_FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.S | re.M)
+_SOURCES = re.compile(r"^\s*(?:Sources|資料來源|參考資料)\s*[:：].*\Z", re.S | re.M)
+_MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_URL = re.compile(r"https?://\S+|www\.\S+")
+_PATH = re.compile(r"(?:~|\.{1,2})?(?:/[\w.@~+-]+){2,}/?")
+_HTML_TAG = re.compile(r"<[^>\n]+>")
+_FACE_MARK = re.compile(r"\x02([^\x03]*)\x03")  # 文字檔裡用控制字元記住表情，不會被當成要念的內容
+
+
+def _drop_tables(text: str) -> str:
+    out: list[str] = []
+    in_table = False
+    for line in text.splitlines():
+        if line.lstrip().startswith("|"):
+            if not in_table:
+                out.append("（表格略過，請看畫面。）")
+                in_table = True
+            continue
+        in_table = False
+        out.append(line)
+    return "\n".join(out)
+
+
+def to_speech_text(reply: str) -> str:
+    text = sections.FACE.sub("\x02\\1\x03", reply)
+    text = _SOURCES.sub("", text)
+    text = _FENCE.sub("（程式碼略過。）", text)
+    text = _drop_tables(text)
+    text = _MD_LINK.sub(r"\1", text)
+    text = _URL.sub("", text)
+    text = _PATH.sub("", text)
+    text = _HTML_TAG.sub("", text)
+    text = text.replace("`", "")
+    text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)  # 標題記號
+    text = re.sub(r"^\s*>\s?", "", text, flags=re.M)  # 引用記號
+    text = re.sub(r"^\s*[-*+]\s+", "", text, flags=re.M)  # 項目符號
+    text = re.sub(r"\*\*|__|\*", "", text)  # 粗體、斜體
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n{2,}", "\n", text)
+    return text.strip()
+
+
+def segments(text: str) -> list[tuple[str | None, str]]:
+    """依表情記號切開：[(表情, 要念的文字)]。沒有記號就是整段、沒有表情。"""
+    parts = _FACE_MARK.split(text)
+    pairs = [(None, parts[0]), *zip(parts[1::2], parts[2::2])]
+    return [(face or None, body.strip()) for face, body in pairs if body.strip()]
+
+
+def plain(text: str) -> str:
+    """拿掉表情記號，只留要念的文字。"""
+    return "\n".join(body for _, body in segments(text))
+
+
+# ---- 播放控制 ----
+
+LOCK = "speaking.lock"
+
+
+def _pidfile() -> Path:
+    return state.state_dir() / "speaking.pid"
+
+
+def _Lock():
+    """「停掉舊的、啟動新的」要一次做完，避免兩個 session 同時觸發時聲音疊在一起。
+    最多等 5 秒：這段在有時限的 Stop hook 裡跑，等不到就放棄這次（由呼叫端記錄）。"""
+    return state.FileLock(LOCK, wait=5)
+
+
+def _command_line(pid: int) -> str:
+    try:
+        if state.IS_WINDOWS:
+            result = state.run_hidden(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
+                capture_output=True, text=True, timeout=8,
+            )
+        else:
+            result = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        return ""
+    return result.stdout
+
+
+def _is_our_worker(pid: int) -> bool:
+    """pid 可能已被系統重用，確認它真的是我們的朗讀程序才動它。"""
+    return "assistant_arthur.speech --worker" in _command_line(pid)
+
+
+def _kill(pid: int) -> bool:
+    if state.IS_WINDOWS:
+        # /T 連同正在播放的子程序（PowerShell 的 SAPI）一起停。強制結束時 worker 的 finally 不會跑，
+        # 所以 speak_end 事件由這裡補記；暫存檔由 state.cleanup() 清。
+        try:
+            result = state.run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=8)
+        except subprocess.TimeoutExpired:
+            return False
+        if result.returncode == 0:
+            state.emit("speak_end", returncode="stopped")
+        return result.returncode == 0
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except (ProcessLookupError, PermissionError):
+        return False
+    return True
+
+
+def is_speaking() -> bool:
+    """朗讀程序真的還在。只看 pid 檔不夠：程序被強制結束或重開機時，pid 檔會留著。"""
+    try:
+        return state.pid_alive(int(_pidfile().read_text(encoding="utf-8").strip()))
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def _stop_unlocked() -> bool:
+    try:
+        pid = int(_pidfile().read_text(encoding="utf-8").strip())
+    except (FileNotFoundError, ValueError):
+        return False
+    _pidfile().unlink(missing_ok=True)
+    if not _is_our_worker(pid):
+        return False
+    return _kill(pid)
+
+
+def stop() -> bool:
+    """停止正在念的聲音；有停到東西就回傳 True。"""
+    try:
+        with _Lock():
+            return _stop_unlocked()
+    except TimeoutError as error:
+        state.log_error("speech.stop", error)
+        return False
+
+
+def speak_async(reply: str, session_id: str = "", preview: str = "") -> bool:
+    """在背景開始念；會先打斷正在念的。沒有可念的內容就回傳 False。
+
+    preview 是試聽的聲音代號：不管目前選的是哪個，就用它念；失敗時不換成內建聲音，免得把備援當成要試聽的聲音。"""
+    text = to_speech_text(reply)
+    if not plain(text):
+        return False
+    state.cleanup()
+    fd, path = tempfile.mkstemp(prefix="speak-", suffix=".txt", dir=state.state_dir())
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    with _Lock():
+        _stop_unlocked()
+        proc = state.spawn_detached([sys.executable, "-m", "assistant_arthur.speech", "--worker", path, session_id, preview])
+        _pidfile().write_text(str(proc.pid), encoding="utf-8")  # 由啟動端立刻寫，不等 worker 自己寫
+    return True
+
+
+_SAPI = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+if ($env:AA_VOICE) { $s.SelectVoice($env:AA_VOICE) }
+else {
+  $v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq 'zh-TW' } | Select-Object -First 1
+  if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }
+}
+if ($env:AA_SAVE) { $s.SetOutputToWaveFile($env:AA_SAVE) }
+$s.Speak([IO.File]::ReadAllText($env:AA_TEXT, [Text.Encoding]::UTF8))
+$s.Dispose()
+"""
+
+
+def _say_parts(text: str) -> int:
+    """整則都用內建聲音念。有桌面人物時分段念，每段換上自己的表情。"""
+    if not avatar.running():
+        return _say(plain(text))
+    returncode = 0
+    for face, body in segments(text):
+        returncode = _say(body, face)
+    return returncode
+
+
+def _say(text: str, face: str | None = None) -> int:
+    """用系統內建聲音念；選的聲音不能用時的退路。開著桌面人物時先存成檔案再交給它播，備援的聲音也能對嘴。"""
+    if avatar.running():
+        fd, path = tempfile.mkstemp(prefix="speak-", suffix=".wav" if state.IS_WINDOWS else ".aiff", dir=state.state_dir())
+        os.close(fd)
+        try:
+            if _builtin(text, path) == 0:
+                return _play_file(path, face, text)
+        finally:
+            Path(path).unlink(missing_ok=True)
+    return _builtin(text)
+
+
+def _builtin(text: str, save_to: str = "") -> int:
+    """內建聲音直接念出來，或存成檔案。"""
+    if state.IS_WINDOWS:
+        # 文字寫成 UTF-8 檔再讓 PowerShell 讀：直接走指令列或 stdin 會被主控台的 cp950 弄壞。
+        fd, path = tempfile.mkstemp(prefix="speak-", suffix=".txt", dir=state.state_dir())
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        try:
+            result = state.run_hidden(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", _SAPI],
+                capture_output=True, text=True,
+                env={**os.environ, "AA_TEXT": path, "AA_SAVE": save_to, "AA_VOICE": os.environ.get("ASSISTANT_ARTHUR_VOICE", "")},
+            )
+        finally:
+            Path(path).unlink(missing_ok=True)
+    else:
+        voice = os.environ.get("ASSISTANT_ARTHUR_VOICE", DEFAULT_VOICE)
+        result = subprocess.run(["say", "-v", voice, *(["-o", save_to] if save_to else []), text], capture_output=True, text=True)
+    if result.returncode != 0:
+        state.log_error("say", RuntimeError(result.stderr.strip() or result.returncode))
+    return result.returncode
+
+
+def _play_voice(text: str, voice: voices.Voice, config, preview: bool = False) -> int:
+    """切段後邊產生邊播：播第 N 段時，背景已在產生第 N+1 段。某段失敗就把剩下的交給內建聲音（試聽則直接結束）。"""
+    import queue
+    import threading
+
+    source = voices.SOURCES[voice.source]
+    chunks = [(face, chunk) for face, body in segments(text) for chunk in source.split_chunks(body)]
+    rate = state.speech_rate()
+    pause = state.pause_ms()
+    ready: queue.Queue = queue.Queue(maxsize=2)
+
+    def produce() -> None:
+        for index, (face, chunk) in enumerate(chunks):
+            try:  # 產生和寫檔（例如磁碟滿）都算：這個執行緒默默結束的話，播放那邊會一直等下去
+                audio = source.synthesize(chunk, config, voice.id, rate, pause)
+                fd, path = tempfile.mkstemp(prefix="speak-", suffix=source.file_suffix(), dir=state.state_dir())
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(audio)
+            except Exception as error:
+                state.log_error(f"voice {voice.id}", error)
+                state.emit("speak_error", voice=voice.id, source=voice.source, error=str(error), preview=preview)
+                ready.put(("failed", "".join(rest for _, rest in chunks[index:]), None, ""))
+                return
+            ready.put(("file", path, face, chunk))
+        ready.put(("done", None, None, ""))
+
+    threading.Thread(target=produce, daemon=True).start()
+    returncode = 0
+    while True:
+        kind, value, face, spoken = ready.get()
+        if kind == "done":
+            return returncode
+        if kind == "failed":
+            return 1 if preview else _say(value)
+        try:
+            returncode = _play_file(value, face, spoken)
+        finally:
+            Path(value).unlink(missing_ok=True)
+
+
+def _play_file(path: str, face: str | None = None, text: str = "") -> int:
+    """播一段音檔，播完才回傳。text 是這段的文字，人物用它顯示字幕。開了桌面人物就由它播（才能對嘴），它沒開或播不了就自己播。
+    Windows 用內建的 winsound，所以音檔要是 WAV。"""
+    if avatar.play(path, face, text):
+        return 0
+    if state.IS_WINDOWS:
+        import winsound
+
+        try:
+            winsound.PlaySound(path, winsound.SND_FILENAME)
+        except RuntimeError as error:
+            state.log_error("winsound", error)
+            return 1
+        return 0
+    return subprocess.run(["afplay", path], capture_output=True).returncode
+
+
+def _worker(text_path: str, session_id: str, preview: str = "") -> None:
+    # 被 stop() 打斷時照樣跑 finally，清掉暫存檔並記下結束事件。
+    if not state.IS_WINDOWS:  # Windows 是 taskkill 強制結束，收不到訊號
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    pidfile = _pidfile()
+    returncode = None
+    try:
+        text = Path(text_path).read_text(encoding="utf-8")
+        if not preview:
+            avatar.sync_voice()
+        voice = voices.known(preview) if preview else voices.current()
+        config = voices.SOURCES[voice.source].load_config()
+        builtin = not preview and (not config or os.environ.get("ASSISTANT_ARTHUR_TTS") == "say")
+        state.emit("speak_start", session_id=session_id, text_file=text_path, engine="say" if builtin else voice.source,
+                   voice="" if builtin else voice.id, text=plain(text)[:2000])  # text 給儀表板顯示正在念什麼
+        returncode = _say_parts(text) if builtin else _play_voice(text, voice, config or {}, preview=bool(preview))
+    finally:
+        avatar.quiet()
+        state.emit("speak_end", session_id=session_id, returncode=returncode)
+        Path(text_path).unlink(missing_ok=True)
+        try:
+            # Windows 的 venv python.exe 是啟動器：啟動端記的 pid 是啟動器，worker 自己是它的子程序
+            if pidfile.read_text(encoding="utf-8").strip() in (str(os.getpid()), str(os.getppid())):
+                pidfile.unlink()
+        except FileNotFoundError:
+            pass
+
+
+if __name__ == "__main__" and len(sys.argv) >= 3 and sys.argv[1] == "--worker":
+    _worker(*sys.argv[2:5])

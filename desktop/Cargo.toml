@@ -1,0 +1,44 @@
+[package]
+name = "assistant-arthur-desktop"
+version = "0.1.3"
+edition = "2024"
+rust-version = "1.100"
+description = "Floating 2D character for assistant-arthur"
+publish = false
+
+[dependencies]
+# 角色引擎。沒有發布到 crates.io，所以固定在 v1.7.0 的提交；升級時要連角色檔一起重測，格式可能會變。
+p2l-runtime = { git = "https://github.com/tsunehimatoi/p2l-runtime", rev = "83aa4e7307308eb2de358c070de697b78fc3d553" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+
+# 介面套件只啟用用到的部分：全部啟用要多編譯好幾分鐘
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6.2"
+dispatch2 = "0.3.1"
+objc2 = "0.6.5"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "objc2-core-foundation", "objc2-quartz-core",
+    "NSApplication", "NSButton", "NSCell", "NSColor", "NSControl", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPanel",
+    "NSResponder", "NSRunningApplication", "NSScreen", "NSStatusBar", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow",
+] }
+objc2-avf-audio = { version = "0.3.2", default-features = false, features = [
+    "std", "AVAudioBuffer", "AVAudioFile", "AVAudioFormat", "AVAudioPlayer", "AVAudioTypes",
+] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = [
+    "std", "block2", "objc2-core-foundation", "NSArray", "NSData", "NSDictionary", "NSEnumerator", "NSError", "NSGeometry", "NSNotification",
+    "NSObject", "NSOperation", "NSString", "NSURL",
+] }
+objc2-metal = { version = "0.3.2", default-features = false, features = [
+    "std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLDrawable",
+    "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes",
+] }
+objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
+    "std", "objc2-core-foundation", "objc2-metal", "CALayer", "CAMetalLayer",
+] }
+
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+
+[profile.release]
+lto = "thin"

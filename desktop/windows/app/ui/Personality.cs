@@ -1,0 +1,123 @@
+// 角色的個性與聲音。改了馬上存，桌面上的人物會跟著變。對應 ui/Personality.swift。
+using Microsoft.VisualBasic.FileIO;
+
+namespace AssistantArthurDesktop;
+
+static class CharacterEditor
+{
+    private record Answer(Persona.Manner Style, Dictionary<string, string> Replace, string Summary);
+
+    public static void Open(Persona from)
+    {
+        var character = from;
+        var note = "";
+        var asking = false;
+        var saves = 0;
+        var shown = 0; // 個性由 Claude 改過，拉桿要重畫
+
+        string[] Faces() => App.State.Avatars.FirstOrDefault(a => a.Id == character.Id)?.Faces ?? [];
+        bool Current() => App.State.Avatar == character.Id;
+
+        // 拉桿會連續變動，停下來一下再存
+        async void Change(Persona now)
+        {
+            if (now == character) return;
+            character = now;
+            Ui.Refresh();
+            var mine = ++saves;
+            await Task.Delay(300);
+            if (mine != saves) return;
+            try
+            {
+                await Service.Post("/api/characters/save", new { id = now.Id, name = now.Name, description = now.Description, style = now.Style.Fields, replace = now.Replace, voice = now.Voice });
+            }
+            catch (Exception error)
+            {
+                note = error.Message;
+                Ui.Refresh();
+            }
+        }
+
+        async Task Tune()
+        {
+            (asking, note) = (true, "");
+            Ui.Refresh();
+            try
+            {
+                var answer = Service.Read<Answer>(await Service.Post("/api/characters/tune", new { description = character.Description, faces = Faces() }));
+                shown++;
+                note = answer.Summary;
+                Change(character with { Style = answer.Style, Replace = answer.Replace });
+            }
+            catch (Exception error)
+            {
+                note = error.Message;
+            }
+            asking = false;
+            Ui.Refresh();
+        }
+
+        Task Remove()
+        {
+            saves++; // 等著要存的不用存了，不然會把資料夾寫回來
+            try
+            {
+                FileSystem.DeleteDirectory(Path.Combine(Store.Avatars, character.Id), UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
+                App.Reload();
+                _ = Modeling.Refresh();
+                Service.Say($"「{character.Name}」已移到資源回收筒");
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException)
+            {
+                Service.Say($"刪不掉：{error.Message}");
+            }
+            return Task.CompletedTask;
+        }
+
+        UIElement Slider(string name, string low, string high, Func<Persona.Manner, double> get, Func<Persona.Manner, double, Persona.Manner> set, double least, double most)
+        {
+            var slider = new Slider { Minimum = least, Maximum = most, Value = get(character.Style), Width = 210, SmallChange = 0.05, LargeChange = 0.1, Style = (System.Windows.Style)Kit.Styles["Level"] }.Named(name);
+            slider.ValueChanged += (_, e) => Change(character with { Style = set(character.Style, Math.Round(e.NewValue, 3)) });
+            return Kit.Item(name, Kit.Caption(low).Muted(), slider, Kit.Caption(high).Muted().Wide(44));
+        }
+
+        var title = Kit.Field("名字", character.Name);
+        title.TextChanged += (_, _) => Change(character with { Name = title.Text });
+        var words = Kit.Field("用一句話描述，例如：很冷淡，從來不笑，但其實很關心人", character.Description, 5);
+        words.TextChanged += (_, _) => Change(character with { Description = words.Text });
+
+        var body = Kit.Column(16,
+            Kit.Card(Kit.Row(14, Kit.Portrait(character.Portrait, 64), Kit.Column(5, Kit.Caption("名字").Muted(), title).Fill()),
+                new Live(() => new { current = Current(), character.Name }, () => Current() ? null : Kit.Item("換成這個角色，才看得到調整的效果", Kit.Main($"換成{character.Name}", () => App.SetAvatar(character.Id))))),
+            Kit.Card("個性", "", null, words,
+                Kit.Row(10, Kit.Button("請 Claude 照描述調整", () => Ui.Run(Tune)).Unless(() => asking || character.Description.Trim().Length == 0),
+                    new Live(() => asking, () => asking ? Kit.Spinner() : null), Kit.Say(() => note, 13).Muted().Fill()),
+                new Live(() => shown, () => Kit.Column(12,
+                    Slider("笑的程度", "不會笑", "愛笑", s => s.Smile, (s, v) => s with { Smile = v }, 0, 1),
+                    Slider("表情的幅度", "冷淡", "誇張", s => s.Energy, (s, v) => s with { Energy = v }, 0.3, 1.5),
+                    Slider("眼睛", "慵懶", "有精神", s => s.Eyes, (s, v) => s with { Eyes = v }, 0.5, 1.2),
+                    Slider("嘴角", "往下", "往上", s => s.Mouth, (s, v) => s with { Mouth = v }, -0.8, 0.6))),
+                Kit.Button("恢復預設", () => { shown++; Change(character with { Style = new() }); }).Left().Follow(b => b.Visibility = character.Style == new Persona.Manner() ? Visibility.Collapsed : Visibility.Visible)),
+            Kit.Card("表情", "按表情的名字，人物會做出它原本的樣子給你看。覺得不適合這個角色，右邊可以改成別的，隨時能改回原本的。", null,
+                new Live(() => new { faces = Faces(), current = Current(), shown }, () => Kit.Column(9, [.. Faces().Select(face => Kit.Row(8,
+                    Kit.Button(face, () => App.TryFace(face)).With(b => { b.IsEnabled = Current(); b.MinWidth = 96; }), Kit.Spacer(),
+                    face == AssistantArthurDesktop.Faces.Neutral ? null : Kit.Picker($"{face}改成", [new(face, $"做「{face}」（原本的）"), .. Faces().Where(f => f != face).Select(f => new Kit.Choice(f, $"改成「{f}」"))],
+                        character.Replace.GetValueOrDefault(face, face), to =>
+                        {
+                            var replace = new Dictionary<string, string>(character.Replace);
+                            if (to == face) replace.Remove(face);
+                            else replace[face] = to;
+                            Change(character with { Replace = replace });
+                        })))]))),
+            new Live(() => Service.State?.Speech.Voices, () => Service.State?.Speech is not { } speech ? null : Kit.Card("聲音", "換成這個角色時，會自動換成這個聲音。", null, Kit.Item("配的聲音",
+                Kit.Picker("聲音", [.. speech.Voices.Any(v => v.Id == character.Voice) ? Array.Empty<Kit.Choice>() : [new(character.Voice, "還沒配，用目前選的")], .. VoiceCard.Choices(speech.Voices)], character.Voice, id => Change(character with { Voice = id })),
+                Kit.Button("試聽", () => Ui.Run(async () =>
+                {
+                    try { await Service.Preview(character.Voice); }
+                    catch (Exception error) { note = error.Message; Ui.Refresh(); }
+                })).Unless(() => character.Voice.Length == 0)))));
+
+        Dashboard.Sheet(SheetView.Build(null, body, Kit.Row(8, Kit.Danger("刪除這個角色…", () => Dashboard.Ask($"刪除「{character.Name}」？", "角色檔和調好的個性會移到資源回收筒，後悔了可以從那裡放回去。", ("移到資源回收筒", true, Remove))),
+            Kit.Spacer(), Kit.Main("完成", Dashboard.Dismiss))), 640, 700, () => _ = Modeling.Refresh());
+    }
+}

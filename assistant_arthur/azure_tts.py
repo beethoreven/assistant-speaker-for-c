@@ -1,0 +1,167 @@
+"""微軟語音服務（Azure Speech）的文字轉語音。
+
+金鑰放在這台機器的私人設定檔，不進 repo：
+  $XDG_CONFIG_HOME/assistant-arthur/azure.env（預設 ~/.config/assistant-arthur/azure.env）
+  內容兩行：AZURE_SPEECH_KEY=…、AZURE_SPEECH_REGION=…
+金鑰只在這個程序裡用，不放進指令列參數，避免被 ps 看到。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+import urllib.request
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+NAME = "微軟神經語音"
+MISSING = "這台還沒設定微軟語音服務的金鑰，步驟在 README 架設 SOP 的「放微軟語音金鑰」。"
+# Mac 用 afplay 播 mp3；Windows 用內建的 winsound，只能播 WAV，所以要 RIFF 格式（檔案大一點，但不用另外裝播放器）
+MP3_FORMAT = "audio-24khz-48kbitrate-mono-mp3"
+WAV_FORMAT = "riff-24khz-16bit-mono-pcm"
+OUTPUT_FORMAT = WAV_FORMAT if sys.platform == "win32" else MP3_FORMAT
+
+
+def file_suffix() -> str:
+    return ".wav" if OUTPUT_FORMAT == WAV_FORMAT else ".mp3"
+TIMEOUT_SECONDS = 20
+LIST_TIMEOUT_SECONDS = 8
+
+
+def _config_path() -> Path:
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "assistant-arthur" / "azure.env"
+
+
+def load_config() -> dict[str, str] | None:
+    """讀金鑰檔；沒有檔案或欄位不齊就回傳 None（改用內建聲音）。"""
+    try:
+        lines = _config_path().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+    config: dict[str, str] = {}
+    for line in lines:
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            key, value = line.split("=", 1)
+            config[key.strip()] = value.strip().strip("\"'")
+    if config.get("AZURE_SPEECH_KEY") and config.get("AZURE_SPEECH_REGION"):
+        return config
+    return None
+
+
+def _endpoint(config: dict[str, str], path: str) -> str:
+    region = re.sub(r"[^a-z0-9]", "", config["AZURE_SPEECH_REGION"].lower())
+    return f"https://{region}.tts.speech.microsoft.com/cognitiveservices/{path}"
+
+
+def list_voices(config: dict[str, str]) -> list[dict]:
+    """跟微軟查使用者的區域有哪些聲音：正式版的標準神經語音，taiwanese 是會不會講台灣國語（zh-TW）。
+    預覽版、HD、OpenAI（Turbo）的聲音不列：只有部分區域能用，也不在免費額度裡。失敗時拋出例外。"""
+    request = urllib.request.Request(
+        _endpoint(config, "voices/list"),
+        headers={"Ocp-Apim-Subscription-Key": config["AZURE_SPEECH_KEY"], "User-Agent": "assistant-arthur"},
+    )
+    with urllib.request.urlopen(request, timeout=LIST_TIMEOUT_SECONDS) as response:
+        rows = json.load(response)
+    return [
+        {
+            "id": row["ShortName"],
+            "name": row.get("DisplayName") or row["ShortName"],
+            "gender": {"Female": "女聲", "Male": "男聲"}.get(row.get("Gender", ""), "中性"),
+            "taiwanese": row.get("Locale") == "zh-TW" or "zh-TW" in (row.get("SecondaryLocaleList") or []),
+        }
+        for row in rows
+        if row.get("VoiceType") == "Neural" and row.get("Status") == "GA" and "Turbo" not in row["ShortName"]
+    ]
+
+
+_HAN = re.compile(r"[\u3400-\u9fff]")
+_KANA_HANGUL = re.compile(r"[\u3040-\u30ff\uac00-\ud7a3]")
+_CLAUSE = re.compile(r".+?(?:[，。！？；\n]+|[.!?;]+(?=\s)|$)", re.S)  # 英文逗號、「v2.0」中間的句點不切
+
+
+def _is_foreign(clause: str) -> bool:
+    """整句外文才算；中文裡夾幾個英文字、假名仍然算中文。"""
+    han, other = len(_HAN.findall(clause)), len(_KANA_HANGUL.findall(clause))
+    return other * 2 > han if other else not han and len(re.findall(r"[A-Za-z]{2,}", clause)) >= 3
+
+
+def _spoken(text: str, voice: str, rate: str) -> str:
+    """要念的內容。多語聲音的中文要標成台灣國語，不然會念成大陸口音；整句外文不標，由它自己判斷語言。
+    規格不准 prosody 包住 lang，所以是 lang 在外、prosody 在內。"""
+    prosody = lambda part: f"<prosody rate='{escape(rate)}'>{escape(part)}</prosody>"
+    if "Multilingual" not in voice and "Dialects" not in voice:
+        return prosody(text)
+    parts: list[list] = []  # [是不是外文, 文字]
+    for clause in filter(None, _CLAUSE.findall(text)):
+        foreign = "Multilingual" in voice and _is_foreign(clause)
+        if parts and parts[-1][0] == foreign:
+            parts[-1][1] += clause
+        else:
+            parts.append([foreign, clause])
+    return "".join(prosody(t) if foreign else f"<lang xml:lang='zh-TW'>{prosody(t)}</lang>" for foreign, t in parts)
+
+
+def synthesize(
+    text: str,
+    config: dict[str, str],
+    voice: str,
+    rate: str = "+0%",
+    pause_ms: int | None = None,
+) -> bytes:
+    """把一段文字轉成音檔（Mac：mp3，Windows：WAV）；失敗時拋出例外，由呼叫端決定退回哪個聲音。"""
+    # 每段開頭、結尾的空白歸零：回覆是分段產生再接著播，不歸零的話段與段之間會多出將近一秒。
+    silences = (
+        "<mstts:silence type='Leading-exact' value='0ms'/>"
+        "<mstts:silence type='Tailing-exact' value='0ms'/>"
+    )
+    if pause_ms is not None:  # 句子之間的停頓（微軟預設約 500 毫秒）
+        silences += f"<mstts:silence type='Sentenceboundary-exact' value='{int(pause_ms)}ms'/>"
+    locale = re.match(r"[a-z]{2,3}-[A-Z]{2}", voice)  # 最外層的語言要跟聲音自己的一致，不一致時微軟可能不出聲
+    ssml = (
+        "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' "
+        f"xmlns:mstts='https://www.w3.org/2001/mstts' xml:lang='{locale[0] if locale else 'zh-TW'}'>"
+        f"<voice name='{escape(voice)}'>{silences}{_spoken(text, voice, rate)}</voice>"
+        "</speak>"
+    )
+    request = urllib.request.Request(
+        _endpoint(config, "v1"),
+        data=ssml.encode("utf-8"),
+        method="POST",
+        headers={
+            "Ocp-Apim-Subscription-Key": config["AZURE_SPEECH_KEY"],
+            "Content-Type": "application/ssml+xml",
+            "X-Microsoft-OutputFormat": OUTPUT_FORMAT,
+            "User-Agent": "assistant-arthur",
+        },
+    )
+    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+        audio = response.read()
+    if not audio:
+        raise RuntimeError("微軟語音服務回傳空的音檔")
+    return audio
+
+
+_SENTENCE_END = re.compile(r"(?<=[。！？!?；;\n])")
+
+
+def split_chunks(text: str, limit: int = 220) -> list[str]:
+    """依句子切成小段：第一段短一點，讓聲音早點開始；之後每段不超過 limit 字。"""
+    sentences = [s.strip() for s in _SENTENCE_END.split(text) if s.strip()]
+    chunks: list[str] = []
+    current = ""
+    for sentence in sentences:
+        size = 80 if not chunks else limit
+        if current and len(current) + len(sentence) > size:
+            chunks.append(current)
+            current = ""
+        while len(sentence) > limit:  # 一句就超過上限（例如沒有標點的長段），硬切
+            chunks.append(sentence[:limit])
+            sentence = sentence[limit:]
+        current += sentence
+    if current:
+        chunks.append(current)
+    return chunks

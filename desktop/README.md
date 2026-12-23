@@ -1,0 +1,132 @@
+# 桌面人物 App
+
+助教阿蛇的桌面人物：一個浮在其他視窗上面的 2D 角色，會把 Claude 的回覆說出來、對嘴、換表情，下面同步顯示字幕；也可以直接在旁邊對 Claude 說話、回答它的問題，不用切到 Claude。沒在說話時安靜地待在旁邊，不會搶走打字的焦點。
+
+支援 macOS（Intel 與 Apple 晶片，14.0 以上）和 Windows（10 1809 以上，64 位元）。兩個平台功能相同：Mac 版用 Rust 與 SwiftUI，Windows 版用 C# 與 WPF，放在 `windows/`。
+
+## 組成
+
+| 位置 | 內容 |
+|---|---|
+| `src/face.rs` | 表情與角色個性：共用的表情表加上每個角色自己的設定 |
+| `src/mood.rs` | 依說話、工作狀態、閒置時間決定現在的表情 |
+| `src/lips.rs` | 從聲音的音量算出嘴巴張開多少 |
+| `src/store.rs` | 角色列表與 App 設定 |
+| `src/control.rs`、`src/protocol.rs` | 讓其他程式連進來的通道與指令格式 |
+| `src/chat.rs` | 連著的對話、等使用者回答的問題 |
+| `src/library.rs` | 這台電腦上已經有的對話：Claude 桌面版的清單，加上從 App 開的 |
+| `src/link.rs` | 由 Claude Code 啟動的兩種用法：把話帶進對話（`--bridge`）、等使用者回答（`--ask`） |
+| `mod/` | Claude Code 的外掛（mod），把每個對話接到 App |
+| `ui/` | Mac 的原生介面（SwiftUI）：角落按鈕、字幕、對話框、控制台 |
+| `src/engine.rs` | 角色引擎 [p2l-runtime](https://github.com/tsunehimatoi/p2l-runtime) 的包裝 |
+| `src/mac/` | Mac 專屬：視窗、選單列、Metal 畫圖、播放聲音 |
+| `assets/expressions.json` | 共用的表情表，兩個平台讀同一份 |
+| `windows/app/core/` | Windows 版的規則：跟 `src/` 同名的檔案一對一（表情、情緒、嘴型、對話、指令格式） |
+| `windows/app/ui/` | Windows 版的介面（WPF），跟 `ui/` 同名的檔案一對一 |
+| `windows/app/win/` | Windows 專屬：人物視窗、畫圖、播放聲音、named pipe、通知區圖示 |
+| `windows/tests/` | Windows 版的測試 |
+
+`mod/`、`assets/` 兩個平台共用。Mac 版專屬的是 `src/mac/` 與 `ui/`；`src/` 其他檔案的規則改了，`windows/app/core/` 要跟著改。
+
+安裝檔與安裝步驟見[上一層的 README](../README.md)。下面的指令都在這個資料夾（`desktop/`）執行。
+
+## 使用
+
+從「應用程式」資料夾（Windows 是開始功能表）點開「助教阿蛇」，人物會出現在螢幕右下角，可以拖到別的位置。右上角的光球打開控制台，左上角的對話鈕用來跟 Claude 說話：先選分類（釘選、各專案、未分類），再選開新對話或既有的對話。對方在忙的時候，說的話會先排隊（存在狀態資料夾的 `desktop-queue.json`），確定送到才拿掉。沒在執行的對話會在背景叫醒，接著同一份紀錄說；閒置十分鐘，或在 Claude 打開同一個對話時，App 就會放手。其他選項在選單列（Windows 是通知區）的圖示裡：永遠在最上面、顯示人物、角色、登入時自動打開、結束。
+
+控制台的資料來自背景服務（`127.0.0.1:47321`），「設定」頁可以換風格：四個範本，加上主色、副色、背景、卡片、文字五個可以自己調的顏色，其餘的顏色都從這五個算出來。配色與版面參考 [Horizon UI](https://github.com/horizon-ui/horizon-tailwind-react) 與 [shadcn-admin](https://github.com/satnaing/shadcn-admin)（都是 MIT 授權）。
+
+## 角色
+
+角色放在狀態資料夾（`$XDG_STATE_HOME/assistant-arthur`，預設 `~/.local/state/assistant-arthur`）的 `avatars/<代號>/`：
+
+- `character.p2lrt`：角色檔，用 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 從分層 PSD 產生。
+- `profile.json`：角色個性，可以省略。
+
+```json
+{
+  "name": "顯示的名字",
+  "front_only": true,
+  "style": { "smile": 1, "energy": 1, "eyes": 1, "mouth": 0 },
+  "limits": { "ParamMouthForm": [-1, -0.22] },
+  "replace": { "微笑": "認可" },
+  "expressions": { "認可": { "ParamBrowLY": 0.3 } }
+}
+```
+
+`front_only` 固定正面；`style` 是個性的四個數字：笑的程度（0 是不會笑）、表情的幅度、眼睛張開的程度、嘴角的位置；`limits` 限制參數範圍，套用在每一種表情上；`replace` 把不做的表情換成別的；`expressions` 是這個角色自己的表情。
+
+## 指令格式
+
+Mac 連到狀態資料夾裡的 `desktop.sock`，一行一個 JSON，每個指令回覆一行。Windows 用 named pipe（message 模式，一則一個 JSON），名稱是 `assistant-arthur-desktop-` 加上狀態資料夾完整路徑（轉小寫）的 SHA-256 前 16 個字。
+
+| 指令 | 作用 |
+|---|---|
+| `{"cmd":"play","path":"…","face":"認可","text":"…"}` | 播一段聲音並對嘴、同步顯示字幕，播完才回覆；連線中斷就停止播放 |
+| `{"cmd":"caption","text":"…"}` | 不出聲，只用字幕顯示 |
+| `{"cmd":"stop"}` | 停止說話，回到平常的表情 |
+| `{"cmd":"work","session":"…","state":"thinking","prompt":"…"}` | 工作狀態：`thinking`、`done`、`asking`。回覆裡的 `from_app` 代表這一輪是在 App 裡問的 |
+| `{"cmd":"avatar","id":"…"}` | 換角色 |
+| `{"cmd":"show","visible":true}`、`{"cmd":"on_top","on_top":true}` | 顯示、永遠在最上面 |
+| `{"cmd":"reload"}` | 重新讀角色資料夾 |
+| `{"cmd":"restored","login":true}` | 設定檔從備份拿回來了：重新讀 `desktop.json` 與 `look.json`，並開關「登入時自動打開」 |
+| `{"cmd":"open","window":"dashboard"}` | 打開控制台（`dashboard`）、它的某一頁（`overview`、`skills`、`usage`、`interaction`、`modeling`、`settings`），或對話框（`chat`） |
+| `{"cmd":"quit"}` | 結束 App |
+| `{"cmd":"status"}` | 目前狀態與每個角色會做的表情 |
+
+`session` 與 `ask` 只接受同一支程式的連線。沒有任何指令能替使用者說話或回答：這兩件事只會從視窗上的操作送出去。
+
+## 接上 Claude Code
+
+- 把 App 裡的 `Contents/Resources/mod`（Windows 是安裝資料夾的 `mod`）連結到 `~/.claude/skills/assistant-arthur-desktop`，新開的對話就會自動接上。
+- 在 `~/.claude/settings.json` 的 `PermissionRequest` hook 執行 `assistant-arthur-desktop --ask`，Claude 的問題和權限詢問就會同時出現在人物旁邊。App 沒開或沒有回答時，照舊由 Claude 自己的視窗詢問。
+
+在 Claude Code 2.1.353 測試過。
+
+## 建置
+
+### Mac
+
+需要 Rust 1.100 以上與 Xcode 26 以上。
+
+```bash
+cargo test
+claude plugin test mod
+./scripts/bundle-mac.sh
+```
+
+打包好的 App 在 `dist/`，檔名帶版本號。安裝到「應用程式」資料夾，名稱固定為 `助教阿蛇.app`：
+
+```bash
+./scripts/install-mac.sh
+```
+
+實際啟動檢查一輪（靜音，用獨立的狀態資料夾，裡面要先放好至少一個角色）：
+
+```bash
+python3 scripts/live-check.py target/release/assistant-arthur-desktop <狀態資料夾的上層> <聲音檔>
+```
+
+### Windows
+
+需要 [.NET SDK](https://dotnet.microsoft.com/download/dotnet/11.0) 11.0 以上與 Git for Windows，以下在 Git Bash 執行。`dotnet` 不在 PATH 時，設 `DOTNET_ROOT` 指到放 .NET SDK 的資料夾。
+
+```bash
+./scripts/bundle-windows.sh
+```
+
+會下載人物引擎（核對過雜湊），打包成 `dist/windows/`，裡面附了執行要用的 .NET。安裝檔由上層的 `scripts/package-windows.sh` 做。引擎下載好之後才跑得到全部的測試：
+
+```bash
+cd windows/tests && dotnet test
+```
+
+看每一頁的外觀（只有偵錯版有，不會打開視窗）：
+
+```bash
+cd windows/app && dotnet run -- --screenshots <輸出的資料夾> <風格：soft、night、plain 或 energy>
+```
+
+## 相依套件的版本
+
+p2l-runtime 沒有發布到 crates.io，所以固定在 v1.7.0 的提交；Windows 用官方發布的同一版 DLL。角色檔的格式可能隨版本改變，升級時要連角色檔一起重新測試。
