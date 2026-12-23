@@ -4,6 +4,8 @@
 #define Name "助教阿蛇"
 #define Id "assistant-arthur-desktop"
 #define Exe Id + ".exe"
+; 角色存成的檔案（.asfcm）在系統裡的代號
+#define Model "AssistantArthur.Model"
 
 [Setup]
 ; assistant_arthur/avatar.py 靠 AppId 找到裝在哪裡
@@ -32,6 +34,8 @@ UninstallDisplayIcon={app}\{#Exe}
 CloseApplications=no
 ; 預設會擋掉一般使用者建立的資料夾連結，連從這裡打開的 App 也一起擋；skill 和外掛就是用這種連結掛到 Claude Code 的
 RedirectionGuard=no
+; 請檔案總管重新讀一次檔案類型，.asfcm 的圖示才會馬上出現
+ChangesAssociations=yes
 ; 外觀跟 App 的「柔光」一樣，不用系統預設的樣子。位置在下面的 InitializeWizard 排
 WizardStyle=modern windows11 hidebevels
 WizardBackColor=#F1F4FE
@@ -73,6 +77,14 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs i
 
 [Icons]
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}"
+
+[Registry]
+; 點兩下 .asfcm 就用這個 App 匯入。只登記給目前的使用者，移除時一起拿掉
+Root: HKCU; Subkey: "Software\Classes\{#Model}"; ValueType: string; ValueData: "{#Name}的模型"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "Software\Classes\{#Model}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Exe},0"
+Root: HKCU; Subkey: "Software\Classes\{#Model}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.asfcm"; ValueType: string; ValueData: "{#Model}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.asfcm\OpenWithProgids"; ValueType: string; ValueName: "{#Model}"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
 Filename: "{app}\{#Exe}"; Description: "打開{#Name}"; Flags: nowait postinstall skipifsilent

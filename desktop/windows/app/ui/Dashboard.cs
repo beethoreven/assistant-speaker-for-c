@@ -207,8 +207,10 @@ sealed class Dashboard : Window
             }
             return Wide(choice.Danger ? Kit.Danger(choice.Name, Pick) : Kit.Main(choice.Name, Pick));
         }
-        static Button Wide(Button button) => button.With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Height = 36; });
     }
+
+    /// <summary>小面板裡的按鈕：一顆一排，跟面板一樣寬。</summary>
+    public static Button Wide(Button button) => button.With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Height = 36; });
 
     /// <summary>視窗開著才更新；說話或備份中看得勤一點。</summary>
     private async void Watch()
@@ -263,6 +265,7 @@ sealed class Dashboard : Window
     {
         base.OnClosed(e);
         closed = true;
+        closeSheet?.Invoke(); // 面板跟著視窗一起關，它的收尾也要做
         Content = null;
         Shown = null;
     }

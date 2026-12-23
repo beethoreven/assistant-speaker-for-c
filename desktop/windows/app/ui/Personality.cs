@@ -14,28 +14,47 @@ static class CharacterEditor
         var asking = false;
         var saves = 0;
         var shown = 0; // 個性由 Claude 改過，拉桿要重畫
+        var saving = Task.FromResult(true); // 最後一次存檔，結果是有沒有存成
+        var exported = "";
 
         string[] Faces() => App.State.Avatars.FirstOrDefault(a => a.Id == character.Id)?.Faces ?? [];
         bool Current() => App.State.Avatar == character.Id;
 
-        // 拉桿會連續變動，停下來一下再存
-        async void Change(Persona now)
+        void Change(Persona now)
         {
             if (now == character) return;
             character = now;
             Ui.Refresh();
+            saving = Save(now);
+        }
+
+        // 拉桿會連續變動，停下來一下再存
+        async Task<bool> Save(Persona now)
+        {
             var mine = ++saves;
             await Task.Delay(300);
-            if (mine != saves) return;
+            if (mine != saves) return true;
             try
             {
                 await Service.Post("/api/characters/save", new { id = now.Id, name = now.Name, description = now.Description, style = now.Style.Fields, replace = now.Replace, voice = now.Voice });
+                return true;
             }
             catch (Exception error)
             {
                 note = error.Message;
                 Ui.Refresh();
+                return false;
             }
+        }
+
+        // 剛改的可能還沒存，存完再匯出，對方拿到的才是現在看到的樣子
+        async Task Export()
+        {
+            exported = "";
+            Ui.Refresh();
+            var saved = await saving || await (saving = Save(character)); // 上次沒存成就再試一次
+            exported = saved ? await Modeling.Export(character) : "剛改的沒存成，先不匯出";
+            Ui.Refresh();
         }
 
         async Task Tune()
@@ -118,6 +137,7 @@ static class CharacterEditor
                 })).Unless(() => character.Voice.Length == 0)))));
 
         Dashboard.Sheet(SheetView.Build(null, body, Kit.Row(8, Kit.Danger("刪除這個角色…", () => Dashboard.Ask($"刪除「{character.Name}」？", "角色檔和調好的個性會移到資源回收筒，後悔了可以從那裡放回去。", ("移到資源回收筒", true, Remove))),
-            Kit.Spacer(), Kit.Main("完成", Dashboard.Dismiss))), 640, 700, () => _ = Modeling.Refresh());
+            Kit.Button("匯出模型…", () => { }).Busy(Export).Tip("存成一個檔案，連同個性、表情和配的聲音。對方匯入就能用；參考圖、畫風和金鑰都不在裡面"),
+            Kit.Say(() => exported, 13).One().Muted().Fill(), Kit.Main("完成", Dashboard.Dismiss))), 640, 700, () => _ = Modeling.Refresh());
     }
 }

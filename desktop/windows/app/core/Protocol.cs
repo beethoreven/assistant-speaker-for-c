@@ -20,6 +20,7 @@ namespace AssistantArthurDesktop;
 [JsonDerivedType(typeof(Reload), "reload")]
 [JsonDerivedType(typeof(Restored), "restored")]
 [JsonDerivedType(typeof(Open), "open")]
+[JsonDerivedType(typeof(Import), "import")]
 [JsonDerivedType(typeof(Quit), "quit")]
 [JsonDerivedType(typeof(Look), "status")]
 [JsonDerivedType(typeof(Connect), "session")]
@@ -43,6 +44,8 @@ abstract record Request
     public sealed record Restored(bool Login) : Request;
     /// <summary>打開視窗：chat（對話框）、dashboard（控制台），或控制台的某一頁。</summary>
     public sealed record Open(string Window) : Request;
+    /// <summary>在檔案總管點兩下角色檔案：匯入。只有 Windows 有，Mac 由系統直接交給執行中的 App。</summary>
+    public sealed record Import(string[] Files) : Request;
     public sealed record Quit : Request;
     public sealed record Look : Request;
     /// <summary>一個對話連進來，之後這條連線雙向使用：App 送 Prompt，對方送 SessionEvent。</summary>

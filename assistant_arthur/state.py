@@ -212,7 +212,7 @@ class FileLock:
             self.fh.close()
 
 
-def write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, content: str | bytes) -> None:
     """先寫暫存檔再換上去。
 
     暫存檔名每次都不同：好幾個 session 會同時寫同一個檔，共用一個暫存檔名會互相搶走或寫壞。
@@ -220,8 +220,8 @@ def write_atomic(path: Path, text: str) -> None:
     fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)
     tmp = Path(name)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(text)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(content.encode("utf-8") if isinstance(content, str) else content)
         move(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)

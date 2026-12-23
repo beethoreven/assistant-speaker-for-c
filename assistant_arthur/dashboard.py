@@ -586,6 +586,19 @@ class Handler(BaseHTTPRequestHandler):
     def _json(self, status: int, data: dict) -> None:
         self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
+    def _file(self, content: bytes, ctype: str, to: str, kind: str, **headers: str) -> None:
+        """要存成檔案的內容。給了位置（to）就直接存到那裡，不從網路送回去：有些防毒會檢查本機的 HTTP，大的回應會少最後一段。"""
+        if not to:
+            return self._send(200, content, ctype, **headers)
+        path = Path(to)
+        if not path.is_absolute() or path.suffix.lower() != kind:
+            return self._json(400, {"error": f"檔名要用 {kind} 結尾。"})
+        try:
+            state.write_atomic(path, content)
+        except OSError as error:
+            return self._json(400, {"error": f"存不進這個位置（{error.strerror or error}）。"})
+        self._json(200, {"ok": True})
+
     def do_GET(self) -> None:
         if not self._host_ok():
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -663,15 +676,16 @@ class Handler(BaseHTTPRequestHandler):
             except Exception as error:
                 state.log_error("dashboard-package", error)
                 return self._json(500, {"error": str(error)})
-            return self._send(200, content, "application/zip", Content_Disposition=f'attachment; filename="{filename}"')
+            return self._file(content, "application/zip", str(body.get("file") or ""), ".zip", Content_Disposition=f'attachment; filename="{filename}"')
         if self.path.split("?", 1)[0] == "/api/characters/export":
             try:
-                return self._send(200, share.export(str(body.get("id") or "")), "application/octet-stream")
+                content = share.export(str(body.get("id") or ""))
             except ValueError as error:
                 return self._json(400, {"error": str(error)})
             except OSError as error:
                 state.log_error("character-export", error)
                 return self._json(500, {"error": str(error)})
+            return self._file(content, "application/octet-stream", str(body.get("file") or ""), share.EXTENSION)
         try:
             status, data = act(self.path.split("?", 1)[0], body)
         except Exception as error:

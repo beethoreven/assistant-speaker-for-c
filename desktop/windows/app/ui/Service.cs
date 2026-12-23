@@ -123,6 +123,11 @@ static class Service
         return Load(request);
     }
 
+    private record Saved(bool Ok);
+
+    /// <summary>請背景服務直接存成檔案（body 裡的 file）。不收回來自己存：有些防毒會檢查本機的 HTTP，大的回應會少最後一段。</summary>
+    public static async Task Save(string path, object body) => Read<Saved>(await Post(path, body));
+
     private static async Task<byte[]> Load(HttpRequestMessage request)
     {
         using var response = await Client.SendAsync(request);

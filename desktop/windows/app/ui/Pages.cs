@@ -262,7 +262,7 @@ static class SkillsPage
             Ui.Refresh();
             try
             {
-                await File.WriteAllBytesAsync(dialog.FileName, await Service.Post("/api/skills/package", new { names = selected }));
+                await Service.Save("/api/skills/package", new { names = selected, file = dialog.FileName });
                 Service.Say($"已儲存 {Path.GetFileName(dialog.FileName)}");
             }
             catch (Exception error)

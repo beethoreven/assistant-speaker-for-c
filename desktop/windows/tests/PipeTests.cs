@@ -20,7 +20,7 @@ public class PipeTests
         Assert.AreEqual(new Request.Raise(false), Wire.Read<Request>("""{"cmd":"on_top","on_top":false}"""));
         foreach (var (line, kind) in new[] { ("""{"cmd":"caption","text":"字"}""", typeof(Request.Caption)), ("""{"cmd":"stop"}""", typeof(Request.Stop)), ("""{"cmd":"avatar","id":"a"}""", typeof(Request.Wear)),
             ("""{"cmd":"show","visible":true}""", typeof(Request.Show)), ("""{"cmd":"reload"}""", typeof(Request.Reload)), ("""{"cmd":"restored","login":true}""", typeof(Request.Restored)),
-            ("""{"cmd":"open","window":"chat"}""", typeof(Request.Open)), ("""{"cmd":"quit"}""", typeof(Request.Quit)), ("""{"cmd":"status"}""", typeof(Request.Look)) })
+            ("""{"cmd":"open","window":"chat"}""", typeof(Request.Open)), ("""{"cmd":"import","files":["a.asfcm"]}""", typeof(Request.Import)), ("""{"cmd":"quit"}""", typeof(Request.Quit)), ("""{"cmd":"status"}""", typeof(Request.Look)) })
             Assert.AreEqual(kind, Wire.Read<Request>(line).GetType());
     }
 

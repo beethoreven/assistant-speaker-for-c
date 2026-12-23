@@ -56,6 +56,8 @@ static class Screenshots
             ("categories", () => CategoryEditor.Open([new("自己寫的", [new("開發", ["google-auth", "git-init"]), new("測試", ["tells-check"])]), new("其他", [new("外面抓的", [])])], () => { })),
             ("new-category", () => NewCategory.Open(skill, ["自己寫的", "其他"], (_, _) => { })),
             ("voices", VoiceManager.Open), ("character", () => { if (Modeling.State?.Characters.FirstOrDefault() is { } one) CharacterEditor.Open(one); }),
+            ("brought", () => Modeling.Pretend("已經匯入「小青 2」。「小青」已經有了，這個改叫「小青 2」。他原本配的聲音是「曉臻」，你的選單上沒有，先用你目前的。到「互動」頁的「管理聲音」加進來，就會換成它。",
+                "一個名字很長很長很長很長很長很長很長的檔案.asfcm：這個檔案壞掉了，或不是助教阿蛇匯出的模型，沒有匯入。")),
             ("ask", () => Dashboard.Ask("移除助教阿蛇？", "人物、設定和紀錄都備份好了，重新安裝之後可以拿回來。", ("移除，資料留著", true, () => Task.CompletedTask), ("拿回設定", false, () => Task.CompletedTask))),
         };
         foreach (var (name, open) in sheets)

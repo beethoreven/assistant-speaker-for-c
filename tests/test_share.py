@@ -1,8 +1,11 @@
 """把角色存成一個檔案傳給別人，再匯入。"""
 
+import http.client
 import io
 import json
+import threading
 import zipfile
+from http.server import ThreadingHTTPServer
 
 import pytest
 
@@ -124,3 +127,28 @@ def test_the_service_answers_in_words(red, tmp_path):
     status, data = dashboard.act("/api/characters/import", {"file": saved(tmp_path, share.export("red"))})
     assert status == 200 and data["name"] == "赤鬼 2"
     assert dashboard.act("/api/characters/import", {"file": str(tmp_path / "none")}) == (400, {"error": "找不到這個檔案。"})
+
+
+def test_the_service_saves_the_file_where_it_is_told(red, tmp_path):
+    """不從網路送回去：防毒檢查本機的 HTTP 時，大的回應會少最後一段。"""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(**body):
+        line = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+        line.request("POST", "/api/characters/export", json.dumps(body), {"X-Arthur": "1", "Content-Type": "application/json"})
+        answer = line.getresponse()
+        return answer.status, answer.read()
+
+    try:
+        file = tmp_path / "我的 角色.ASFCM"
+        assert ask(id="red", file=str(file)) == (200, b'{"ok": true}')
+        assert share.bring_in(str(file))["name"] == "赤鬼 2"
+        assert share.bring_in(saved(tmp_path, ask(id="red")[1]))["name"] == "赤鬼 3"  # 沒給位置就照舊回傳內容
+        for wrong in (str(tmp_path / "a.bat"), "a.asfcm", str(tmp_path / "none" / "a.asfcm")):
+            status, said = ask(id="red", file=wrong)
+            assert status == 400 and json.loads(said)["error"]
+        assert ask(id="gone", file=str(file))[0] == 400 and not list(tmp_path.glob("*.tmp"))
+    finally:
+        server.shutdown()
+        server.server_close()

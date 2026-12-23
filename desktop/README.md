@@ -71,6 +71,7 @@ Mac 連到狀態資料夾裡的 `desktop.sock`，一行一個 JSON，每個指�
 | `{"cmd":"reload"}` | 重新讀角色資料夾 |
 | `{"cmd":"restored","login":true}` | 設定檔從備份拿回來了：重新讀 `desktop.json` 與 `look.json`，並開關「登入時自動打開」 |
 | `{"cmd":"open","window":"dashboard"}` | 打開控制台（`dashboard`）、它的某一頁（`overview`、`skills`、`usage`、`interaction`、`modeling`、`settings`），或對話框（`chat`） |
+| `{"cmd":"import","files":["…"]}` | 匯入角色檔案（.asfcm），只有 Windows 有：在檔案總管點兩下時，由新開的那支交給執行中的 App |
 | `{"cmd":"quit"}` | 結束 App |
 | `{"cmd":"status"}` | 目前狀態與每個角色會做的表情 |
 

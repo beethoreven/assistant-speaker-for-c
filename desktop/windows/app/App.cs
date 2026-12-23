@@ -58,13 +58,14 @@ static class App
     // ---- 啟動與結束 ----
 
     /// <param name="alone">只讓人物出現，不打開控制台（登入時自動打開、從開關打開）。</param>
-    public static int Run(bool alone)
+    /// <param name="files">要匯入的角色檔案。</param>
+    public static int Run(bool alone, string[] files)
     {
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
         if (!Pipe.Listen(Store.Folder, new Control(app.Dispatcher)))
         {
-            // 已經在執行：請那一個把控制台拉到前面
-            return alone || Link.Tell(new Request.Open("dashboard"), Allow).GetAwaiter().GetResult() ? 0 : 1;
+            // 已經在執行：請那一個匯入，或把控制台拉到前面
+            return alone || Link.Tell(files.Length > 0 ? new Request.Import(files) : new Request.Open("dashboard"), Allow).GetAwaiter().GetResult() ? 0 : 1;
         }
         // 主迴圈開始之前就會有事要等（讀對話清單、連背景服務）：先說好等完回到這條執行緒，不然會從別的執行緒動到畫面，整個 App 就結束了
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(app.Dispatcher));
@@ -108,7 +109,11 @@ static class App
         Browse();
         watch = new();
         var timer = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Background, (_, _) => Tidy(), app.Dispatcher);
-        app.Dispatcher.BeginInvoke(() => Ui.Run(() => Setup.Check(() => { if (!alone) Dashboard.Open(); })));
+        app.Dispatcher.BeginInvoke(() =>
+        {
+            Ui.Run(() => Setup.Check(() => { if (!alone && files.Length == 0) Dashboard.Open(); }));
+            if (files.Length > 0) Take(files);
+        });
         try
         {
             return app.Run();
@@ -131,6 +136,15 @@ static class App
         Store.Closed = on;
         if (on) watch?.Dispose();
         else watch = new();
+    }
+
+    /// <summary>在檔案總管點兩下角色檔案，就打開「建模」頁並匯入。</summary>
+    private static void Take(string[] files)
+    {
+        if (Setup.Refuse()) return; // Claude Code 還不能用，先處理那個
+        if (!Setup.Waiting) Dashboard.Open(Modeling.Reporting ? null : Page.Modeling); // 一次點好幾個檔案會分開送來：前一個的結果還開著，不要換掉
+        else if (!Setup.Showing) Setup.Open(); // 設定好就會接著匯入
+        Ui.Run(() => Modeling.BringIn(files));
     }
 
     public static void Quit()
@@ -501,6 +515,7 @@ static class App
                 case Request.Restored(var login): Restored(login); break;
                 case Request.Open("chat"): Stage.Note(""); break;
                 case Request.Open(var name): Dashboard.Open(Enum.TryParse<Page>(name, true, out var page) ? page : null); break;
+                case Request.Import(var files): Take(files); break;
                 case Request.Quit: Quit(); break;
             }
         });

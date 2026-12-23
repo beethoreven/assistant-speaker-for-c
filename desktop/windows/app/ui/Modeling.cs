@@ -1,4 +1,5 @@
 // 控制台的「建模」頁：給參考圖 → 複製提示詞去 ChatGPT → 把生好的圖拖回來，其他自動做完。下面是做好的角色。對應 ui/Modeling.swift。
+using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Media.Imaging;
@@ -57,6 +58,134 @@ static class Modeling
         catch (Exception error) { Service.Say(error.Message); }
         await Refresh();
     }
+
+    // ---- 傳給別人、從別人那裡拿來 ----
+
+    /// <summary>角色存成的檔案。</summary>
+    public const string Kind = ".asfcm";
+    private const string Filter = "助教阿蛇的模型|*" + Kind;
+
+    private record Arrival(string Id, string Name, string Note);
+
+    private static readonly Queue<string> coming = [];
+    /// <summary>匯入的結果，留到使用者關掉為止。</summary>
+    private static readonly List<string> brought = [];
+    /// <summary>剛匯入的最後一個角色，可以馬上換過去；都沒有成功就是空的。</summary>
+    private static string newcomer = "";
+    public static bool Bringing { get; private set; }
+    /// <summary>結果的面板開著。</summary>
+    public static bool Reporting { get; private set; }
+
+    /// <summary>匯入一個或多個檔案。正在匯入時又送來的，接在後面一起做。</summary>
+    public static async Task BringIn(string[] files)
+    {
+        foreach (var file in files) coming.Enqueue(file);
+        if (Bringing || coming.Count == 0) return;
+        Bringing = true;
+        Ui.Refresh();
+        try
+        {
+            while (Setup.Showing) await Task.Delay(500);
+            if (Setup.Waiting) // 不設定就把視窗關了：沒有背景服務，匯入不了
+            {
+                coming.Clear();
+                return;
+            }
+            // 點兩下檔案打開 App 時，背景服務可能還沒起來
+            for (var end = Environment.TickCount64 + 15_000; ; await Task.Delay(500))
+            {
+                await Refresh();
+                if (Problem.Length == 0 || Environment.TickCount64 > end) break;
+            }
+            do
+            {
+                while (coming.TryDequeue(out var file))
+                {
+                    try
+                    {
+                        var answer = Service.Read<Arrival>(await Service.Post("/api/characters/import", new { file }));
+                        brought.Add($"已經匯入「{answer.Name}」。{answer.Note}");
+                        newcomer = answer.Id;
+                    }
+                    catch (Exception error)
+                    {
+                        brought.Add($"{Path.GetFileName(file)}：{(error is HttpRequestException ? "背景服務沒有回應，沒有匯入。" : Service.Explain(error))}");
+                    }
+                }
+                await Refresh();
+            } while (coming.Count > 0);
+        }
+        finally
+        {
+            Bringing = false;
+            Ui.Refresh();
+        }
+        Report();
+    }
+
+    /// <summary>結果用面板給使用者看：重名、少了聲音這些事不能一閃就不見。</summary>
+    private static void Report()
+    {
+        if (Reporting) return; // 已經開著的會自己加上新的
+        if (Dashboard.Shown is null) Dashboard.Open(Page.Modeling);
+        Reporting = Dashboard.Shown is not null;
+        Dashboard.Sheet(new Live(() => new { brought, newcomer }, () => Kit.Column(12, [
+            Kit.Head("匯入模型"), .. brought.Select(Kit.Callout), new FrameworkElement { Height = 2 },
+            newcomer.Length == 0 ? null : Dashboard.Wide(Kit.Main("換成這個角色", Wear)), Dashboard.Wide(Kit.Button("好", Dashboard.Dismiss)),
+        ])).Space(22, 20, 22, 22), 400, closing: () =>
+        {
+            Reporting = false;
+            brought.Clear();
+            newcomer = "";
+        });
+
+        static void Wear()
+        {
+            var id = newcomer;
+            Dashboard.Dismiss();
+            App.Reload(); // 背景服務通知過了，但可能還沒收到
+            App.SetAvatar(id);
+        }
+    }
+
+#if DEBUG
+    /// <summary>截圖用的假結果。</summary>
+    public static void Pretend(params string[] results)
+    {
+        brought.AddRange(results);
+        newcomer = "1";
+        Report();
+    }
+#endif
+
+    public static void PickAndBringIn()
+    {
+        var dialog = new OpenFileDialog { Filter = $"{Filter}|所有檔案|*.*", Multiselect = true };
+        if (dialog.ShowDialog(Dashboard.Shown) == true) Ui.Run(() => BringIn(dialog.FileNames));
+    }
+
+    /// <summary>存成一個檔案，回傳要告訴使用者的話；取消就是空的。</summary>
+    public static async Task<string> Export(Persona character)
+    {
+        var dialog = new SaveFileDialog { FileName = FileName(character.Name), Filter = Filter, DefaultExt = Kind };
+        if (dialog.ShowDialog(Dashboard.Shown) != true) return "";
+        try
+        {
+            await Service.Save("/api/characters/export", new { id = character.Id, file = dialog.FileName });
+            return $"已經存成 {Path.GetFileName(dialog.FileName)}";
+        }
+        catch (Exception error)
+        {
+            return $"匯出失敗：{Service.Explain(error)}";
+        }
+    }
+
+    /// <summary>名字裡有檔名不能用的字就換成 -。</summary>
+    internal static string FileName(string name)
+    {
+        var plain = string.Join('-', name.Split(Path.GetInvalidFileNameChars())).Trim();
+        return (plain.Length == 0 ? "角色" : plain) + Kind;
+    }
 }
 
 static class ModelingPage
@@ -89,7 +218,7 @@ static class ModelingPage
                 Part(() => Now.Supported, () => null, () => begin),
                 Part(() => Now.Supported && Now.Projects.Any(p => p.Step != "done"), () => Now.Projects.Where(p => p.Step != "done").Select(p => p.Id),
                     () => Kit.Column(16, [.. Now.Projects.Where(p => p.Step != "done").Select(p => Project(p.Id))])),
-                Kit.Card("我的角色", "", null, CharacterRows.Build()),
+                Mine(),
                 Part(() => Service.On("backup"), () => new { Now.Backup, ago = Show.Ago(Now.Backup.Time) }, Copies),
                 Part(() => Now.Supported && Now.Style.Name.Length > 0, () => Now.Style, StyleCard),
                 Part(() => Now.Supported && Now.Key, () => null, () => KeyCard.Build(true)),
@@ -114,6 +243,33 @@ static class ModelingPage
     /// <summary>符合條件才出現的一塊；不出現時整個收起來，不留空白。</summary>
     private static UIElement Part(Func<bool> wanted, Func<object?> data, Func<UIElement> build) =>
         new Live(() => wanted() ? new { data = data() } : null, () => wanted() ? build() : null);
+
+    /// <summary>做好的和別人給的角色。別人給的檔案可以直接拖進來。</summary>
+    private static UIElement Mine()
+    {
+        var card = Kit.Card("我的角色", $"要傳給別人，按「管理」再按「匯出模型」。別人給的 {Modeling.Kind} 檔案拖進來就能用，不用建模。",
+            Kit.Row(8, new Live(() => Modeling.Bringing, () => Modeling.Bringing ? Kit.Spinner() : null), Kit.Button("匯入模型…", Modeling.PickAndBringIn).Unless(() => Modeling.Bringing)),
+            CharacterRows.Build());
+        var edge = new Border { BorderThickness = new(2), IsHitTestVisible = false, Visibility = Visibility.Hidden }.Use(Border.BorderBrushProperty, "Accent").Use(Border.CornerRadiusProperty, "Radius");
+        var well = new Grid { AllowDrop = true }.Sized([card, edge]);
+        void Over(DragEventArgs e)
+        {
+            var fits = e.Data.GetDataPresent(DataFormats.FileDrop);
+            e.Effects = fits ? DragDropEffects.Copy : DragDropEffects.None;
+            e.Handled = true;
+            edge.Visibility = fits ? Visibility.Visible : Visibility.Hidden;
+        }
+        well.DragEnter += (_, e) => Over(e);
+        well.DragOver += (_, e) => Over(e);
+        well.DragLeave += (_, _) => edge.Visibility = Visibility.Hidden;
+        well.Drop += (_, e) =>
+        {
+            edge.Visibility = Visibility.Hidden;
+            e.Handled = true;
+            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) Ui.Run(() => Modeling.BringIn(files));
+        };
+        return well;
+    }
 
     private static UIElement Install() => Kit.Card(
         Kit.Item("要先安裝綁定工具 PSD2Live（約 80 MB，從 GitHub 下載）", Now.Installing ? Kit.Spinner() : Kit.Main("安裝", () => Ui.Run(() => Modeling.Act("install", new { })))),

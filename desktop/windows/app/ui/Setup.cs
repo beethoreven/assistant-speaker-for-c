@@ -57,6 +57,7 @@ static class Setup
     public static bool CanRemove => Mine;
     /// <summary>附了程式、但還沒設定：設定頁要有地方可以再打開。</summary>
     public static bool Waiting => Now is not null && !Mine;
+    public static bool Showing => window is not null;
 
     private static void Turn(Stage step, string said = "")
     {
