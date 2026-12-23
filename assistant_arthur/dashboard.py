@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 from assistant_arthur import backup, features, full_restore, github, handoff, skills, speech, state, token_report, tokenctl, updates, voices
-from assistant_arthur.modeling import ask_api, characters, projects, prompts, rig, seethrough, style, vault
+from assistant_arthur.modeling import ask_api, characters, projects, prompts, rig, seethrough, share, style, vault
 from assistant_arthur.modeling.ask import AskError
 
 PORT = 47321
@@ -400,6 +400,8 @@ def act_modeling(path: str, body: dict) -> tuple[int, dict]:
                 threading.Thread(target=_install_rig, daemon=True).start()
         elif path == "/api/characters/save":
             characters.save(text("id"), body)
+        elif path == "/api/characters/import":
+            return 200, {"ok": True, **share.bring_in(text("file"))}
         elif path == "/api/characters/tune":
             faces = [str(face) for face in body.get("faces") or []][:40]
             found = prompts.tune(text("description")[:1000], faces)
@@ -662,6 +664,14 @@ class Handler(BaseHTTPRequestHandler):
                 state.log_error("dashboard-package", error)
                 return self._json(500, {"error": str(error)})
             return self._send(200, content, "application/zip", Content_Disposition=f'attachment; filename="{filename}"')
+        if self.path.split("?", 1)[0] == "/api/characters/export":
+            try:
+                return self._send(200, share.export(str(body.get("id") or "")), "application/octet-stream")
+            except ValueError as error:
+                return self._json(400, {"error": str(error)})
+            except OSError as error:
+                state.log_error("character-export", error)
+                return self._json(500, {"error": str(error)})
         try:
             status, data = act(self.path.split("?", 1)[0], body)
         except Exception as error:

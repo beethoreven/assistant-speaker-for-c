@@ -11,6 +11,7 @@ struct CharacterEditor: View {
     @State private var note = ""
     @State private var removing = false
     @State private var saving: Task<Void, Never>?
+    @State private var exported = ""
 
     private var faces: [String] { app.state.avatars.first { $0.id == character.id }?.faces ?? [] }
     private var current: Bool { app.state.avatar == character.id }
@@ -78,6 +79,8 @@ struct CharacterEditor: View {
             Divider()
             HStack {
                 Button("刪除這個角色…", role: .destructive) { removing = true }
+                Button("匯出模型…") { export() }.help("存成一個檔案，連同個性、表情和配的聲音。對方匯入就能用；參考圖、畫風和金鑰都不在裡面")
+                Text(exported).font(.callout).foregroundStyle(Look.shared.theme.muted).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Button("完成") { dismiss() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
             }
@@ -110,6 +113,14 @@ struct CharacterEditor: View {
                 try await service.post("/api/characters/save", ["id": now.id, "name": now.name, "description": now.description, "style": now.style.fields,
                                                                 "replace": now.replace, "voice": now.voice])
             } catch { note = error.localizedDescription }
+        }
+    }
+
+    /// 剛改的可能還沒存，存完再匯出，對方拿到的才是現在看到的樣子。
+    private func export() {
+        Task {
+            await saving?.value
+            exported = await Modeling.shared.export(character)
         }
     }
 

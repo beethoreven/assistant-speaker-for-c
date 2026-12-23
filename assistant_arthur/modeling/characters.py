@@ -12,6 +12,8 @@ from assistant_arthur import avatar, state, voices
 # 個性的四個數字：最小、最大、預設。意思寫在桌面人物的 face.rs
 STYLE = {"smile": (0.0, 1.0, 1.0), "energy": (0.3, 1.5, 1.0), "eyes": (0.5, 1.2, 1.0), "mouth": (-0.8, 0.6, 0.0)}
 
+NAME_LIMIT = 30
+
 
 def folder(character: str) -> Path:
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", character):
@@ -19,7 +21,7 @@ def folder(character: str) -> Path:
     return state.state_dir() / "avatars" / character
 
 
-def _profile(path: Path) -> dict:
+def profile(path: Path) -> dict:
     try:
         data = json.loads((path / "profile.json").read_text(encoding="utf-8"))
         return data if isinstance(data, dict) else {}
@@ -34,15 +36,15 @@ def listing() -> list[dict]:
     for path in sorted(root.iterdir()) if root.is_dir() else []:
         if path.name.startswith(".") or not (path / "character.p2lrt").is_file():
             continue
-        profile = _profile(path)
-        style = profile.get("style") if isinstance(profile.get("style"), dict) else {}
+        about = profile(path)
+        style = about.get("style") if isinstance(about.get("style"), dict) else {}
         portrait = path / "portrait.jpg"
         result.append({
             "id": path.name,
-            "name": str(profile.get("name") or path.name),
-            "description": str(profile.get("description") or ""),
+            "name": str(about.get("name") or path.name),
+            "description": str(about.get("description") or ""),
             "style": {key: float(style.get(key, default)) for key, (_, _, default) in STYLE.items()},
-            "replace": {str(k): str(v) for k, v in (profile.get("replace") or {}).items()},
+            "replace": {str(k): str(v) for k, v in (about.get("replace") or {}).items()},
             "voice": remembered.get(path.name, ""),
             "portrait": str(portrait) if portrait.exists() else "",
         })
@@ -54,18 +56,18 @@ def save(character: str, changes: dict) -> None:
     path = folder(character)
     if not (path / "character.p2lrt").is_file():
         raise ValueError("沒有這個角色。")
-    profile = _profile(path)
+    about = profile(path)
     if name := str(changes.get("name") or "").strip():
-        profile["name"] = name[:30]
+        about["name"] = name[:NAME_LIMIT]
     if "description" in changes:
-        profile["description"] = str(changes["description"])[:1000]
+        about["description"] = str(changes["description"])[:1000]
     if isinstance(changes.get("style"), dict):
-        profile["style"] = {
+        about["style"] = {
             key: round(min(high, max(low, float(changes["style"].get(key, default)))), 3) for key, (low, high, default) in STYLE.items()
         }
     if isinstance(changes.get("replace"), dict):
-        profile["replace"] = {str(k): str(v) for k, v in changes["replace"].items() if k and v and k != v}
-    state.write_atomic(path / "profile.json", json.dumps(profile, ensure_ascii=False, indent=1))
+        about["replace"] = {str(k): str(v) for k, v in changes["replace"].items() if k and v and k != v}
+    state.write_atomic(path / "profile.json", json.dumps(about, ensure_ascii=False, indent=1))
     if voice := voices.find(str(changes.get("voice") or "")):
         voices.remember(character, voice)
     avatar.reload()

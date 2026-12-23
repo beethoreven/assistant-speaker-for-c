@@ -236,6 +236,9 @@ def add(voice: Voice) -> None:
         now = menu()
         if voice.id not in {v.id for v in now}:
             _save_menu([*now, voice])
+            data = _read()
+            if data["by_character"].get(data["character"]) == voice.id:  # 目前的人物就在等這個聲音
+                state.write_atomic(state.state_dir() / "voice.json", json.dumps(data | {"current": voice.id}, ensure_ascii=False, indent=2))
 
 
 def remove(voice: Voice) -> Voice:
@@ -275,11 +278,18 @@ def _read() -> dict:
     }
 
 
-def _update(change) -> Voice:
+def _waiting(data: dict) -> bool:
+    """目前的人物配的聲音不在選單上（例如從別人那裡匯入的角色）：先用別的，但要記得原本配的。"""
+    wanted = str(data["by_character"].get(data["character"], ""))
+    return bool(wanted and not find(wanted) and known(wanted))
+
+
+def _update(change, chosen: bool = False) -> Voice:
+    """chosen：使用者自己選了聲音，不管原本配的是什麼都換掉。"""
     with state.FileLock("voice.lock", wait=5):
         data = _read()
         change(data)
-        if data["character"]:  # 目前的人物最後用的，就是現在這個聲音
+        if data["character"] and (chosen or not _waiting(data)):  # 目前的人物最後用的，就是現在這個聲音
             data["by_character"][data["character"]] = _saved(data).id
         state.write_atomic(state.state_dir() / "voice.json", json.dumps(data, ensure_ascii=False, indent=2))
     return _saved(data)
@@ -312,7 +322,7 @@ def character() -> str:
 
 def set_voice(voice: Voice) -> None:
     """換聲音，並記成目前這個人物最後用的。"""
-    _update(lambda data: data.update(current=voice.id))
+    _update(lambda data: data.update(current=voice.id), chosen=True)
 
 
 def by_character() -> dict[str, str]:

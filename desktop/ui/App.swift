@@ -123,6 +123,7 @@ public func arthurStart(_ stage: UnsafeRawPointer, _ act: @escaping @Sendable @c
         App.shared.act = act
         App.shared.stage = Stage(on: Unmanaged<NSView>.fromOpaque(pointer).takeUnretainedValue())
         NSApp.mainMenu = editingMenu()
+        NSApp.delegate = OpenedFiles.shared
         Setup.shared.check()
     }
 }
@@ -136,6 +137,18 @@ public func arthurUpdate(_ json: UnsafePointer<CChar>) {
         } catch {
             NSLog("介面讀不懂的更新：\(error)")
         }
+    }
+}
+
+/// 在 Finder 點兩下 .asfcm 檔案，就打開「建模」頁並匯入。
+@MainActor final class OpenedFiles: NSObject, NSApplicationDelegate {
+    static let shared = OpenedFiles()
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard !Setup.shared.refuse() else { return } // Claude Code 還不能用，先處理那個
+        let files = urls.filter(\.isFileURL).map(\.path)
+        Dashboard.shared.open(.modeling)
+        Task { await Modeling.shared.bringIn(files) }
     }
 }
 

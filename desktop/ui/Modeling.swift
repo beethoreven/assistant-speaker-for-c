@@ -73,6 +73,62 @@ struct Persona: Decodable, Identifiable, Equatable {
         do { try await Service.shared.post(path, body) } catch { Service.shared.say(error.localizedDescription) }
         await refresh()
     }
+
+    // MARK: 傳給別人、從別人那裡拿來
+
+    /// 角色存成的檔案。
+    static let kind = UTType(filenameExtension: "asfcm", conformingTo: .data) ?? .data
+    /// 剛匯入的結果，跳出來給使用者看：重名、少了聲音這些事不能一閃就不見。
+    var brought = ""
+    /// 剛匯入的最後一個角色，可以馬上換過去；都沒有成功就是空的。
+    private(set) var newcomer = ""
+    private(set) var bringing = false
+
+    /// 匯入一個或多個檔案。點兩下檔案打開 App 時，背景服務可能還沒起來，所以會等一下。
+    func bringIn(_ files: [String]) async {
+        struct Answer: Decodable { let id, name, note: String }
+        guard !files.isEmpty, !bringing else { return }
+        bringing = true
+        defer { bringing = false }
+        newcomer = ""
+        for _ in 0..<20 {
+            await refresh()
+            if problem.isEmpty { break }
+            try? await Task.sleep(for: .milliseconds(500))
+        }
+        var results: [String] = []
+        for file in files {
+            do {
+                let answer = try JSONDecoder().decode(Answer.self, from: await Service.shared.post("/api/characters/import", ["file": file]))
+                results.append("已經匯入「\(answer.name)」。\(answer.note)")
+                newcomer = answer.id
+            } catch { results.append("\((file as NSString).lastPathComponent)：\(error.localizedDescription)") }
+        }
+        await refresh()
+        brought = results.joined(separator: "\n")
+    }
+
+    func pickAndBringIn() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [Self.kind]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "匯入"
+        guard panel.runModal() == .OK else { return }
+        let files = panel.urls.map(\.path)
+        Task { await bringIn(files) }
+    }
+
+    /// 存成一個檔案，回傳要告訴使用者的話；取消就是空的。
+    func export(_ character: Persona) async -> String {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = character.name.replacingOccurrences(of: "/", with: "-") + ".asfcm"
+        panel.allowedContentTypes = [Self.kind]
+        guard panel.runModal() == .OK, let url = panel.url else { return "" }
+        do {
+            try await Service.shared.post("/api/characters/export", ["id": character.id]).write(to: url)
+            return "已經存成 \(url.lastPathComponent)"
+        } catch { return "匯出失敗：\(error.localizedDescription)" }
+    }
 }
 
 struct ModelingPage: View {
@@ -93,7 +149,7 @@ struct ModelingPage: View {
                     newCharacter
                     ForEach(state.projects.filter { $0.step != "done" }) { project in ProjectCard(project: project, page: state.page) { removing = project } }
                 }
-                Card("我的角色") { CharacterRows() }
+                MyCharacters()
                 if Service.shared.on("backup") { BackupCard(backup: state.backup) }
                 if state.supported {
                     if !state.style.name.isEmpty { StyleCard(style: state.style) }
@@ -112,6 +168,10 @@ struct ModelingPage: View {
         .confirmationDialog("刪掉這次的製作？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { project in
             Button("刪除", role: .destructive) { Task { await modeling.act("/api/modeling/remove", ["id": project.id]) } }
         } message: { _ in Text("參考圖、提示詞和做到一半的檔案會刪掉，不能復原。已經做好的角色不受影響。") }
+        .alert("匯入模型", isPresented: Binding(get: { !modeling.brought.isEmpty }, set: { if !$0 { modeling.brought = "" } })) {
+            if !modeling.newcomer.isEmpty { Button("換成這個角色") { App.shared.send("avatar", ["id": modeling.newcomer]) } }
+            Button("好", role: .cancel) {}
+        } message: { Text(modeling.brought) }
         .task {
             while !Task.isCancelled {
                 await modeling.refresh()
@@ -133,6 +193,36 @@ struct ModelingPage: View {
                 TextField("名字，不填就由 Claude 取一個", text: $name).field()
                 TextField("這個角色自己的資料，例如身高、個性、服裝細節（畫風不用寫，會照你的畫風 DNA）", text: $details, axis: .vertical).lineLimit(3...10).field()
             }
+        }
+    }
+}
+
+/// 做好的和別人給的角色。別人給的檔案可以直接拖進來。
+private struct MyCharacters: View {
+    @State private var modeling = Modeling.shared
+    @State private var over = false
+
+    var body: some View {
+        Card(title: "我的角色", note: "要傳給別人，按「管理」再按「匯出模型」。別人給的 .asfcm 檔案拖進來就能用，不用建模。") {
+            if modeling.bringing { ProgressView().controlSize(.small) }
+            Button("匯入模型…") { modeling.pickAndBringIn() }.disabled(modeling.bringing)
+        } content: {
+            CharacterRows()
+        }
+        .overlay {
+            if over { RoundedRectangle(cornerRadius: Look.shared.theme.radius, style: .continuous).strokeBorder(Look.shared.theme.gradient, lineWidth: 2) }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $over) { providers in
+            Task { @MainActor in
+                var files: [String] = []
+                for provider in providers {
+                    if let path = await withCheckedContinuation({ (done: CheckedContinuation<String?, Never>) in
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url?.path) }
+                    }) { files.append(path) }
+                }
+                await modeling.bringIn(files)
+            }
+            return true
         }
     }
 }
