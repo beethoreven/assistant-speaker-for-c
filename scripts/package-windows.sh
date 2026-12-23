@@ -6,6 +6,9 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
 BUILD="$(date +%Y%m%d%H%M%S)-$(git describe --always --dirty)"
+# 有些套件的檔名很長，repo 放得太深會超過 Windows 一個路徑 260 個字的上限
+ROOT=$(cygpath -w "$PWD")
+[ ${#ROOT} -le 40 ] || { echo "資料夾的路徑太長，最多 40 個字：請把 repo 放到比較短的位置再打包（$ROOT）" >&2; exit 1; }
 
 # 全部在 repo 底下做，不用系統的暫存資料夾：防毒會把 AppData\Local 裡剛產生的 exe 丟進沙箱
 STAGE="$PWD/dist/windows-x64"

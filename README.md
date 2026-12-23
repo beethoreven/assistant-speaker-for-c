@@ -206,7 +206,7 @@ gh auth login
 
 ### 自己做安裝檔
 
-做好的放在 `dist/`。需要的工具與版本見 [desktop/README.md](desktop/README.md)；Windows 另外要有 [Inno Setup 7](https://jrsoftware.org/isdl.php)，在 Git Bash 執行。
+做好的放在 `dist/`。需要的工具與版本見 [desktop/README.md](desktop/README.md)；Windows 另外要有 [Inno Setup 7](https://jrsoftware.org/isdl.php)，在 Git Bash 執行，repo 資料夾的路徑不能超過 40 個字。
 
 ```bash
 ./scripts/package-mac.sh
@@ -562,7 +562,7 @@ To update, run a newer installer; it installs to the same place. To remove it, c
 
 ### Build the installer yourself
 
-The output goes to `dist/`. See the README of [desktop/README.md](desktop/README.md) for the tools and versions; Windows also needs [Inno Setup 7](https://jrsoftware.org/isdl.php) and runs in Git Bash.
+The output goes to `dist/`. See the README of [desktop/README.md](desktop/README.md) for the tools and versions; Windows also needs [Inno Setup 7](https://jrsoftware.org/isdl.php), runs in Git Bash, and needs the repo at a path of at most 40 characters.
 
 ```bash
 ./scripts/package-mac.sh
