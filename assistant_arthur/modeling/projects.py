@@ -183,8 +183,12 @@ def use_psd(project: str, source: str) -> None:
 
 
 def retry(project: str) -> None:
-    """從做壞的那一步再試一次。"""
+    """從做壞的那一步再試一次。做好的從切好的圖重做：修圖的程式更新之後，之前做的角色要重做才會變好，不用再切一次。"""
     data = _read(project)
+    if data["step"] == "done":
+        if not (_path(project) / "cut.psd").exists():
+            raise ValueError("切好的圖已經不在了，沒辦法重做。")
+        return _next(project, "repairing")
     _next(project, data.get("failed_at") or ("cutting" if data["step"] == "waiting" else data["step"]))
 
 

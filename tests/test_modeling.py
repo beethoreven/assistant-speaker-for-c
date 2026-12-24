@@ -194,6 +194,27 @@ def test_a_picture_can_be_replaced_while_it_is_being_repaired(tmp_path, monkeypa
     assert (tmp_path / "done.psd").exists()
 
 
+def test_a_finished_character_can_be_made_again_without_cutting(picture, steps):
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.add_second(project, picture)
+    projects.run(project)
+    characters.save(project, {"name": "改過的名字", "style": {"smile": 0.2}})
+    before = list(steps)
+    projects.retry(project)
+    assert projects._read(project)["step"] == "repairing"
+    projects.run(project)
+    again = steps[len(before):]
+    assert projects._read(project)["step"] == "done" and [name for name, *_ in again] == [name for name, *_ in before if name in ("repair", "rig")]
+    assert projects.second_of(project)["added"]  # 第二張圖照樣用上
+    kept = characters.listing()[0]
+    assert kept["name"] == "改過的名字" and kept["style"]["smile"] == 0.2
+    (projects._path(project) / "cut.psd").unlink()
+    with pytest.raises(ValueError, match="沒辦法重做"):
+        projects.retry(project)
+    assert projects._read(project)["step"] == "done"
+
+
 def test_only_characters_made_here_can_get_a_second_picture():
     assert projects.second_of("gold") is None and projects.second_of("Aa_1") is None
 

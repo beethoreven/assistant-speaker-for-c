@@ -65,14 +65,17 @@ struct CharacterEditor: View {
                         }
                     }
                     if let second {
-                        Card("眨眼和閉嘴", note: "補一張同一個角色、閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。會重做大約兩分鐘，調好的個性都留著。") {
+                        Card("重做和補圖", note: "用原本切好的圖重做一次，大約兩分鐘，不用切圖額度。名字、個性和聲音都留著，沒做成功的話角色還是原本的樣子。") {
                             if let making, making.working {
                                 HStack { ProgressView().controlSize(.small); Text(making.message) }
                             } else {
                                 if let making {
                                     Label("沒有重做成功，角色還是原本的樣子。\(making.message)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                    if making.step == "failed" { Button("再試一次") { Task { await Modeling.shared.act("/api/modeling/retry", ["id": character.id]) } } }
+                                    if making.step == "failed" { Button("再試一次") { redo() } }
+                                } else {
+                                    LabeledContent("程式更新過，換成新的做法") { Button("重做一次") { redo() } }
                                 }
+                                Text("補一張閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。").font(.callout).foregroundStyle(Look.shared.theme.muted)
                                 SecondPicture(id: character.id, second: second)
                             }
                         }
@@ -137,6 +140,8 @@ struct CharacterEditor: View {
             } catch { note = error.localizedDescription }
         }
     }
+
+    private func redo() { Task { await Modeling.shared.act("/api/modeling/retry", ["id": character.id]) } }
 
     /// 剛改的可能還沒存，存完再匯出，對方拿到的才是現在看到的樣子。
     private func export() {
