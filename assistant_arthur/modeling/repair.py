@@ -464,7 +464,10 @@ class Repair:
         parts = self.cover(*EYES, "mouth")
         top = max(0, self.chin - int(self.width * 1.9))
         box = (max(0, self.middle - self.width), top, min(self.size, self.middle + self.width), min(self.size, self.chin + int(self.width * .3)))
-        picture = closed.align(self.original, self.second, box, grow(parts > .05, int(self.width * .05)))
+        ignore = grow(parts > .05, int(self.width * .05))
+        picture = closed.align(self.original, self.second, box, ignore)
+        if picture is None and self.background is not None:  # 可能只是背景不一樣，只拿人物再比一次
+            picture = closed.align(self.original, self.second, box, ignore | self.background)
         if picture is None:
             self.log.append(closed.DIFFERENT)
             return

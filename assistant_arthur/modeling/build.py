@@ -16,6 +16,7 @@ from PIL import Image, ImageOps
 from assistant_arthur.modeling.pictures import MISSING
 
 SIZE = 1344
+CLEAR = (128, 128, 128, 255)  # 去背的圖補上的背景
 
 
 def convert(source: Path, target: Path, kind: str, longest: int) -> None:
@@ -41,7 +42,11 @@ def prepare(source: Path, target: Path) -> None:
 def squared(source: Path) -> Image.Image:
     """補成正方形並調整大小。補的顏色取自圖片邊緣，才不會多出一條界線。"""
     with Image.open(source) as opened:
-        image = ImageOps.exif_transpose(opened).convert("RGB")
+        image = ImageOps.exif_transpose(opened)
+        if image.has_transparency_data:  # 去背的圖：透明的地方底下常是黑的，直接拿掉透明會跟黑頭髮混在一起
+            image = image.convert("RGBA")
+            image = Image.alpha_composite(Image.new("RGBA", image.size, CLEAR), image)
+        image = image.convert("RGB")
     side = max(image.size)
     pixels = np.asarray(image)
     edge = np.concatenate([pixels[0], pixels[:, 0], pixels[:, -1]])

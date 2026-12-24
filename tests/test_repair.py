@@ -203,6 +203,39 @@ def test_the_two_pictures_do_not_have_to_be_square_or_the_same_shape(tmp_path, m
     assert {"eye_close-r", "eye_close-l", "mouth_close"} <= set(names)
 
 
+def made_from(folder, first: Image.Image, second: Image.Image) -> tuple[list[str], np.ndarray]:
+    """走跟正式流程一樣的檔案：回傳修好的圖層名稱，和補成正方形的第一張。"""
+    first.save(folder / "first.png")
+    second.save(folder / "second.png")
+    build.prepare(folder / "first.png", folder / "square.png")
+    psd.write(folder / "cut.psd", layers(person("short")), SIZE)
+    build.repair(folder / "square.png", folder / "cut.psd", folder / "made.psd", "yes", str(folder / "second.png"), "eyes,mouth")
+    return (folder / "made.layers").read_text(encoding="utf-8").splitlines(), np.asarray(Image.open(folder / "square.png"))
+
+
+def cut_out(image: Image.Image, under: tuple) -> Image.Image:
+    """去背的圖：背景全透明，底下留著看不見的顏色。"""
+    pixels = np.asarray(image).copy()
+    empty = np.abs(pixels.astype(int) - 128).max(2) < 3
+    pixels[empty] = under
+    return Image.fromarray(np.dstack([pixels, np.where(empty, 0, 255).astype(np.uint8)]), "RGBA")
+
+
+@pytest.mark.parametrize("under", [(0, 0, 0), (255, 255, 255), (240, 190, 160)])
+def test_pictures_with_a_transparent_background_work(tmp_path, monkeypatch, under):
+    monkeypatch.setattr(build, "SIZE", SIZE)
+    names, square = made_from(tmp_path, cut_out(picture(person("short")), under), cut_out(picture(person("short", shut=True)), under))
+    assert {"eye_close-r", "eye_close-l", "mouth_close"} <= set(names)
+    assert np.ptp(square[2, 2].astype(int)) < 6 and 90 < square[2, 2].mean() < 170  # 換成中灰色，不是底下的顏色
+
+
+@pytest.mark.parametrize("background", [(250, 250, 250), (20, 20, 20), (0, 250, 0)])
+def test_the_second_picture_may_have_another_background(tmp_path, monkeypatch, background):
+    monkeypatch.setattr(build, "SIZE", SIZE)
+    names, _ = made_from(tmp_path, picture(person("short")), picture(person("short", shut=True), background))
+    assert {"eye_close-r", "eye_close-l", "mouth_close"} <= set(names)
+
+
 def test_a_second_picture_of_something_else_is_left_out():
     parts = person("short")
     other = Image.fromarray(np.random.default_rng(0).integers(0, 255, (64, 64, 3), np.uint8)).resize((SIZE, SIZE))
