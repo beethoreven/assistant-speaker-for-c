@@ -10,12 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import state, voices
+from assistant_arthur import dashboard, state, voices
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from assistant_arthur.modeling import ask, ask_api, build, characters, mouth, projects, prompts, psd, rig, secret, seethrough, style, vault
+from assistant_arthur.modeling import ask, ask_api, build, characters, finished, mouth, projects, prompts, psd, rig, secret, seethrough, style, vault
 
 REAL = {"describe": prompts.describe, "check": prompts.check, "check_second": prompts.check_second}  # 下面會換成假的
 
@@ -213,6 +213,55 @@ def test_a_finished_character_can_be_made_again_without_cutting(picture, steps):
     with pytest.raises(ValueError, match="沒辦法重做"):
         projects.retry(project)
     assert projects._read(project)["step"] == "done"
+
+
+def test_the_result_stays_until_the_user_has_seen_it(picture, monkeypatch):
+    def makes(notes, model):
+        monkeypatch.setattr(projects, "_image_step", lambda kind, source, target, *rest: target.write_bytes(b"x") and (notes if kind == "repair" else ""))
+        monkeypatch.setattr(rig, "build", lambda psd, folder, **_: (folder / "character.p2lrt").write_bytes(model) and folder / "character.p2lrt")
+
+    told = []
+    monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
+    makes("補回睫毛 r、補回睫毛 l", b"1")
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    assert "放進「我的角色」" in only()["finished"]["title"] and only()["finished"]["changes"] == []
+    characters.save(project, {"name": "改過的名字"})
+    makes("補回睫毛 r、補回睫毛 l、從原圖補回 face（959 像素）、從原圖補回 face（904 像素）、嘴巴去掉多切的皮膚", b"2")
+    projects.retry(project)
+    assert only()["finished"] is None  # 又開始做，上一次的就不用留了
+    projects.run(project)
+    assert "這次多修正了" in only()["finished"]["title"] and only()["finished"]["changes"] == ["補回臉缺掉的地方", "嘴巴去掉多切的皮膚"]
+    assert told[-1] == "「改過的名字」重做好了，已經換成新的樣子。"
+    assert only()["finished"]  # 看了、更新了都還在，按了才不見
+    assert dashboard.act("/api/modeling/seen", {"id": project})[0] == 200 and only()["finished"] is None and only()["step"] == "done"
+    projects.retry(project)
+    projects.run(project)
+    assert "一模一樣" in only()["finished"]["title"] and only()["finished"]["changes"] == []
+    state.remove_tree(characters.folder(project))
+    assert only()["finished"] is None  # 角色刪掉了
+
+
+def test_a_redo_that_failed_first_is_still_compared_with_the_original(picture, monkeypatch):
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    works = rig.build
+    monkeypatch.setattr(rig, "build", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("綁定壞了")))
+    projects.retry(project)
+    projects.run(project)
+    assert only()["step"] == "failed" and only()["finished"] is None
+    monkeypatch.setattr(rig, "build", works)
+    projects.retry(project)
+    projects.run(project)
+    assert "一模一樣" in only()["finished"]["title"]
+
+
+def test_repair_notes_are_told_in_plain_words():
+    notes = "handwear-r 移到衣服前面、handwear-l 移到衣服前面、補回胸前長髮 r（12 像素）、從原圖補回 back hair（9 像素）、從原圖補回 topwear r（9 像素）、加上 eye_close-r、加上 mouth_close、第二張圖上找不到 eye_close-l、不用修"
+    assert finished.plain(notes) == ["手移到衣服前面", "補回胸前的長髮", "補回後面的頭髮缺掉的地方", "補回衣服缺掉的地方", "眨眼改用第二張圖的眼睛", "閉嘴改用第二張圖的嘴巴", "第二張圖上找不到閉著的眼睛"]
+    assert finished.plain("不用修") == finished.plain("") == []
 
 
 def test_only_characters_made_here_can_get_a_second_picture():
@@ -534,8 +583,6 @@ def test_characters_are_backed_up_and_come_back(tmp_path, monkeypatch):
 
 def test_a_backup_and_a_restore_never_run_together(monkeypatch):
     # 回答「已經開始」的話，App 會把進行中那一次的結果當成這一次的
-    from assistant_arthur import dashboard
-
     monkeypatch.setitem(dashboard._vault_job, "running", True)
     for path in ("/api/modeling/backup", "/api/modeling/restore"):
         code, said = dashboard.act(path, {"settings": True})

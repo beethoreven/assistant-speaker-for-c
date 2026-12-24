@@ -12,6 +12,8 @@ struct ModelingState: Decodable {
         let second: Second
         let problems: [String]
         let retry_at, expires: Double?
+        /// 做完留下的訊息，使用者按「知道了」才會不見。
+        let finished: Finished?
 
         var working: Bool { ["writing", "checking", "cutting", "repairing", "rigging"].contains(step) }
         /// 五個階段裡走到第幾個。
@@ -30,6 +32,11 @@ struct ModelingState: Decodable {
     struct Second: Decodable, Equatable {
         let prompt, note: String
         let added: Bool
+    }
+    struct Finished: Decodable, Equatable {
+        let title: String
+        let changes: [String]
+        let time: Double
     }
     /// 使用者自己的畫風規格，所有角色共用。
     struct Drawing: Decodable, Equatable {
@@ -154,7 +161,21 @@ struct ModelingPage: View {
                     if state.style.name.isEmpty { StyleCard(style: state.style) }
                     newCharacter
                     ImportCard()
-                    ForEach(state.projects.filter { $0.step != "done" }) { project in ProjectCard(project: project, page: state.page) { removing = project } }
+                    ForEach(state.projects) { project in
+                        if project.step != "done" {
+                            ProjectCard(project: project, page: state.page) { removing = project }
+                        } else if let finished = project.finished { // 進度原本就在這裡，做完也在同一個地方交代
+                            Card {
+                                HStack(alignment: .top, spacing: 14) {
+                                    Portrait(path: project.picture, size: 60)
+                                    VStack(alignment: .leading, spacing: 7) {
+                                        Text(state.characters.first { $0.id == project.id }?.name ?? project.name).font(.headline)
+                                        FinishedNote(id: project.id, finished: finished)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
                 Card("我的角色", note: "要傳給別人，按「管理」再按「匯出模型」。") { CharacterRows() }
                 if Service.shared.on("backup") { BackupCard(backup: state.backup) }
@@ -316,6 +337,24 @@ struct PictureWell: View {
     private static func keep(_ data: Data, _ kind: String) -> String? {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("picture-\(UUID().uuidString).\(kind)")
         return (try? data.write(to: file)) == nil ? nil : file.path
+    }
+}
+
+/// 做完了、改了什麼。一直留著，按「知道了」才不見。
+struct FinishedNote: View {
+    let id: String
+    let finished: ModelingState.Finished
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 4) {
+                Label(finished.title, systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                ForEach(finished.changes, id: \.self) { Text("• \($0)") }
+                Text(Show.moment(finished.time)).font(.caption).foregroundStyle(Look.shared.theme.muted)
+            }
+            Spacer()
+            Button("知道了") { Task { await Modeling.shared.act("/api/modeling/seen", ["id": id]) } }
+        }
     }
 }
 

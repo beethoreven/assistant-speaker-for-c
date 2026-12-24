@@ -19,6 +19,8 @@ struct CharacterEditor: View {
     /// 補第二張圖之後的重做：正在做，或停下來了。
     private var making: ModelingState.Project? { Modeling.shared.state?.projects.first { $0.id == character.id && $0.step != "done" } }
 
+    private var finished: ModelingState.Finished? { Modeling.shared.state?.projects.first { $0.id == character.id }?.finished }
+
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
@@ -69,6 +71,7 @@ struct CharacterEditor: View {
                             if let making, making.working {
                                 HStack { ProgressView().controlSize(.small); Text(making.message) }
                             } else {
+                                if let finished { FinishedNote(id: character.id, finished: finished) }
                                 if let making {
                                     Label("沒有重做成功，角色還是原本的樣子。\(making.message)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                                     if making.step == "failed" { Button("再試一次") { redo() } }

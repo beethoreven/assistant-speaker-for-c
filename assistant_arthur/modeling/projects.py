@@ -18,7 +18,7 @@ import uuid
 from pathlib import Path
 
 from assistant_arthur import state
-from assistant_arthur.modeling import characters, pictures, prompts, rig, seethrough, style
+from assistant_arthur.modeling import characters, finished, pictures, prompts, rig, seethrough, style
 from assistant_arthur.modeling.ask import AskError
 
 # 由背景執行緒做的步驟，照順序
@@ -87,7 +87,7 @@ def listing() -> list[dict]:
         picture = next((folder / name for name in ("drawn.png", "reference.jpg") if (folder / name).exists()), None)
         result.append({**{key: data.get(key) for key in PUBLIC}, "picture": str(picture or ""), "prompt": _prompt(data), "custom": bool(data.get("appearance")),
                        "recovered": data["step"] == "waiting" and (data.get("retry_at") or 0) <= time.time(),
-                       "insist": data.get("insist", True), "second": _second(data), "expires": None if data["step"] in (*WORKING, "done") else data["updated"] + KEEP_SECONDS})
+                       "insist": data.get("insist", True), "second": _second(data), "finished": data.get("finished") if characters.folder(data["id"]).exists() else None, "expires": None if data["step"] in (*WORKING, "done") else data["updated"] + KEEP_SECONDS})
     return result
 
 
@@ -192,6 +192,11 @@ def retry(project: str) -> None:
     _next(project, data.get("failed_at") or ("cutting" if data["step"] == "waiting" else data["step"]))
 
 
+def seen(project: str) -> None:
+    """使用者看過做完的訊息了，不用再顯示。"""
+    _update(project, finished=None)
+
+
 def remove(project: str) -> None:
     with _lock:
         _read(project)
@@ -214,7 +219,10 @@ def _next(project: str, step: str, **changes) -> None:
     if step not in WORKING:
         raise ValueError("這一步不能重來。")
     with _lock:
-        _update(project, step=step, message=SAY[step], retry_at=None, failed_at=None, revision=_read(project)["revision"] + 1, **changes)
+        data = _read(project)
+        if data["step"] == "done":
+            changes["before"] = finished.before(project, data.get("notes", ""))
+        _update(project, step=step, message=SAY[step], retry_at=None, failed_at=None, finished=None, revision=data["revision"] + 1, **changes)
     _wake.set()
 
 
@@ -337,8 +345,10 @@ def _rig(data: dict, folder: Path) -> dict:
     portrait = folder / "portrait.jpg"
     pictures.convert(folder / "square.png", portrait, "jpeg", 600)
     characters.add(data["id"], data["name"], model, portrait)
-    state.notify("助教阿蛇：建模", f"「{data['name'] or '新角色'}」做好了，已經放進角色清單。")
-    return {"step": "done", "message": "做好了"}
+    said = finished.tell(data["id"], data.get("notes", ""), data.get("before"))
+    name = next((item["name"] for item in characters.listing() if item["id"] == data["id"]), data["name"])  # 做好之後可能改過名字
+    state.notify("助教阿蛇：建模", f"「{name}」{said['title'].split('。')[0]}。")
+    return {"step": "done", "message": "做好了", "finished": said, "before": None}
 
 
 STEPS = {"writing": _write, "checking": _check, "cutting": _cut, "repairing": _repair, "rigging": _rig}

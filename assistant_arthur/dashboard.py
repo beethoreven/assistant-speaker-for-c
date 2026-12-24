@@ -384,6 +384,8 @@ def act_modeling(path: str, body: dict) -> tuple[int, dict]:
             projects.use_psd(text("id"), text("picture"))
         elif path == "/api/modeling/retry":
             projects.retry(text("id"))
+        elif path == "/api/modeling/seen":
+            projects.seen(text("id"))
         elif path == "/api/modeling/remove":
             projects.remove(text("id"))
         elif path == "/api/modeling/style":
