@@ -171,6 +171,24 @@ def test_what_is_already_here_stays_unless_it_was_ticked(hub):
     assert [p.read_text(encoding="utf-8") for p in kept] == ["# 備份之後又改過\n"]
 
 
+def test_the_way_a_path_is_written_is_not_a_change(hub, capsys):
+    used_computer()
+    home = Path.home()
+    rules = write(home / ".claude" / "CLAUDE.md", f"規則在 {home / 'rules'}，也可以寫 {home.as_posix()}/rules\n")
+    settings = home / ".claude" / "settings.json"
+    write(settings, json.dumps(json.loads(settings.read_text(encoding="utf-8")) | {"plansDirectory": str(home / "plans")}))
+    before = rules.read_bytes()
+    github.connect()
+    back_up()
+    shown = full_restore.preview()
+    assert not shown["changed"] and not shown["new"]
+    full_restore.run(False, ["claude-md", "settings"])
+    assert rules.read_bytes() == before and not list((state.state_dir() / "before-restore").rglob("CLAUDE.md"))
+    capsys.readouterr()
+    assert backup.restore(apply=True) == 0
+    assert "相同，略過：~/.claude/CLAUDE.md" in capsys.readouterr().out and rules.read_bytes() == before
+
+
 def test_memory_goes_to_the_project_folder_of_the_backup(hub, tmp_path, monkeypatch):
     place = tmp_path / "other-disk"
     (place / "demo").mkdir(parents=True)

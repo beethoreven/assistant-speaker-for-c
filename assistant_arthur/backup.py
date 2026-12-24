@@ -982,14 +982,16 @@ def restore(apply: bool, source: str | None = None) -> int:
     stamp = time.strftime("%Y%m%d%H%M%S")
     for src, dst in restore_plan(home, backup):
         shown = f"~/{dst.relative_to(home).as_posix()}" if dst.is_relative_to(home) else str(dst)
-        text = _show_home(src.read_text(encoding="utf-8"), home)
-        if dst.exists() and _text(dst) == text:
+        saved = src.read_text(encoding="utf-8")
+        text = _show_home(saved, home)
+        here = _text(dst) if dst.exists() else None
+        if here is not None and _hide_home(here, home) == saved:  # 用備份裡的寫法比：只差斜線不算不同
             print(f"相同，略過：{shown}")
             continue
         action = "覆蓋（原檔先備份）" if dst.exists() else "新增"
         print(f"{action}：{shown}")
         if shown == "~/.claude/settings.json" or shown.startswith("~/.claude/hooks/"):
-            _show_diff((_text(dst) or "") if dst.exists() else "", text)
+            _show_diff(here or "", text)
         if apply:
             dst.parent.mkdir(parents=True, exist_ok=True)
             if dst.exists():

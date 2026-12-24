@@ -98,8 +98,10 @@ def units() -> list[Unit]:
         for source, target in backup.entry_plan(entry, home, folder):
             if not source.is_file() or not _allowed(target, home):
                 continue
-            wanted = _comparable(unit.key, backup._show_home(source.read_text(encoding="utf-8"), home))
+            wanted = _comparable(unit.key, source.read_text(encoding="utf-8"))
             here = backup._text(target) if target.exists() else None
+            if here is not None:  # 用備份裡的寫法比：Windows 的路徑有好幾種寫法，只差斜線不算改過
+                here = backup._hide_home(here, home)
             if not target.exists() or (unit.key == "settings" and here is not None and _comparable("settings", here) == "{}"):
                 if unit.key != "settings" or wanted != "{}":
                     unit.missing.append((source, target))  # 只有我們剛掛上的 hook，等於使用者還沒有設定
