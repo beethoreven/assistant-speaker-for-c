@@ -27,7 +27,7 @@ static class CategoryEditor
     private sealed class Sub(string name, string[] skills) { public string Name = name; public readonly string[] Skills = skills; }
     private sealed class Group(string name, List<Sub> subs) { public string Name = name; public readonly List<Sub> Subs = subs; }
 
-    public static void Open(Skills.Group[] now, Action saved)
+    public static void Open(Skills.Group[] now, Action saved, Action? closing = null)
     {
         var groups = now.Select(g => new Group(g.Name, [.. g.Subs.Select(s => new Sub(s.Name, s.Names))])).ToList();
         var (problem, working, round) = ("", false, 0);
@@ -62,7 +62,12 @@ static class CategoryEditor
             Ui.Refresh();
             try
             {
-                await Service.Post("/api/skills/categories", new { categories = groups.Select(g => new { name = g.Name, subs = g.Subs.Select(s => new { name = s.Name, skills = s.Skills }) }) });
+                await Service.Post("/api/skills/categories", new
+                {
+                    categories = groups.Select(g => new { name = g.Name, subs = g.Subs.Select(s => new { name = s.Name, skills = s.Skills }) }),
+                    // 打開時的樣子。整理到一半，另一台的修改剛好進來的話，背景服務靠它把兩邊合在一起
+                    before = now.Select(g => new { name = g.Name, subs = g.Subs.Select(s => new { name = s.Name, skills = s.Names }) }),
+                });
                 Dashboard.Dismiss();
                 saved();
             }
@@ -77,6 +82,6 @@ static class CategoryEditor
         Dashboard.Sheet(SheetView.Build(Kit.Row(12, Kit.Text("整理分類", 17, true).Fill(), Kit.Button("加一個大分類", () => Change(() => groups.Add(new("", [new("", [])]))))),
             new Live(() => round, () => groups.Count == 0 ? Kit.Text("還沒有分類。").Muted() : Kit.Column(14, [.. groups.Select(Row)])),
             Kit.Row(14, new Live(() => problem, () => problem.Length > 0 ? Kit.Warn(problem) : Kit.Callout("刪掉分類，裡面的 skill 會變成未分類，不會被刪除。").Muted()).Fill(),
-                Kit.Button("取消", Dashboard.Dismiss), Kit.Main("儲存", () => Ui.Run(Save)).Unless(() => working))), 600, 600);
+                Kit.Button("取消", Dashboard.Dismiss), Kit.Main("儲存", () => Ui.Run(Save)).Unless(() => working))), 600, 600, closing);
     }
 }

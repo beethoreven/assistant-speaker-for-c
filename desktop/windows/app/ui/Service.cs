@@ -72,8 +72,13 @@ record Usage(double Since, Usage.Session[] Sessions, Usage.OfficialUse Official,
 record Skill(string Name, string Short, string Description, string? Group, string? Sub, int Files, long Size, double Updated);
 
 /// <summary>Editable：編輯分類用，連同每個分類裡有哪些 skill。</summary>
-record Skills([property: System.Text.Json.Serialization.JsonPropertyName("skills")] Skill[] All, Skills.Category[] Categories, Skills.Group[] Editable)
+record Skills([property: System.Text.Json.Serialization.JsonPropertyName("skills")] Skill[] All, Skills.Category[] Categories, Skills.Group[] Editable, Skills.Syncing Sync)
 {
+    /// <summary>分類在使用者的幾台電腦之間同步。News：從另一台拿到的修改，按「知道了」才不見。</summary>
+    public record Syncing(bool On, bool Running, string Problem, Apart[] Apart, double? Time = null, News? News = null);
+    public record News(string[] Changes, double Time);
+    /// <summary>兩台放得不一樣，要使用者選。</summary>
+    public record Apart(string Skill, string Here, string There);
     public record Category(string Name, string[] Subs);
     public record Group(string Name, Part[] Subs);
     public record Part(string Name, [property: System.Text.Json.Serialization.JsonPropertyName("skills")] string[] Names);

@@ -56,7 +56,7 @@ def test_two_computers_that_never_met_keep_everything():
 # ---- 兩台電腦 ----
 
 def git(*arguments):
-    return subprocess.run(["git", *map(str, arguments)], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *map(str, arguments)], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 @pytest.fixture

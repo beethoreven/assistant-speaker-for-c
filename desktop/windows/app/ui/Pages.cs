@@ -247,7 +247,9 @@ static class SkillsPage
         Skills? data = null;
         var (problem, group, sub) = ("", "", "");
         var selected = new SortedSet<string>(StringComparer.Ordinal);
-        var saving = false;
+        var (saving, arranging, watching) = (false, false, false);
+        FrameworkElement? page = null;
+        var asked = 0;
         var search = Kit.Field("搜尋名稱或說明");
         search.TextChanged += (_, _) => Ui.Refresh();
 
@@ -278,9 +280,12 @@ static class SkillsPage
 
         async Task Load()
         {
+            var round = ++asked; // 又問了一次的話，比較早的回答就不要了，不然舊的分類會蓋掉新的
             try
             {
-                (data, problem) = (await Service.Get<Skills>("/api/skills"), "");
+                var got = await Service.Get<Skills>("/api/skills");
+                if (round != asked) return;
+                (data, problem) = (got, "");
                 // 正在看的分類被改名或刪掉
                 var now = data.Categories.FirstOrDefault(c => c.Name == group);
                 if (now is null && group != "未分類") group = "";
@@ -288,16 +293,33 @@ static class SkillsPage
             }
             catch (Exception error)
             {
+                if (round != asked) return;
                 problem = error.Message;
             }
             Ui.Refresh();
+            if (data?.Sync.Running == true && !watching) Ui.Run(Watch);
         }
 
-        void Put(Skill skill, string group, string sub) => Ui.Run(async () =>
+        // 正在跟另一台同步：看到做完，拿到新的分類馬上換。正在整理分類時先不換
+        async Task Watch()
         {
-            await Service.Act("/api/skills/category", new { skill = skill.Name, group, sub });
+            watching = true;
+            while (data?.Sync.Running == true)
+            {
+                await Task.Delay(1000);
+                if (page?.IsLoaded != true) break;
+                if (!arranging) await Load();
+            }
+            watching = false;
+        }
+
+        void Act(string action, object body) => Ui.Run(async () =>
+        {
+            await Service.Act($"/api/skills/{action}", body);
             await Load();
         });
+
+        void Put(Skill skill, string group, string sub) => Act("category", new { skill = skill.Name, group, sub });
 
         // 分類標籤，按下去就能換
         Button Category(Skill skill)
@@ -333,6 +355,24 @@ static class SkillsPage
             Ui.Refresh();
         }).Follow(b => { b.Content = Shown().Any() && Shown().All(s => selected.Contains(s.Name)) ? "全部不選" : "全選"; b.IsEnabled = Shown().Any(); });
 
+        // 分類跟其他電腦同步的樣子：拿到什麼、有沒有要選的、上次是什麼時候
+        var synced = new Live(() => data?.Sync is { On: true } sync ? new { sync, ago = Show.Ago(sync.Time) } : null, () =>
+        {
+            if (data?.Sync is not { On: true } sync) return null;
+            var news = sync.News is not { } got ? null : Kit.Row(12,
+                Kit.Column(4, [Kit.Label("從你的另一台電腦拿到新的分類", Sign.Sync, "Good"), .. got.Changes.Select(c => Kit.Text($"• {c}")), Kit.Caption(Show.Moment(got.Time)).Muted()]).Fill(),
+                Kit.Button("知道了", () => Act("seen", new { })).Top());
+            // 分類的名稱可以很長：按鈕留刪節號，前面的問題才有地方放
+            Button Use(string text, Skills.Apart item, string use) => Kit.Button(text, () => Act("choose", new { skill = item.Skill, use }))
+                .With(b => (b.MaxWidth, b.Content) = (230, Kit.Callout(text).One())).Tip(text).Named(text);
+            var apart = sync.Apart.Select(item => Kit.Row(12, Kit.Label($"「{item.Skill}」兩台放的地方不一樣，要用哪一個？", Sign.Question, "Warn").Fill(),
+                Use($"這台的「{item.Here}」", item, "here"), Use($"另一台的「{item.There}」", item, "there")));
+            return Kit.Column(12, news is null && sync.Apart.Length == 0 ? null : Kit.Card([news, .. apart]),
+                Kit.Row(6, sync.Running ? Kit.Spinner(12) : null, Kit.Caption(sync.Running ? "正在跟你的其他電腦同步分類"
+                    : sync.Problem.Length > 0 ? $"分類還沒同步，下次打開這頁會再試。（{sync.Problem}）"
+                    : sync.Time is null ? "分類會跟你的其他電腦同步" : $"分類會跟你的其他電腦同步，上次同步：{Show.Ago(sync.Time)}").Muted().Fill()));
+        });
+
         UIElement Tile(Skill skill)
         {
             var tick = new Live(() => selected.Contains(skill.Name), () =>
@@ -365,7 +405,12 @@ static class SkillsPage
         });
 
         Ui.Run(Load);
-        var arrange = Kit.Button("整理分類…", () => CategoryEditor.Open(data!.Editable, () => Ui.Run(Load))).Unless(() => data is null);
-        return Kit.Board("Skill", () => data is null ? "讀取中" : $"共 {data.All.Length} 個，勾選後可以存成安裝包，按分類可以換", Kit.Row(10, arrange, save), Kit.Row(10, search.Fill(), filters, all), list);
+        var arrange = Kit.Button("整理分類…", () =>
+        {
+            arranging = true;
+            CategoryEditor.Open(data!.Editable, () => Ui.Run(Load), () => arranging = false);
+        }).Unless(() => data is null);
+        page = (FrameworkElement)Kit.Board("Skill", () => data is null ? "讀取中" : $"共 {data.All.Length} 個，勾選後可以存成安裝包，按分類可以換", Kit.Row(10, arrange, save), Kit.Row(10, search.Fill(), filters, all), synced, list);
+        return page;
     }
 }
