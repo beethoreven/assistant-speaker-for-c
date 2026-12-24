@@ -1,5 +1,8 @@
 """建模的流程。使用者只做兩件事：給參考圖、把 ChatGPT 生好的圖放回來；其他由背景執行緒一路做完。
 
+生好的圖有兩張：第一張睜眼、張嘴，一定要有；第二張是同一張閉眼、閉嘴，可以不給。第二張不用切圖，
+什麼時候放進來都可以，做好之後才補的話，從修圖那一步重做。用不上時照樣做完，只是眨眼和閉嘴由程式推算。
+
 每個角色一個資料夾（狀態資料夾的 modeling/<代號>/），進度寫在 project.json。儀表板服務重開後會從沒做完的那一步接著做。
 只有切圖例外：次數很少，所以一定是使用者放進圖或按了按鈕才切。額度用完、切到一半中斷都停著，不會自己再切。
 """
@@ -24,6 +27,8 @@ SAY = {"writing": "Claude 正在看圖寫提示詞", "checking": "Claude 正在�
        "repairing": "正在用原圖修正圖層", "rigging": "正在綁定動作，大約一分鐘"}
 KEEP_SECONDS = 30 * 24 * 3600  # 停著沒動多久就刪掉
 PUBLIC = ("id", "name", "step", "message", "problems", "fix", "retry_at", "updated")
+UNUSED = "沒有用上"  # 第二張圖不能用時，說明都以這幾個字結尾
+REDRAW = "請重新畫一張：臉和身體完全正對鏡頭，整張臉都露出來，沒有頭髮、手、面具、口罩或道具擋住；嘴巴自然張開，看得到口腔內部和上排牙齒。其他全部保持不變。"
 
 _lock = threading.RLock()
 _wake = threading.Event()
@@ -32,6 +37,10 @@ _started = False
 
 class Stale(Exception):
     """做到一半，使用者換了圖或刪掉了；結果不要。"""
+
+
+class Unusable(Exception):
+    """切好了，但缺了一定要有的部分。同一張再試也一樣，要換一張圖。"""
 
 
 def root() -> Path:
@@ -78,13 +87,25 @@ def listing() -> list[dict]:
         picture = next((folder / name for name in ("drawn.png", "reference.jpg") if (folder / name).exists()), None)
         result.append({**{key: data.get(key) for key in PUBLIC}, "picture": str(picture or ""), "prompt": _prompt(data), "custom": bool(data.get("appearance")),
                        "recovered": data["step"] == "waiting" and (data.get("retry_at") or 0) <= time.time(),
-                       "expires": None if data["step"] in (*WORKING, "done") else data["updated"] + KEEP_SECONDS})
+                       "insist": data.get("insist", True), "second": _second(data), "expires": None if data["step"] in (*WORKING, "done") else data["updated"] + KEEP_SECONDS})
     return result
 
 
 def _prompt(data: dict) -> str:
     """每次重新組，換了畫風規格馬上反映出來。"""
     return prompts.build(**{key: data.get(key, "") for key in ("name", "appearance", "adjust", "background", "details", "wish")})
+
+
+def _second(data: dict) -> dict:
+    return {"prompt": prompts.SECOND, "added": bool(data.get("second")), "note": data.get("second_note", "")}
+
+
+def second_of(character: str) -> dict | None:
+    """做好的角色還能不能補第二張圖。別人給的、過程檔案已經不在的不行。"""
+    try:
+        return _second(_read(character)) if (_path(character) / "cut.psd").exists() else None
+    except ValueError:
+        return None
 
 
 # ---- 使用者做的事 ----
@@ -119,6 +140,8 @@ def pack(project: str) -> dict:
 def draw(project: str, picture: str, anyway: bool = False) -> None:
     """放進 ChatGPT 生好的圖，之後一路自動做完。anyway：檢查說有問題，使用者還是要用這張。"""
     if anyway:
+        if not _read(project).get("insist", True):
+            raise ValueError("這張圖切不出需要的部分，要換一張。")
         _next(project, "cutting", problems=[], fix="")
         return
     fresh = _path(project) / "drawn.new.png"
@@ -126,8 +149,25 @@ def draw(project: str, picture: str, anyway: bool = False) -> None:
     style.copy_picture(picture, fresh, "png")
     with _lock:
         fresh.replace(_path(project) / "drawn.png")
-        (_path(project) / "cut.psd").unlink(missing_ok=True)
-        _next(project, "checking", problems=[], fix="", mouth="unknown")
+        for name in ("cut.psd", "second.png"):  # 第二張是跟著原本那張畫的
+            (_path(project) / name).unlink(missing_ok=True)
+        _next(project, "checking", problems=[], fix="", mouth="unknown", insist=True, second="", second_note="")
+
+
+def add_second(project: str, picture: str) -> None:
+    """放進第二張圖（閉眼、閉嘴）。已經切好圖的話馬上重做後面的步驟，還沒的話等切好一起用。"""
+    folder = _path(project)
+    _read(project)
+    if not (folder / "drawn.png").exists():
+        raise ValueError("要先放第一張（睜眼、張嘴的），再放這一張。")
+    style.copy_picture(picture, folder / "second.new.png", "png")
+    with _lock:
+        (folder / "second.new.png").replace(folder / "second.png")
+        fresh = {"second": "new", "second_note": ""}
+        if (folder / "cut.psd").exists() and _read(project)["step"] not in ("checking", "cutting", "rejected"):
+            _next(project, "repairing", **fresh)
+        else:
+            _update(project, **fresh)
 
 
 def use_psd(project: str, source: str) -> None:
@@ -215,6 +255,8 @@ def run(project: str) -> None:
         except seethrough.Busy as busy:
             lost = "切圖網站沒有認出你的 token。" if busy.anonymous and seethrough.has_token() else ""
             _stop(project, revision, step="waiting", retry_at=busy.retry_at, message=f"{lost}{busy}")
+        except Unusable as missing:
+            _stop(project, revision, step="rejected", insist=False, message=f"切圖之後找不到{missing}，這張圖做不出來", problems=[], fix=REDRAW)
         except Exception as error:
             state.log_error(f"modeling {project} {step}", error)
             _stop(project, revision, step="failed", failed_at=step, message=str(error) or "發生錯誤")
@@ -247,7 +289,7 @@ def _check(data: dict, folder: Path) -> dict:
     mouth = "yes" if found["mouth_open"] else "no"
     problems = [text for text in found["problems"] if text.strip()]
     if problems:
-        return {"step": "rejected", "message": "這張圖做出來會有問題", "problems": problems, "fix": found["fix"], "mouth": mouth}
+        return {"step": "rejected", "message": "這張圖做出來會有問題", "problems": problems, "fix": found["fix"], "mouth": mouth, "insist": True}
     return _go("cutting", mouth=mouth)
 
 
@@ -260,8 +302,28 @@ def _cut(data: dict, folder: Path) -> dict:
 def _repair(data: dict, folder: Path) -> dict:
     if not (folder / "square.png").exists():
         _image_step("prepare", folder / "drawn.png", folder / "square.png")
-    notes = _image_step("repair", folder / "square.png", folder / "cut.psd", folder / "character.psd", data.get("mouth", "unknown"))
-    return _go("rigging", notes=notes)
+    use, said = data.get("second", ""), data.get("second_note", "")
+    if use == "new":
+        use, said = _look_at_second(folder)
+    second = (folder / "second.png", use) if use else ()
+    notes = _image_step("repair", folder / "square.png", folder / "cut.psd", folder / "character.psd", data.get("mouth", "unknown"), *second)
+    if failed := next((note for note in notes.split("、") if note.endswith(UNUSED)), ""):
+        use, said = "", failed
+    return _go("rigging", notes=notes, second=use, second_note=said)
+
+
+def _look_at_second(folder: Path) -> tuple[str, str]:
+    """第二張圖有哪些部分真的閉著、可以用，以及要告訴使用者的話。"""
+    try:
+        found = prompts.check_second(folder / "drawn.png", folder / "second.png")
+    except AskError:  # 問不到就直接用，對不起來的話修圖那一步會發現
+        return "eyes,mouth", ""
+    if not found["same"]:
+        return "", f"第二張圖的角色或位置跟第一張差太多，{UNUSED}"
+    parts = {"eyes": ("眼睛", found["eyes_closed"]), "mouth": ("嘴巴", found["mouth_closed"])}
+    use = ",".join(key for key, (_, shut) in parts.items() if shut)
+    opened = "和".join(said for said, shut in parts.values() if not shut)
+    return use, f"第二張圖的{opened}沒有閉好，{'這部分' if use else ''}{UNUSED}" if opened else ""
 
 
 def _rig(data: dict, folder: Path) -> dict:
@@ -280,6 +342,8 @@ STEPS = {"writing": _write, "checking": _check, "cutting": _cut, "repairing": _r
 
 def _image_step(*arguments) -> str:
     done = pictures.process(*arguments)
+    if done.returncode == pictures.MISSING:
+        raise Unusable(done.stderr.strip())
     if done.returncode != 0:
         raise RuntimeError(done.stderr.strip().splitlines()[-1] if done.stderr.strip() else "影像處理失敗。")
     return done.stdout.strip()

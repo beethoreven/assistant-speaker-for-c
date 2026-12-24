@@ -12,6 +12,7 @@ from pathlib import Path
 
 from assistant_arthur import state
 
+MISSING = 3  # build.py 的結束代碼：這張圖切不出一定要有的部分，訊息是缺了什麼
 KINDS = "PNG、JPG 或 WebP" if state.IS_WINDOWS else "PNG、JPG、WebP 或 HEIC"
 
 

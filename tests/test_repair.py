@@ -1,0 +1,185 @@
+"""修圖：不同樣子的角色，切圖漏掉或畫錯不同的部分，修好之後都要跟原圖一樣。角色用程式畫，不用真的圖。"""
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw, ImageFilter
+from scipy import ndimage
+
+from assistant_arthur.modeling import closed, repair
+
+SIZE = 512
+SKIN, HAIR, SHIRT, INK, GRAY = (240, 190, 160), (190, 30, 40), (60, 60, 90), (40, 25, 25), (128, 128, 128)
+Part = list[tuple[str, tuple, tuple]]
+
+
+def person(hair: str = "short", shirt: bool = True, shut: bool = False) -> dict[str, Part]:
+    """由下往上的圖層。hair：short、shaved、long（垂在背後）、front（垂在胸前）、bald、hat。"""
+    parts: dict[str, Part] = {}
+    if hair in ("long", "front"):
+        parts["back hair"] = [("ellipse", (170, 40, 342, 240), HAIR), ("rectangle", (172, 130, 340, 330), HAIR)]
+    parts["neck"] = [("rectangle", (228, 210, 284, 300), SKIN)]
+    body = SHIRT if shirt else SKIN
+    parts["topwear"] = [("rounded_rectangle", (150, 280, 362, 540), body), ("ellipse", (228, 262, 284, 312), SKIN)]
+    parts["handwear-r"] = [("rounded_rectangle", (110, 300, 146, 540), body)]
+    parts["handwear-l"] = [("rounded_rectangle", (366, 300, 402, 540), body)]
+    parts["face"] = [("ellipse", (190, 70, 322, 246), SKIN)]
+    if hair == "shaved":
+        parts["face"] += [("rectangle", (172, 110, 200, 160), (150, 125, 112)), ("rectangle", (312, 110, 340, 160), (150, 125, 112))]
+    for side, x in (("r", 206), ("l", 268)):
+        if shut:
+            parts[f"lid-{side}"] = [("ellipse", (x, 154, x + 38, 164), INK), ("ellipse", (x, 150, x + 38, 160), SKIN)]
+            continue
+        parts[f"eyewhite-{side}"] = [("ellipse", (x + 2, 144, x + 36, 162), (252, 252, 252))]
+        parts[f"irides-{side}"] = [("ellipse", (x + 12, 145, x + 27, 162), (70, 110, 150))]
+        parts[f"eyelash-{side}"] = [("rounded_rectangle", (x, 141, x + 38, 146), INK)]
+    parts["eyebrow-r"] = [("rounded_rectangle", (206, 120, 242, 126), (90, 30, 30))]
+    parts["eyebrow-l"] = [("rounded_rectangle", (270, 120, 306, 126), (90, 30, 30))]
+    parts["mouth"] = [("rounded_rectangle", (236, 208, 276, 212), INK)] if shut else [("ellipse", (236, 200, 276, 226), (110, 35, 45)), ("rectangle", (244, 203, 268, 208), (250, 247, 245))]
+    if hair == "hat":
+        parts["headwear"] = [("ellipse", (180, 30, 332, 120), (40, 90, 60))]
+    elif hair != "bald":
+        parts["front hair"] = [("pieslice", (184, 50, 328, 180, 180, 360), HAIR)]
+        if hair == "front":
+            parts["front hair"] += [("rectangle", (184, 110, 200, 400), HAIR)]
+    return parts
+
+
+def paint(image: Image.Image, value: Part) -> None:
+    draw = ImageDraw.Draw(image)
+    for kind, box, color in value:
+        getattr(draw, kind)(box[:4], *box[4:], fill=color)
+
+
+def picture(parts: dict[str, Part], background=GRAY) -> Image.Image:
+    """像生圖那樣，邊緣是柔的。"""
+    image = Image.new("RGB", (SIZE, SIZE), background)
+    for value in parts.values():
+        paint(image, value)
+    return image.filter(ImageFilter.GaussianBlur(.6))
+
+
+def layers(parts: dict[str, Part], without: tuple = ()) -> list[tuple[str, Image.Image]]:
+    result = []
+    for name, value in parts.items():
+        if name not in without:
+            image = Image.new("RGBA", (SIZE, SIZE))
+            paint(image, value)
+            result.append((name, image))
+    return result
+
+
+def wrong(away: np.ndarray) -> int:
+    """跟原圖明顯不一樣的點數。邊緣的柔邊不算。"""
+    return int(ndimage.binary_opening(away > 40, iterations=2).sum())
+
+
+def fixed(original: Image.Image, cut: list, **more) -> tuple[list[str], dict[str, np.ndarray], np.ndarray]:
+    """修好的圖層名稱、內容，以及疊起來跟原圖差多少（背景算 0）。"""
+    work = repair.Repair(original, cut, True, **more)
+    made = work.run()
+    ground = Image.new("RGBA", original.size, original.getpixel((2, 2)))
+    for name, image in made:
+        if name != repair.BLUSH and "_close" not in name:
+            ground.alpha_composite(image)
+    away = np.abs(np.asarray(ground.convert("RGB")).astype(int) - np.asarray(original).astype(int)).mean(2)
+    return [name for name, _ in made], {name: np.asarray(image) for name, image in made}, away
+
+
+@pytest.mark.parametrize("hair, shirt, lost", [
+    ("short", True, ()),  # 短髮本來就沒有後髮
+    ("shaved", True, ()),
+    ("long", True, ()),
+    ("long", True, ("back hair",)),  # 真的切漏了
+    ("bald", True, ()),
+    ("hat", True, ()),
+    ("short", False, ("topwear",)),  # 打赤膊，沒有衣服
+    ("short", True, ("eyelash-r", "eyelash-l")),
+    ("short", True, ("handwear-l",)),
+])
+def test_every_kind_of_character_ends_up_like_the_picture(hair, shirt, lost):
+    parts = person(hair, shirt)
+    names, made, away = fixed(picture(parts), layers(parts, lost))
+    assert wrong(away) < 60, "看得見的地方跟原圖不一樣"
+    assert ("back hair" in names) == (hair == "long")
+    assert {"eyelash-r", "eyelash-l"} <= set(names)
+    assert not any(name.startswith("front hair side") for name in names)
+
+
+def test_a_shaved_side_that_was_not_cut_belongs_to_the_head():
+    parts = person("shaved")
+    cut = layers({**parts, "face": parts["face"][:1]})
+    names, made, away = fixed(picture(parts), cut)
+    assert wrong(away) < 60 and "back hair" not in names
+    assert made["face"][140, 180, 3] > 200
+
+
+def test_no_background_colour_is_left_around_the_character():
+    green = (0, 250, 0)
+    parts = person("shaved")
+    original = np.asarray(picture(parts, green)).copy()
+    original[102:112, 174:184] = (10, 120, 10)  # 頭髮和鬢角的夾角，邊線跟背景混在一起
+    _, made, _ = fixed(Image.fromarray(original), layers({**parts, "face": parts["face"][:1]}))
+    for name, image in made.items():
+        colors = image[image[..., 3] > 60][:, :3].astype(int)
+        assert (colors[:, 1] - np.maximum(colors[:, 0], colors[:, 2]) > 60).sum() < 40, name
+
+
+def test_only_hair_that_hangs_from_the_head_is_restored_as_hair():
+    """衣服上跟頭髮同色的圖案，切圖畫錯了也不能變成會飄的頭髮。"""
+    parts = person("front")
+    blank = {**parts, "front hair": parts["front hair"][:1]}
+    names, _, away = fixed(picture(parts), layers(blank))
+    assert "front hair side-r" in names and wrong(away) < 60
+
+    parts = person("short")
+    marked = {**parts, "topwear": [*parts["topwear"], ("ellipse", (220, 350, 300, 430), HAIR)]}
+    names, _, away = fixed(picture(marked), layers(parts))
+    assert not any("side" in name for name in names) and wrong(away) < 60
+
+
+def test_a_neck_painted_over_by_the_clothes_is_uncovered():
+    parts = person("short")
+    dark = {**parts, "topwear": [*parts["topwear"], ("rectangle", (232, 225, 280, 300), (40, 30, 70))]}
+    _, made, away = fixed(picture(parts), layers(dark))
+    assert wrong(away) < 60
+    assert made["topwear"][232, 256, 3] < 60  # 藏在下巴後面的也拿掉
+
+
+def test_a_background_that_is_not_plain_still_works():
+    parts = person("short")
+    ramp = np.linspace(0, 255, SIZE)[None, :, None] * np.ones((SIZE, 1, 3))
+    original = np.asarray(picture(parts)).copy()
+    empty = (np.abs(original.astype(int) - 128).max(2) < 3)
+    original[empty] = ramp[empty]
+    names, _, _ = fixed(Image.fromarray(original), layers(parts))
+    assert "face" in names
+
+
+def test_a_picture_without_a_mouth_says_so():
+    parts = person()
+    with pytest.raises(repair.Missing, match="嘴巴"):
+        repair.Repair(picture(parts), layers(parts, ("mouth",)))
+
+
+@pytest.mark.parametrize("zoom, x, y", [(1, 0, 0), (.93, 22, 30), (1.08, -25, -14)])
+def test_the_second_picture_gives_closed_eyes_and_a_closed_mouth(zoom, x, y):
+    parts = person("short")
+    shut = picture(person("short", shut=True))
+    moved = Image.new("RGB", (SIZE, SIZE), GRAY)
+    moved.paste(shut.resize((round(SIZE * zoom),) * 2, Image.LANCZOS), (x, y))
+    moved = moved.point(lambda v: min(255, int(v * 1.04))).resize((700, 700), Image.LANCZOS)  # 重畫時顏色和圖片大小也會差一點
+    names, made, away = fixed(picture(parts), layers(parts), second=moved)
+    assert {"eye_close-r", "eye_close-l", "mouth_close"} <= set(names) and wrong(away) < 60
+    for name, across, level in (("eye_close-r", 225, 162), ("eye_close-l", 287, 162), ("mouth_close", 256, 210)):
+        ys, xs = np.where(made[name][..., 3] > 128)
+        assert abs(xs.mean() - across) < 4 and abs(ys.mean() - level) < 4, name
+        assert made[name][ys, xs][:, :3].mean() < 130  # 只有線，沒有連皮膚一起
+    only, _, _ = fixed(picture(parts), layers(parts), second=moved, use=("mouth",))
+    assert "mouth_close" in only and "eye_close-r" not in only
+
+
+def test_a_second_picture_of_something_else_is_left_out():
+    parts = person("short")
+    other = Image.fromarray(np.random.default_rng(0).integers(0, 255, (64, 64, 3), np.uint8)).resize((SIZE, SIZE))
+    work = repair.Repair(picture(parts), layers(parts), True, other)
+    assert not any("_close" in name for name, _ in work.run()) and closed.DIFFERENT in work.log

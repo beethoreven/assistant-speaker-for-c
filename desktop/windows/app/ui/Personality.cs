@@ -19,6 +19,8 @@ static class CharacterEditor
 
         string[] Faces() => App.State.Avatars.FirstOrDefault(a => a.Id == character.Id)?.Faces ?? [];
         bool Current() => App.State.Avatar == character.Id;
+        Persona? Mine() => Modeling.State?.Characters.FirstOrDefault(c => c.Id == character.Id);
+        ModelingState.Project? Making() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == character.Id && p.Working);
 
         void Change(Persona now)
         {
@@ -128,6 +130,9 @@ static class CharacterEditor
                             else replace[face] = to;
                             Change(character with { Replace = replace });
                         })))]))),
+            new Live(() => new { Mine()?.Second, making = Making()?.Message }, () => Mine()?.Second is not { } second ? null
+                : Kit.Card("眨眼和閉嘴", "補一張同一個角色、閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。會重做大約兩分鐘，調好的個性都留著。", null,
+                    Making() is { } making ? [Kit.Waiting(making.Message)] : [.. ModelingPage.SecondPicture(character.Id, second)])),
             new Live(() => Service.State?.Speech.Voices, () => Service.State?.Speech is not { } speech ? null : Kit.Card("聲音", "換成這個角色時，會自動換成這個聲音。", null, Kit.Item("配的聲音",
                 Kit.Picker("聲音", [.. speech.Voices.Any(v => v.Id == character.Voice) ? Array.Empty<Kit.Choice>() : [new(character.Voice, "還沒配，用目前選的")], .. VoiceCard.Choices(speech.Voices)], character.Voice, id => Change(character with { Voice = id })),
                 Kit.Button("試聽", () => Ui.Run(async () =>

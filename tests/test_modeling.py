@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 from assistant_arthur.modeling import ask, ask_api, build, characters, mouth, projects, prompts, psd, rig, secret, seethrough, style, vault
 
-REAL = {"describe": prompts.describe, "check": prompts.check}  # 下面會換成假的
+REAL = {"describe": prompts.describe, "check": prompts.check, "check_second": prompts.check_second}  # 下面會換成假的
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
@@ -26,6 +26,7 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(state, "notify", lambda *a: None)
     monkeypatch.setattr(prompts, "describe", lambda *a: {"appearance": "金色長髮", "adjust": "披風放後面", "background": "淺藍色", "name": "小金"})
     monkeypatch.setattr(prompts, "check", lambda image: {"mouth_open": True, "problems": [], "fix": ""})
+    monkeypatch.setattr(prompts, "check_second", lambda first, second: {"eyes_closed": True, "mouth_closed": True, "same": True})
     monkeypatch.setattr(seethrough, "cut", lambda image, target: target.write_bytes(b"8BPS"))
     monkeypatch.setattr(projects, "_image_step", lambda kind, source, target, *rest: target.write_bytes(b"x") and "")
 
@@ -82,6 +83,93 @@ def test_a_bad_picture_stops_with_the_reason_unless_the_person_insists(picture, 
     projects.draw(project, "", anyway=True)
     projects.run(project)
     assert only()["step"] == "done"
+
+
+def test_a_picture_that_cannot_be_cut_asks_for_another_one_and_never_cuts_it_again(picture, monkeypatch):
+    def step(kind, source, target, *rest):
+        if kind == "repair":
+            raise projects.Unusable("嘴巴")
+        return target.write_bytes(b"x") and ""
+
+    monkeypatch.setattr(projects, "_image_step", step)
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    assert only()["step"] == "rejected" and "嘴巴" in only()["message"] and only()["fix"] and not only()["insist"]
+    with pytest.raises(ValueError):
+        projects.draw(project, "", anyway=True)
+    projects.draw(project, picture)
+    assert only()["insist"] and only()["step"] == "checking"
+
+
+@pytest.fixture
+def steps(monkeypatch):
+    """記下影像處理和切圖各跑了什麼。"""
+    done = []
+
+    def step(kind, source, target, *rest):
+        done.append((kind, *map(str, rest)))
+        target.write_bytes(b"x")
+        return ""
+
+    monkeypatch.setattr(projects, "_image_step", step)
+    monkeypatch.setattr(seethrough, "cut", lambda image, target: done.append(("cut",)) or target.write_bytes(b"8BPS"))
+    return done
+
+
+def test_the_second_picture_can_come_early_or_after_the_character_is_done(picture, steps):
+    early, late = projects.create(picture, "早"), projects.create(picture, "晚")
+    with pytest.raises(ValueError):
+        projects.add_second(early, picture)  # 還沒有第一張
+    projects.draw(early, picture)
+    projects.add_second(early, picture)
+    assert projects._read(early)["step"] == "checking"  # 不打斷正在做的
+    projects.run(early)
+    assert [step[0] for step in steps] == ["prepare", "cut", "repair"] and steps[-1][-1] == "eyes,mouth"
+
+    projects.draw(late, picture)
+    projects.run(late)
+    assert "second.png" not in " ".join(steps[-1]) and not projects.second_of(late)["added"]
+    characters.save(late, {"description": "很冷淡"})
+    steps.clear()
+    projects.add_second(late, picture)
+    projects.run(late)
+    assert [step[0] for step in steps] == ["repair"]  # 不用再切一次圖
+    assert projects.second_of(late)["added"] and projects._read(late)["step"] == "done"
+    assert {c["id"]: c["description"] for c in characters.listing()}[late] == "很冷淡"
+    projects.draw(late, picture)  # 換了第一張，原本的第二張就不能用了
+    assert not projects.second_of(late) and not (projects.root() / late / "second.png").exists()
+
+
+@pytest.mark.parametrize("found, used, said", [
+    ({"eyes_closed": True, "mouth_closed": False, "same": True}, "eyes", "嘴巴沒有閉好"),
+    ({"eyes_closed": False, "mouth_closed": False, "same": True}, "", "眼睛和嘴巴沒有閉好"),
+    ({"eyes_closed": True, "mouth_closed": True, "same": False}, "", "差太多"),
+])
+def test_a_second_picture_that_does_not_fit_never_stops_the_work(picture, steps, monkeypatch, found, used, said):
+    monkeypatch.setattr(prompts, "check_second", lambda first, second: found)
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.add_second(project, picture)
+    projects.run(project)
+    second = projects.second_of(project)
+    assert projects._read(project)["step"] == "done" and said in second["note"] and second["added"] == bool(used)
+    assert (steps[-1][-1] == used) if used else (len(steps[-1]) == 3)
+
+
+def test_a_second_picture_that_cannot_be_lined_up_is_explained(picture, monkeypatch):
+    from assistant_arthur.modeling import closed
+
+    monkeypatch.setattr(projects, "_image_step", lambda kind, source, target, *rest: target.write_bytes(b"x") and f"補回脖子、{closed.DIFFERENT}")
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.add_second(project, picture)
+    projects.run(project)
+    assert projects.second_of(project) == {"prompt": prompts.SECOND, "added": False, "note": closed.DIFFERENT}
+
+
+def test_only_characters_made_here_can_get_a_second_picture():
+    assert projects.second_of("gold") is None and projects.second_of("Aa_1") is None
 
 
 def test_out_of_quota_waits_and_continues_or_takes_a_psd(picture, monkeypatch, tmp_path):
@@ -423,10 +511,12 @@ def test_questions_go_through_the_api_with_a_strict_format(claude, picture):
     secret.save("anthropic", "ANTHROPIC_API_KEY", KEY)
     REAL["describe"](Path(picture), "小金", "", "不要披風")
     assert REAL["check"](Path(picture)) == {"ok": True}
+    REAL["check_second"](Path(picture), Path(picture))
     prompts.tune("冷淡", ["平常", "微笑"])
     for key, body in seen:
         assert key == KEY and body["model"] == ask_api.MODEL and closed(body["output_config"]["format"]["schema"])
     assert [part["type"] for part in seen[0][1]["messages"][0]["content"]] == ["image", "text"] and "不要披風" in seen[0][1]["messages"][0]["content"][1]["text"]
+    assert [part["type"] for part in seen[2][1]["messages"][0]["content"]] == ["image", "image", "text"]
     for broken in ("不是 JSON", ""):
         answer["text"] = broken
         with pytest.raises(ask.AskError, match="讀不出來"):

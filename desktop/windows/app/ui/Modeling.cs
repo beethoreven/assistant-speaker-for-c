@@ -11,12 +11,15 @@ namespace AssistantArthurDesktop;
 record ModelingState(bool Supported, bool Installed, bool Installing, string InstallError, bool Key, bool Token, string Page, ModelingState.Drawing Style,
     ModelingState.Project[] Projects, Persona[] Characters, ModelingState.Copy Backup)
 {
-    public record Project(string Id, string Name, string Step, string Message, string Prompt, string Fix, string Picture, bool Custom, bool Recovered, string[] Problems, double? RetryAt = null, double? Expires = null)
+    public record Project(string Id, string Name, string Step, string Message, string Prompt, string Fix, string Picture, bool Custom, bool Recovered, bool Insist, Shut Second, string[] Problems, double? RetryAt = null, double? Expires = null)
     {
         public bool Working => Step is "writing" or "checking" or "cutting" or "repairing" or "rigging";
         /// <summary>五個階段裡走到第幾個。</summary>
         public int Stage => Step switch { "writing" => 0, "cutting" or "waiting" => 2, "repairing" or "rigging" => 3, "done" => 4, _ => 1 };
     }
+
+    /// <summary>第二張圖：同一張、閉著眼睛和嘴巴。可以不給。</summary>
+    public record Shut(string Prompt, string Note, bool Added);
 
     /// <summary>使用者自己的畫風規格，所有角色共用。</summary>
     public record Drawing(string Name, string Title, string[] Pictures);
@@ -25,7 +28,8 @@ record ModelingState(bool Supported, bool Installed, bool Installing, string Ins
     public record Copy(bool Running, bool Ok, string Result, string[] Pending, string[] Missing, double? Time = null);
 }
 
-record Persona(string Id, string Name, string Description, Persona.Manner Style, Dictionary<string, string> Replace, string Voice, string Portrait)
+record Persona(string Id, string Name, string Description, Persona.Manner Style, Dictionary<string, string> Replace, string Voice, string Portrait,
+    ModelingState.Shut? Second = null) // 可以補第二張圖的才有；別人給的角色沒有
 {
     public record Manner(double Smile = 1, double Energy = 1, double Eyes = 1, double Mouth = 0)
     {
@@ -258,6 +262,18 @@ static class ModelingPage
         return new Live(Found, () => Found() is { } project ? ProjectCard(project) : null);
     }
 
+    /// <summary>第二張圖。跟第一張一樣，只有眼睛和嘴巴閉著；做到哪一步、做好之後都能放。</summary>
+    public static IEnumerable<UIElement?> SecondPicture(string id, ModelingState.Shut second)
+    {
+        yield return Kit.Item("第二張：閉眼、閉嘴（建議有，可以不放）", CopySecond(second));
+        if (second.Note.Length > 0) yield return Kit.Warn(second.Note);
+        if (second.Added) yield return Kit.Label("第二張放好了", Sign.Done, "Good");
+        yield return new Well(second.Added ? "要換的話，拖新的第二張進來" : "把第二張拖進來，不會用到切圖額度", Well.Pictures, file => Modeling.Act("second", new { id, picture = file }));
+    }
+
+    private static Button CopySecond(ModelingState.Shut second) =>
+        Kit.Button("複製第二張的提示詞", () => { if (Ui.Copy(second.Prompt)) Service.Say("已複製，貼到畫第一張的那個 ChatGPT 對話。"); });
+
     private static UIElement ProjectCard(ModelingState.Project project)
     {
         Task Act(string action, object body) => Modeling.Act(action, body);
@@ -278,12 +294,14 @@ static class ModelingPage
                         var wish = Kit.Field("想改什麼，例如：不要披風、換成短髮");
                         return Kit.Column(10, Kit.Copyable(project.Prompt), Kit.Row(8, wish.Fill(), Kit.Button("請 Claude 重寫", () => Ui.Run(() => Act("rewrite", new { id = project.Id, wish = wish.Text })))));
                     });
-                    yield return Redraw("第二步：把 ChatGPT 生好的圖拖回來");
+                    yield return Kit.Item("第二步：在同一個對話再要一張閉眼、閉嘴的", CopySecond(project.Second));
+                    yield return Kit.Callout("第一張畫好之後，貼上這段提示詞再送出一次。有這一張，眨眼和閉嘴就是角色自己的樣子；沒有也能做，由程式推算。").Muted();
+                    yield return Redraw("第三步：先把第一張（睜眼、張嘴）拖回來，接著會出現放第二張的地方");
                     break;
                 case "rejected":
                     yield return Kit.Column(5, [Kit.Warn(project.Message), .. project.Problems.Select(p => Kit.Text($"• {p}"))]);
                     yield return Kit.Row(8, Kit.Main("複製修正指示", () => { if (Ui.Copy(project.Fix)) Service.Say("修正指示已複製，貼給 ChatGPT 請它改。"); }).With(b => b.IsEnabled = project.Fix.Length > 0),
-                        Kit.Button("還是用這張", () => Ui.Run(() => Act("draw", new { id = project.Id, anyway = true }))));
+                        project.Insist ? Kit.Button("還是用這張", () => Ui.Run(() => Act("draw", new { id = project.Id, anyway = true }))) : null);
                     yield return Redraw("把改好的圖拖進來");
                     break;
                 case "waiting":
@@ -323,6 +341,7 @@ static class ModelingPage
                 steps).Fill()),
             project.Working ? Kit.Waiting(project.Message) : null,
             .. Body(),
+            .. project.Step is "writing" or "ready" ? [] : SecondPicture(project.Id, project.Second),
             project.Expires is { } expires ? Kit.Caption($"一直沒動的話，{Show.Day(expires)} 會自動刪掉").Muted() : null,
         ]);
     }

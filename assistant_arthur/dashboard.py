@@ -339,7 +339,7 @@ def modeling_state() -> dict:
     return {
         "supported": rig.supported(), "installed": rig.installed(), "installing": _install_job["running"], "install_error": _install_job["error"],
         "key": ask_api.has_key(), "token": seethrough.has_token(), "page": seethrough.PAGE, "style": style.current(),
-        "projects": projects.listing(), "characters": characters.listing(), "backup": {**_vault_job, **vault.status()},
+        "projects": projects.listing(), "characters": [{**item, "second": projects.second_of(item["id"])} for item in characters.listing()], "backup": {**_vault_job, **vault.status()},
     }
 
 
@@ -375,6 +375,8 @@ def act_modeling(path: str, body: dict) -> tuple[int, dict]:
             projects.rewrite(text("id"), text("wish"))
         elif path == "/api/modeling/draw":
             projects.draw(text("id"), text("picture"), body.get("anyway") is True)
+        elif path == "/api/modeling/second":
+            projects.add_second(text("id"), text("picture"))
         elif path == "/api/modeling/psd":
             projects.use_psd(text("id"), text("picture"))
         elif path == "/api/modeling/retry":

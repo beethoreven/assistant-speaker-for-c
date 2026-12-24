@@ -7,6 +7,9 @@ struct ModelingState: Decodable {
     struct Project: Decodable, Identifiable, Equatable {
         let id, name, step, message, prompt, fix, picture: String
         let custom, recovered: Bool
+        /// 檢查說有問題，還能不能硬用這張。
+        let insist: Bool
+        let second: Second
         let problems: [String]
         let retry_at, expires: Double?
 
@@ -22,6 +25,11 @@ struct ModelingState: Decodable {
             default: 1
             }
         }
+    }
+    /// 第二張圖：同一張、閉著眼睛和嘴巴。可以不給。
+    struct Second: Decodable, Equatable {
+        let prompt, note: String
+        let added: Bool
     }
     /// 使用者自己的畫風規格，所有角色共用。
     struct Drawing: Decodable, Equatable {
@@ -54,6 +62,8 @@ struct Persona: Decodable, Identifiable, Equatable {
     var replace: [String: String]
     var voice: String
     let portrait: String
+    /// 可以補第二張圖的才有；別人給的角色沒有。
+    var second: ModelingState.Second?
 }
 
 @MainActor @Observable final class Modeling {
@@ -222,7 +232,7 @@ struct Portrait: View {
 }
 
 /// 可以拖檔案、從瀏覽器直接拖圖、選檔案或貼上。最後都變成一個檔案路徑。
-private struct PictureWell: View {
+struct PictureWell: View {
     let title: String
     let types: [UTType]
     var icon = "photo.badge.arrow.down"
@@ -287,6 +297,33 @@ private struct PictureWell: View {
     }
 }
 
+/// 第二張圖。跟第一張一樣，只有眼睛和嘴巴閉著；做到哪一步、做好之後都能放。
+struct SecondPicture: View {
+    let id: String
+    let second: ModelingState.Second
+
+    var body: some View {
+        LabeledContent("第二張：閉眼、閉嘴（建議有，可以不放）") { CopySecond(prompt: second.prompt) }
+        if !second.note.isEmpty { Label(second.note, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+        if second.added { Label("第二張放好了", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+        PictureWell(title: second.added ? "要換的話，拖新的第二張進來" : "把第二張拖進來，不會用到切圖額度", types: [.image]) { file in
+            Task { await Modeling.shared.act("/api/modeling/second", ["id": id, "picture": file]) }
+        }
+    }
+}
+
+private struct CopySecond: View {
+    let prompt: String
+
+    var body: some View {
+        Button("複製第二張的提示詞") {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(prompt, forType: .string)
+            Service.shared.say("已複製，貼到畫第一張的那個 ChatGPT 對話。")
+        }
+    }
+}
+
 private struct ProjectCard: View {
     let project: ModelingState.Project
     let page: String
@@ -326,6 +363,10 @@ private struct ProjectCard: View {
                 redraw("或換一張圖，拖進來重做")
             default: EmptyView()
             }
+            if !["writing", "ready"].contains(project.step) {
+                Divider()
+                SecondPicture(id: project.id, second: project.second)
+            }
             if let expires = project.expires {
                 Text("一直沒動的話，\(Show.day(expires)) 會自動刪掉").font(.caption).foregroundStyle(Look.shared.theme.muted)
             }
@@ -345,7 +386,9 @@ private struct ProjectCard: View {
                 Button("請 Claude 重寫") { act("rewrite", ["wish": wish]) }
             }
         }
-        redraw("第二步：把 ChatGPT 生好的圖拖回來")
+        LabeledContent("第二步：在同一個對話再要一張閉眼、閉嘴的") { CopySecond(prompt: project.second.prompt) }
+        Text("第一張畫好之後，貼上這段提示詞再送出一次。有這一張，眨眼和閉嘴就是角色自己的樣子；沒有也能做，由程式推算。").font(.callout).foregroundStyle(Look.shared.theme.muted)
+        redraw("第三步：先把第一張（睜眼、張嘴）拖回來，接著會出現放第二張的地方")
     }
 
     @ViewBuilder private var rejected: some View {
@@ -355,7 +398,7 @@ private struct ProjectCard: View {
         }
         HStack {
             Button("複製修正指示") { copy(project.fix); Service.shared.say("修正指示已複製，貼給 ChatGPT 請它改。") }.buttonStyle(.main).disabled(project.fix.isEmpty)
-            Button("還是用這張") { act("draw", ["anyway": true]) }
+            if project.insist { Button("還是用這張") { act("draw", ["anyway": true]) } }
         }
         redraw("把改好的圖拖進來")
     }

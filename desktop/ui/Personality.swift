@@ -15,6 +15,8 @@ struct CharacterEditor: View {
 
     private var faces: [String] { app.state.avatars.first { $0.id == character.id }?.faces ?? [] }
     private var current: Bool { app.state.avatar == character.id }
+    private var second: ModelingState.Second? { Modeling.shared.state?.characters.first { $0.id == character.id }?.second }
+    private var making: ModelingState.Project? { Modeling.shared.state?.projects.first { $0.id == character.id && $0.working } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -59,6 +61,11 @@ struct CharacterEditor: View {
                                     .labelsHidden().fixedSize()
                                 }
                             }
+                        }
+                    }
+                    if let second {
+                        Card("眨眼和閉嘴", note: "補一張同一個角色、閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。會重做大約兩分鐘，調好的個性都留著。") {
+                            if let making { HStack { ProgressView().controlSize(.small); Text(making.message) } } else { SecondPicture(id: character.id, second: second) }
                         }
                     }
                     if let speech = service.state?.speech {

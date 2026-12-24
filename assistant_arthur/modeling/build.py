@@ -2,7 +2,7 @@
 
 python -m assistant_arthur.modeling.build convert 圖 輸出 jpeg|png 長邊（0 是不縮）
 python -m assistant_arthur.modeling.build prepare 圖 輸出.png
-python -m assistant_arthur.modeling.build repair 圖.png 切好的.psd 輸出.psd yes|no|unknown
+python -m assistant_arthur.modeling.build repair 圖.png 切好的.psd 輸出.psd yes|no|unknown [閉著的圖 eyes,mouth]
 """
 
 from __future__ import annotations
@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageOps
+
+from assistant_arthur.modeling.pictures import MISSING
 
 SIZE = 1344
 
@@ -42,11 +44,11 @@ def prepare(source: Path, target: Path) -> None:
     canvas.resize((SIZE, SIZE), Image.LANCZOS).save(target)
 
 
-def repair(source: Path, cut: Path, target: Path, mouth: str) -> None:
+def repair(source: Path, cut: Path, target: Path, mouth: str, second: str = "", use: str = "") -> None:
     from assistant_arthur.modeling import psd  # scipy 載入要一陣子，只有這一步用得到
     from assistant_arthur.modeling.repair import Repair
 
-    work = Repair(Image.open(source), psd.read(cut), {"yes": True, "no": False}.get(mouth))
+    work = Repair(Image.open(source), psd.read(cut), {"yes": True, "no": False}.get(mouth), Image.open(second) if second else None, tuple(use.split(",")))
     layers = work.run()
     psd.write(target, layers, work.size)
     target.with_suffix(".layers").write_text("\n".join(name for name, _ in layers), encoding="utf-8")
@@ -60,7 +62,7 @@ if __name__ == "__main__":
         elif sys.argv[1] == "prepare":
             prepare(Path(sys.argv[2]), Path(sys.argv[3]))
         else:
-            repair(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), sys.argv[5])
+            repair(Path(sys.argv[2]), Path(sys.argv[3]), Path(sys.argv[4]), *sys.argv[5:])
     except (ValueError, OSError) as error:  # 圖本身的問題，說明原因就好
         print(error, file=sys.stderr)
-        sys.exit(2)
+        sys.exit(MISSING if type(error).__name__ == "Missing" else 2)
