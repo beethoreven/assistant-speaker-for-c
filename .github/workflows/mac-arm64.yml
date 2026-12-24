@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 要放進哪個 Release（例如 v0.1.5），不填就不放
+        description: 要放進哪個 Release（例如 v0.1.6），不填就不放
         required: false
 
 permissions:
