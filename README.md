@@ -134,6 +134,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 | `assistant_arthur/avatar.py` | 跟桌面人物 App 的接點 |
 | `assistant_arthur/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
 | `assistant_arthur/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
+| `assistant_arthur/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
 | `desktop/` | 桌面人物、控制台與第一次設定的 App，說明見 [desktop/README.md](desktop/README.md) |
 | `scripts/` | 做 Mac 與 Windows 的安裝檔、集中第三方授權 |
 | `assistant_arthur/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
@@ -490,6 +491,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 | `assistant_arthur/avatar.py` | Connection to the desktop character app |
 | `assistant_arthur/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
 | `assistant_arthur/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
+| `assistant_arthur/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
 | `desktop/` | The app: desktop character, control panel and first-time setup; see [desktop/README.md](desktop/README.md) |
 | `scripts/` | Builds the Mac and Windows installers and collects third-party licenses |
 | `assistant_arthur/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |

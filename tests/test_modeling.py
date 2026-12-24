@@ -502,7 +502,7 @@ def test_characters_are_backed_up_and_come_back(tmp_path, monkeypatch):
     document = tmp_path / "DNA-003.md"
     document.write_text(DNA, encoding="utf-8")
     style.put(str(document))
-    assert vault.status() == {"pending": ["金髮", "畫風 DNA", "設定"], "missing": [], "time": None}
+    assert vault.status() == {"pending": ["金髮", "畫風 DNA", "設定"], "missing": [], "newer": [], "apart": [], "time": None}
     assert "金髮、畫風 DNA、設定" in vault.backup()
     assert vault.status()["pending"] == [] and vault.status()["time"] and "沒有新的變更" in vault.backup()
 

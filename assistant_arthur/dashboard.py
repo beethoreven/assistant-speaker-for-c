@@ -391,11 +391,13 @@ def act_modeling(path: str, body: dict) -> tuple[int, dict]:
             ask_api.set_key(text("key"))
         elif path == "/api/modeling/token":
             seethrough.set_token(text("token"))
-        elif path in ("/api/modeling/backup", "/api/modeling/restore"):
+        elif path in ("/api/modeling/backup", "/api/modeling/restore", "/api/modeling/choose"):
             if _vault_job["running"]:
                 return 409, {"error": "上一次的備份或還原還在進行，做完再試一次。"}
             _vault_job.update(running=True, result="")
-            threading.Thread(target=_run_vault, args=(vault.backup if path.endswith("backup") else lambda: vault.restore(settings_too=body.get("settings") is True),), daemon=True).start()
+            key, use, settings = text("id"), text("use"), body.get("settings") is True
+            work = {"backup": vault.backup, "restore": lambda: vault.restore(settings_too=settings), "choose": lambda: vault.choose(key, use)}[path.rsplit("/", 1)[1]]
+            threading.Thread(target=_run_vault, args=(work,), daemon=True).start()
         elif path == "/api/modeling/install":
             if not _install_job["running"]:
                 _install_job.update(running=True, error="")

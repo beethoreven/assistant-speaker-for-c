@@ -4,6 +4,7 @@
 - 主分支：做好的角色、畫風規格（使用者按了才備份）、助教阿蛇的設定（按了會備份，每天中午也會）。
 - records-<平台> 分支：做到一半的角色和紀錄，永遠只有最新一份（內容見 settings_backup.py）。
 本機有一份 clone（狀態資料夾的 character-backup/），內容永遠等於 GitHub 上的，拿它比對就知道哪些還沒備份，不用連線。
+好幾台電腦可以共用一份備份：是哪一邊改過的由 merge.py 判斷，備份比較新時不蓋掉它，兩邊都改過就請使用者選。
 """
 
 from __future__ import annotations
@@ -13,11 +14,12 @@ import hashlib
 import json
 import shutil
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from assistant_arthur import avatar, github, settings_backup, state, voices
 from assistant_arthur.backup import NO_PLACE, BackupError, _git, _ignored, _require_private, same_remote
-from assistant_arthur.modeling import characters, style
+from assistant_arthur.modeling import characters, merge, style
 
 CHARACTERS, STYLE, VOICE = "characters", "style-dna", "voice.txt"
 STYLE_NAME, SETTINGS_NAME = "畫風 DNA", "設定"
@@ -75,30 +77,64 @@ def _saved_voice(path: Path) -> str:
         return ""
 
 
-def _same(character: dict, saved: Path | None) -> bool:
-    if not saved:
-        return False
-    there = _content(saved)
-    there.pop(VOICE, None)
-    return there == _content(characters.folder(character["id"])) and _saved_voice(saved) == character["voice"]
+@dataclass
+class Unit:
+    """一個角色，或畫風規格。"""
+
+    key: str
+    name: str
+    here: Path
+    saved: Path
+    voice: str = ""
+
+    @property
+    def fresh(self) -> bool:
+        return not _contents(self.saved)
+
+    def compared(self, base: dict[str, merge.Files]) -> merge.Compared:
+        return merge.compare(_content(self.here), _contents(self.saved), base.get(self.key, {}))
+
+    @property
+    def new_voice(self) -> bool:
+        """這台沒有配聲音，或選單上沒有原本的，都不算改過。"""
+        return bool(self.voice) and _saved_voice(self.saved) != self.voice
+
+
+def _contents(saved: Path) -> merge.Files:
+    found = _content(saved) if saved.is_dir() else {}
+    found.pop(VOICE, None)
+    return found
+
+
+def _units() -> list[Unit]:
+    """這台有的。"""
+    found = [Unit(item["id"], item["name"], characters.folder(item["id"]), folder() / CHARACTERS / item["id"], item["voice"]) for item in characters.listing()]
+    return [*found, Unit(STYLE, STYLE_NAME, style.folder(), folder() / STYLE)] if style.document() else found
 
 
 def status() -> dict:
-    """pending：還沒備份的；missing：備份裡有、這台沒有的；time：上次備份成功的時間。"""
-    here, saved = characters.listing(), _saved()
-    pending = [item["name"] for item in here if not _same(item, saved.get(item["id"]))]
-    if style.document() and _content(style.folder()) != _content(folder() / STYLE):
-        pending.append(STYLE_NAME)
+    """pending：還沒備份的；missing：備份裡有、這台沒有的；newer：備份裡比較新的；apart：兩邊都改過、要使用者選的；time：上次備份成功的時間。"""
+    base, units, saved = merge.read(), _units(), _saved()
+    pending, newer, apart = [], [], []
+    for unit in units:
+        found = unit.compared(base)
+        if found.both:
+            apart.append({"id": unit.key, "name": unit.name})
+            continue
+        if found.mine or unit.new_voice:
+            pending.append(unit.name)
+        if found.theirs:
+            newer.append(unit.name)
     if not settings_backup.same(_settings()):
         pending.append(SETTINGS_NAME)
-    missing = [_name(path) for key, path in saved.items() if key not in {item["id"] for item in here}]
+    missing = [_name(path) for key, path in saved.items() if key not in {unit.key for unit in units}]
     if not style.document() and _content(folder() / STYLE):
         missing.append(STYLE_NAME)
     try:
         last = json.loads((state.state_dir() / "character-backup.json").read_text(encoding="utf-8"))["time"]
     except (FileNotFoundError, ValueError, KeyError):
         last = None
-    return {"pending": pending, "missing": missing, "time": last}
+    return {"pending": pending, "missing": missing, "newer": newer, "apart": apart, "time": last}
 
 
 def _name(path: Path) -> str:
@@ -114,18 +150,38 @@ def _sync() -> Path:
     """讓本機的 clone 跟 GitHub 上一模一樣。這個資料夾只放程式寫的備份，對齊不會丟掉任何人的東西。"""
     tree = folder()
     url = address()
-    if not same_remote(tree, url):
+    if same_remote(tree, url):
+        _agree()  # 對齊之前，這份 clone 是這台上次看到的樣子
+    else:
         state.remove_tree(tree)
         tree.parent.mkdir(parents=True, exist_ok=True)
         done = _git("clone", "-q", url, str(tree), cwd=tree.parent)
         if done.returncode != 0:
             raise BackupError(f"拿不到 GitHub 上的備份，請到「設定」頁的「備份位置」確認登入的帳號。（{done.stderr.strip()[-160:]}）")
+        _agree(learn=True)
         return tree
     done = _git("fetch", "-q", "origin", cwd=tree)
     if done.returncode != 0:
         raise BackupError(f"連不上 GitHub：{done.stderr.strip()[-160:]}")
     _align(tree)
+    _agree(learn=True)
     return tree
+
+
+def _agree(learn: bool = False) -> None:
+    """記下這台跟備份一致的檔案；learn 時，沒有記到的從備份的歷史查。這台已經沒有的角色不留紀錄。"""
+    before, tree, base = merge.read(), folder(), {}
+    for unit in _units():
+        here, saved = _content(unit.here), _contents(unit.saved)
+        base[unit.key] = merge.agreed(here, saved, before.get(unit.key, {}))
+        if learn and saved:
+            where = unit.saved.relative_to(tree).as_posix()
+            base[unit.key] = merge.learn(
+                here, saved, base[unit.key],
+                lambda name: _git("hash-object", "--no-filters", str(unit.here / name), cwd=tree).stdout.strip(),
+                lambda name: merge.blobs(_git("log", "--raw", "--no-abbrev", "--format=", "--", f"{where}/{name}", cwd=tree).stdout))
+    if base != before:
+        merge.write(base)
 
 
 def _align(tree: Path) -> None:
@@ -151,16 +207,75 @@ def daily() -> str:
 def backup(characters_too: bool = True) -> str:
     try:
         with _lock():
-            _require_private(address())
-            for _ in range(4):  # 另一台，或放在同一個 repo 的全域備份剛好先推，就會被拒絕：對齊之後再做一次
-                result, problem = _backup_once(characters_too)
-                if not problem:
-                    result += _backup_records()
-                    state.write_atomic(state.state_dir() / "character-backup.json", json.dumps({"time": time.time()}))
-                    return result
-            raise BackupError(f"推不上 GitHub：{problem[-160:]}")
+            return _backup(characters_too)
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
+
+
+def _backup(characters_too: bool) -> str:
+    _require_private(address())
+    for _ in range(4):  # 另一台，或放在同一個 repo 的全域備份剛好先推，就會被拒絕：對齊之後再做一次
+        result, problem = _backup_once(characters_too)
+        if not problem:
+            _agree()
+            result += _backup_records()
+            state.write_atomic(state.state_dir() / "character-backup.json", json.dumps({"time": time.time()}))
+            return result
+    raise BackupError(f"推不上 GitHub：{problem[-160:]}")
+
+
+def choose(key: str, use: str) -> str:
+    """兩邊都改過的，照使用者選的：here 是用這台的蓋掉備份，backup 是用備份的換掉這台的。"""
+    try:
+        with _lock():
+            _sync()
+            unit = next((unit for unit in _units() if unit.key == key and not unit.fresh), None)
+            if not unit or use not in ("here", "backup"):
+                raise BackupError("沒有這個角色。")
+            if use == "here":
+                merge.write(merge.read() | {key: _contents(unit.saved)})  # 備份的樣子看過了，不一樣的都算這台改的
+                return _backup(characters_too=True)
+            _take(unit, sorted({*_content(unit.here), *_contents(unit.saved)}))
+            _agree()
+    except TimeoutError as error:
+        raise BackupError("另一個備份正在執行，稍後再試。") from error
+    avatar.reload()
+    return f"「{unit.name}」換成備份裡的了，原本的另外留了一份。"
+
+
+def _take(unit: Unit, names: list[str]) -> None:
+    """用備份裡的換掉這台的這幾個檔案。原本的整份留在 before-restore/。"""
+    shutil.copytree(unit.here, merge.folder(time.strftime("%Y%m%d-%H%M%S"), "characters", unit.key), dirs_exist_ok=True)
+    for name in names:
+        source, target = unit.saved / name, unit.here / name
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fresh = target.with_name(target.name + ".new")
+            shutil.copyfile(source, fresh)
+            state.move(fresh, target)
+        else:
+            target.unlink(missing_ok=True)
+    _pair(unit)
+
+
+def _pair(unit: Unit) -> None:
+    """這台還沒配聲音就用備份裡的。選單上沒有也先記著，加進來就會用它。"""
+    if not unit.voice and unit.key != STYLE and (voice := voices.known(_saved_voice(unit.saved)) if _saved_voice(unit.saved) else None):
+        voices.remember(unit.key, voice)
+
+
+def _give(unit: Unit, names: list[str]) -> None:
+    """把這台的這幾個檔案放進備份。"""
+    for name in names:
+        source, target = unit.here / name, unit.saved / name
+        if source.is_file():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, target)
+        else:
+            target.unlink(missing_ok=True)
+    if unit.new_voice:
+        unit.saved.mkdir(parents=True, exist_ok=True)
+        (unit.saved / VOICE).write_text(unit.voice + "\n", encoding="utf-8")
 
 
 def _backup_records() -> str:
@@ -202,20 +317,20 @@ def _restore_records() -> list[str]:
 
 def _backup_once(characters_too: bool) -> tuple[str, str]:
     tree = _sync()
-    names = [name for name in status()["pending"] if characters_too or name == SETTINGS_NAME]
+    now, base = status(), merge.read()
+    names = [name for name in now["pending"] if characters_too or name == SETTINGS_NAME]
     settings_backup.save(_settings())
-    for item in characters.listing() if characters_too else ():
-        _replace(characters.folder(item["id"]), tree / CHARACTERS / item["id"])
-        if item["voice"]:
-            (tree / CHARACTERS / item["id"] / VOICE).write_text(item["voice"] + "\n", encoding="utf-8")
-    if characters_too and style.document():
-        _replace(style.folder(), tree / STYLE)
+    for unit in _units() if characters_too else ():
+        found = unit.compared(base)
+        if not found.both:
+            _give(unit, found.mine)
+    note = _left(now) if characters_too else ""
     _git("add", "-A", cwd=tree)
     if lost := _ignored(tree, "."):
         _align(tree)
         raise BackupError(f"這些檔案被 git 的忽略規則擋掉，沒有備份：{'、'.join(lost[:3])}")
     if _git("diff", "--cached", "--quiet", cwd=tree).returncode == 0:
-        return "都已經備份過了，沒有新的變更。", ""
+        return (note or "都已經備份過了，沒有新的變更。"), ""
     done = _git("commit", "-q", "-m", f"備份：{'、'.join(names) or SETTINGS_NAME}", cwd=tree)
     if done.returncode == 0:
         done = _git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=tree)
@@ -223,7 +338,17 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
         _align(tree)
         return "", done.stderr.strip() or "沒有說明原因"
     _git("fetch", "-q", "origin", cwd=tree)
-    return f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。", ""
+    return f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}", ""
+
+
+def _left(now: dict) -> str:
+    """沒有備份上去的，和原因。"""
+    said = ""
+    if now["newer"]:
+        said += f"備份裡的「{'、'.join(now['newer'])}」比這台新，沒有蓋掉，按「從備份拿回來」換成新的。"
+    if now["apart"]:
+        said += f"「{'、'.join(item['name'] for item in now['apart'])}」兩台都改過，請選要用哪一個。"
+    return said
 
 
 def preview() -> dict:
@@ -232,28 +357,32 @@ def preview() -> dict:
         with _lock():
             tree = _sync()
             differs = _settings().is_dir() and not settings_backup.same(_settings())
-            return {"characters": status()["missing"], "settings": differs, "empty": not _saved() and not (tree / "settings").is_dir()}
+            now = status()
+            return {"characters": now["missing"] + now["newer"], "settings": differs, "empty": not _saved() and not (tree / "settings").is_dir()}
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
 
 
 def restore(settings_too: bool = False) -> str:
-    """拿回這台沒有的角色、畫風規格和紀錄；已經有的不動，免得蓋掉剛調好的個性。
+    """拿回這台沒有的角色、畫風規格和紀錄。已經有的，備份比較新才換（原本的另外留一份）；這台改過的不動，免得蓋掉剛調好的個性。
 
     settings_too：設定也換成備份裡的（原本的另外留一份）。剛裝好，或使用者說要拿回設定時才這樣做。"""
     try:
         with _lock():
             tree = _sync()
-            here = {item["id"] for item in characters.listing()}
-            back = []
+            here, base, back, newer = _units(), merge.read(), [], []
             for key, path in _saved().items():
-                if key in here:
+                if key in {unit.key for unit in here}:
                     continue
                 _replace(path, characters.folder(key))
                 (characters.folder(key) / VOICE).unlink(missing_ok=True)
-                if voice := voices.find(_saved_voice(path)):
-                    voices.remember(key, voice)
+                _pair(Unit(key, _name(path), characters.folder(key), path))
                 back.append(_name(path))
+            for unit in here:
+                found = unit.compared(base)
+                if found.theirs and not found.both:
+                    _take(unit, found.theirs)
+                    newer.append(unit.name)
             if not style.document() and _content(tree / STYLE):
                 _replace(tree / STYLE, style.folder())
                 back.append(STYLE_NAME)
@@ -263,11 +392,18 @@ def restore(settings_too: bool = False) -> str:
                 notes = settings_backup.restore(_settings())
                 if _settings().is_dir():
                     back.append(SETTINGS_NAME)
+            _agree()
+            apart = "、".join(item["name"] for item in status()["apart"])
             _remember_time(tree)
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
     avatar.reload()
-    return "。".join([f"拿回來了：{'、'.join(back)}" if back else "備份裡的這台都有了", *notes]).rstrip("。") + "。"
+    said = [f"拿回來了：{'、'.join(back)}"] if back else []
+    if newer:
+        said.append(f"換成備份裡比較新的：{'、'.join(newer)}（原本的另外留了一份）")
+    if apart:
+        said.append(f"「{apart}」兩台都改過，沒有動，請選要用哪一個")
+    return "。".join([*(said or ["備份裡的這台都有了"]), *notes]).rstrip("。") + "。"
 
 
 def _remember_time(tree: Path) -> None:

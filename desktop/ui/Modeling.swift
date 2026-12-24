@@ -38,9 +38,14 @@ struct ModelingState: Decodable {
     }
     /// 做好的角色和畫風 DNA 在 GitHub 上的備份。
     struct Backup: Decodable, Equatable {
+        /// 這台和備份都改過，要使用者選。
+        struct Apart: Decodable, Equatable, Identifiable { let id, name: String }
         let running, ok: Bool
         let result: String
         let pending, missing: [String]
+        /// 備份裡比這台新的，通常是在另一台電腦改的。
+        let newer: [String]
+        let apart: [Apart]
         let time: Double?
     }
     let supported, installed, installing, key, token: Bool
@@ -482,10 +487,22 @@ private struct BackupCard: View {
         Card("人物備份", note: "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。設定每天中午也會自動備份。") {
             if !backup.pending.isEmpty {
                 Label("還沒備份：\(backup.pending.joined(separator: "、"))", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
-            } else if let time = backup.time {
+            } else if let time = backup.time, backup.newer.isEmpty, backup.apart.isEmpty {
                 Label("都備份好了，上次備份是\(Show.ago(time))", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            } else {
+            } else if backup.time == nil {
                 Text("這台還沒有做好的角色。").foregroundStyle(Look.shared.theme.muted)
+            }
+            if !backup.newer.isEmpty {
+                Label("備份裡比這台新：\(backup.newer.joined(separator: "、"))。按「從備份拿回來」換成新的，原本的會另外留一份。", systemImage: "arrow.down.circle.fill").foregroundStyle(.orange)
+            }
+            ForEach(backup.apart) { item in
+                HStack {
+                    Label("「\(item.name)」這台和另一台都改過，要用哪一個？", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
+                    Spacer()
+                    Button("用這台的") { choose(item, "here") }
+                    Button("用備份的") { choose(item, "backup") }
+                }
+                .disabled(backup.running)
             }
             if !backup.missing.isEmpty { Text("備份裡有、這台沒有：\(backup.missing.joined(separator: "、"))") }
             HStack {
@@ -499,6 +516,10 @@ private struct BackupCard: View {
     }
 
     private func act(_ action: String) { Task { await Modeling.shared.act("/api/modeling/\(action)", [:]) } }
+
+    private func choose(_ item: ModelingState.Backup.Apart, _ use: String) {
+        Task { await Modeling.shared.act("/api/modeling/choose", ["id": item.id, "use": use]) }
+    }
 }
 
 private struct StyleCard: View {
