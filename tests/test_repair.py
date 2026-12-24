@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
-from assistant_arthur.modeling import build, closed, psd, repair
+from assistant_arthur.modeling import build, closed, mouth, psd, repair
 
 SIZE = 512
 SKIN, HAIR, SHIRT, INK, GRAY = (240, 190, 160), (190, 30, 40), (60, 60, 90), (40, 25, 25), (128, 128, 128)
@@ -103,6 +103,57 @@ def test_every_kind_of_character_ends_up_like_the_picture(hair, shirt, lost):
     assert ("back hair" in names) == (hair == "long")
     assert {"eyelash-r", "eyelash-l"} <= set(names)
     assert not any(name.startswith("front hair side") for name in names)
+
+
+@pytest.mark.parametrize("hair", ["short", "shaved", "long", "front", "bald", "hat"])
+def test_a_character_that_was_cut_well_is_left_alone(hair):
+    """切得好的角色不能越修越壞：什麼都不補，五官和頭髮跟切好的一樣。"""
+    parts = person(hair)
+    work = repair.Repair(picture(parts), layers(parts), True)
+    made = dict(work.run())
+    assert not [line for line in work.log if "補回" in line or "露出" in line]
+    for name, image in layers(parts):
+        if name != "mouth":
+            before, after = (np.asarray(one)[..., 3].astype(int) for one in (image, made[name]))
+            assert (np.abs(before - after) > 60).sum() < 30, name
+
+
+def test_background_between_loose_strands_is_not_a_hole():
+    """細髮絲圍住的背景還是背景，不能補成一塊；生圖的背景不會完全同色。"""
+    parts = person("long")
+    original = picture(parts)
+    draw = ImageDraw.Draw(original)
+    for shift in range(0, 60, 9):
+        draw.arc((60 + shift // 2, 120 + shift, 200, 300 - shift // 3), 90, 270, fill=HAIR, width=2)
+    pixels = np.asarray(original).astype(int)
+    empty = np.abs(pixels - 128).max(2) < 3
+    row, column = np.mgrid[0:SIZE, 0:SIZE]
+    pixels[empty] += (6 * np.sin(row / 17) + 6 * np.cos(column / 23)).astype(int)[empty][:, None]
+    work = repair.Repair(Image.fromarray(pixels.astype(np.uint8)), layers(parts), True)
+    covered = np.max([np.asarray(image)[..., 3] for name, image in work.run()], 0)
+    assert (covered[ndimage.binary_erosion(empty, iterations=3)] > 60).sum() == 0
+
+
+@pytest.mark.parametrize("skin, lips", [(SKIN, None), (SKIN, (214, 120, 118)), ((120, 82, 62), (150, 60, 62))])
+def test_an_open_mouth_keeps_its_own_shape_without_the_skin_around_it(skin, lips):
+    """切好的嘴會連著一圈皮膚；綁定工具沿著外緣描唇線，所以外緣一定要是嘴唇。"""
+    parts = {name: [(kind, box, skin if color == SKIN else color) for kind, box, color in value] for name, value in person("short").items()}
+    if lips:
+        parts["mouth"] = [("ellipse", (232, 196, 280, 230), lips), *parts["mouth"]]
+    left, top, right, bottom = parts["mouth"][0][1]
+    cut = layers({**parts, "mouth": [("ellipse", (left - 12, top - 10, right + 12, bottom + 16), skin), *parts["mouth"]]})
+    _, made, away = fixed(picture(parts), cut)
+    ys, xs = np.where(made["mouth"][..., 3] > 128)
+    assert max(abs(xs.min() - left), abs(xs.max() - right), abs(ys.min() - top), abs(ys.max() - bottom)) <= 3
+    assert wrong(away) < 60
+
+
+def test_a_closed_mouth_is_still_drawn_the_same_way():
+    parts = person("short", shut=True)
+    cut = layers({**person("short"), "mouth": parts["mouth"]})
+    made = dict(repair.Repair(picture(parts), cut, False).run())
+    expected = mouth.opened(dict(cut)["mouth"])
+    assert np.abs(np.asarray(made["mouth"]).astype(int) - np.asarray(expected)).max() <= 1
 
 
 def test_a_shaved_side_that_was_not_cut_belongs_to_the_head():

@@ -174,6 +174,7 @@ class Repair:
             # 只放寬到背景本身的雜訊：灰頭髮、灰衣服配灰背景時，差一點點就會被當成背景
             near = float(np.clip(np.percentile(spread[spread < 24], 95) * 1.5 + 6, 9, 24))
             away = np.abs(self.original - color).max(2)
+            self.empty = away < near * 1.6  # 不管多小、有沒有被髮絲圍住，顏色像背景的就不是人
             labels, _ = ndimage.label(away < near)
             outside = np.unique(np.concatenate([labels[0], labels[:, 0], labels[:, -1]]))
             self.background = np.isin(labels, outside[outside > 0]) | large(away < near * .7, self.size ** 2 * .0002)  # 手臂和身體中間的空隙
@@ -331,7 +332,7 @@ class Repair:
         if self.background is None:
             return
         area = self.size ** 2
-        empty = large(~grow(self.background, 2) & (self.composite()[1] < .5), area * .00025)
+        empty = large(~grow(self.background, 2) & ~self.empty & (self.composite()[1] < .5), area * .00025)
         labels, count = ndimage.label(empty)
         for number in range(1, count + 1):
             piece = labels == number
@@ -458,6 +459,36 @@ class Repair:
         if not (mouths.is_open(image) if self.mouth_open is None else self.mouth_open):
             layer.pixels = np.asarray(mouths.opened(image)).astype(np.float32)
             self.log.append("嘴巴是閉著的，換成張開的")
+        elif (own := self._own_mouth(layer)) is not None:
+            layer.pixels = own
+            self.log.append("嘴巴去掉多切的皮膚")
+
+    def _own_mouth(self, layer: Layer) -> np.ndarray | None:
+        """張開的嘴用原圖的，只留嘴唇以內。切好的嘴連著一圈皮膚：綁定工具會沿著外緣描唇線、取那裡的顏色，
+        說話時外面就多一圈，閉起來的線又淡又細。分不出嘴唇的邊緣就回傳 None，照切好的用。"""
+        ys, xs = np.where(layer.alpha > .3)
+        if not len(ys):
+            return None
+        wide = xs.max() - xs.min()
+        zone = np.zeros((self.size, self.size), bool)
+        margin = max(2, int(wide * .08))
+        zone[max(0, ys.min() - margin):ys.max() + margin, max(0, xs.min() - margin):xs.max() + margin] = True
+        rim = zone & ~(layer.alpha > .3) & (self.layer("face").alpha > .9)
+        skin = np.median(self.original[rim], 0) if rim.sum() > 30 else self.skin
+        light = self.original.mean(2)
+        contrast = max(14.0, 34 * min(1.0, float(skin.max()) / 240))  # 膚色越深，嘴唇跟皮膚差得越少
+        differs = zone & (np.abs(self.original - skin).max(2) > contrast)
+        differs = zone & ndimage.binary_closing(differs, iterations=2)  # 牙齒和口腔交界的顏色可能剛好像皮膚，不能斷成兩塊
+        labels, _ = ndimage.label(differs)
+        inside = differs & (layer.alpha > .5) & (light < mouths.DARK)
+        if inside.sum() < 20:
+            return None
+        main = np.bincount(labels[inside]).argmax()  # 口腔所在的那一塊；嘴唇下面的陰影是另一塊，留給臉
+        shape = ndimage.binary_fill_holes(labels == main)
+        across = np.where(shape.any(0))[0]
+        if across[-1] - across[0] < wide * .5:
+            return None
+        return painted(self.original, soft(shape, .7))
 
     def add_closed(self) -> None:
         """第二張圖上閉著的眼睛和嘴巴各做成一層，綁定工具會在閉上的時候換成它們。"""
