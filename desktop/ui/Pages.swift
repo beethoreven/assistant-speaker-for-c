@@ -323,6 +323,9 @@ struct SkillsPage: View {
         }
     }
 
+    /// 分類名稱最長 30 個字，放在按鈕上會把問題擠掉。
+    private func brief(_ name: String) -> String { name.count > 8 ? name.prefix(7) + "…" : name }
+
     /// 分類跟其他電腦同步的樣子：拿到什麼、有沒有要選的、上次是什麼時候。
     @ViewBuilder private func synced(_ sync: Skills.Sync) -> some View {
         if sync.news != nil || !sync.apart.isEmpty {
@@ -342,8 +345,8 @@ struct SkillsPage: View {
                     HStack {
                         Label("「\(item.skill)」兩台放的地方不一樣，要用哪一個？", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
                         Spacer()
-                        Button("這台的「\(item.here)」") { act("choose", ["skill": item.skill, "use": "here"]) }
-                        Button("另一台的「\(item.there)」") { act("choose", ["skill": item.skill, "use": "there"]) }
+                        Button("這台的「\(brief(item.here))」") { act("choose", ["skill": item.skill, "use": "here"]) }.help(item.here)
+                        Button("另一台的「\(brief(item.there))」") { act("choose", ["skill": item.skill, "use": "there"]) }.help(item.there)
                     }
                 }
             }
