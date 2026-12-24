@@ -32,16 +32,22 @@ def convert(source: Path, target: Path, kind: str, longest: int) -> None:
 
 
 def prepare(source: Path, target: Path) -> None:
+    with Image.open(source) as image:
+        if min(image.size) < 512:
+            raise ValueError("圖太小了，短邊至少要 512。")
+    squared(source).save(target)
+
+
+def squared(source: Path) -> Image.Image:
     """補成正方形並調整大小。補的顏色取自圖片邊緣，才不會多出一條界線。"""
-    image = ImageOps.exif_transpose(Image.open(source)).convert("RGB")
-    if min(image.size) < 512:
-        raise ValueError("圖太小了，短邊至少要 512。")
+    with Image.open(source) as opened:
+        image = ImageOps.exif_transpose(opened).convert("RGB")
     side = max(image.size)
     pixels = np.asarray(image)
     edge = np.concatenate([pixels[0], pixels[:, 0], pixels[:, -1]])
     canvas = Image.new("RGB", (side, side), tuple(int(v) for v in np.median(edge, 0)))
     canvas.paste(image, ((side - image.width) // 2, side - image.height))  # 上下不夠時補在上面，下面本來就會裁掉
-    canvas.resize((SIZE, SIZE), Image.LANCZOS).save(target)
+    return canvas.resize((SIZE, SIZE), Image.LANCZOS)
 
 
 def _whole(path: Path) -> Image.Image:
@@ -54,7 +60,7 @@ def repair(source: Path, cut: Path, target: Path, mouth: str, second: str = "", 
     from assistant_arthur.modeling import psd  # scipy 載入要一陣子，只有這一步用得到
     from assistant_arthur.modeling.repair import Repair
 
-    work = Repair(_whole(source), psd.read(cut), {"yes": True, "no": False}.get(mouth), _whole(Path(second)) if second else None, tuple(use.split(",")))
+    work = Repair(_whole(source), psd.read(cut), {"yes": True, "no": False}.get(mouth), squared(Path(second)) if second else None, tuple(use.split(",")))
     layers = work.run()
     psd.write(target, layers, work.size)
     target.with_suffix(".layers").write_text("\n".join(name for name, _ in layers), encoding="utf-8")

@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
-from assistant_arthur.modeling import closed, repair
+from assistant_arthur.modeling import build, closed, psd, repair
 
 SIZE = 512
 SKIN, HAIR, SHIRT, INK, GRAY = (240, 190, 160), (190, 30, 40), (60, 60, 90), (40, 25, 25), (128, 128, 128)
@@ -176,6 +176,31 @@ def test_the_second_picture_gives_closed_eyes_and_a_closed_mouth(zoom, x, y):
         assert made[name][ys, xs][:, :3].mean() < 130  # 只有線，沒有連皮膚一起
     only, _, _ = fixed(picture(parts), layers(parts), second=moved, use=("mouth",))
     assert "mouth_close" in only and "eye_close-r" not in only
+
+
+@pytest.mark.parametrize("first, second", [((512, 768), (512, 768)), ((512, 512), (512, 768)), ((768, 512), (512, 512))])
+def test_the_two_pictures_do_not_have_to_be_square_or_the_same_shape(tmp_path, monkeypatch, first, second):
+    """生圖的服務可能給直式、橫式，兩張也可能不一樣。"""
+    monkeypatch.setattr(build, "SIZE", SIZE)
+
+    def drawn(shut: bool, shape: tuple[int, int], name: str):
+        paper = Image.new("RGB", shape, GRAY)
+        paper.paste(picture(person("short", shut=shut)), ((shape[0] - SIZE) // 2, shape[1] - SIZE))
+        paper.save(tmp_path / name)
+
+    drawn(False, first, "first.png")
+    drawn(True, second, "second.png")
+    build.prepare(tmp_path / "first.png", tmp_path / "square.png")
+    side = max(first)
+    cut = []
+    for name, image in layers(person("short")):
+        paper = Image.new("RGBA", (side, side))
+        paper.paste(image, ((side - SIZE) // 2, side - SIZE))
+        cut.append((name, paper))
+    psd.write(tmp_path / "cut.psd", cut, side)
+    build.repair(tmp_path / "square.png", tmp_path / "cut.psd", tmp_path / "made.psd", "yes", str(tmp_path / "second.png"), "eyes,mouth")
+    names = (tmp_path / "made.layers").read_text(encoding="utf-8").splitlines()
+    assert {"eye_close-r", "eye_close-l", "mouth_close"} <= set(names)
 
 
 def test_a_second_picture_of_something_else_is_left_out():
