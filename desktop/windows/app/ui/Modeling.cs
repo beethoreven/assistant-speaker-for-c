@@ -158,12 +158,6 @@ static class Modeling
     }
 #endif
 
-    public static void PickAndBringIn()
-    {
-        var dialog = new OpenFileDialog { Filter = $"{Filter}|所有檔案|*.*", Multiselect = true };
-        if (dialog.ShowDialog(Dashboard.Shown) == true) Ui.Run(() => BringIn(dialog.FileNames));
-    }
-
     /// <summary>存成一個檔案，回傳要告訴使用者的話；取消就是空的。</summary>
     public static async Task<string> Export(Persona character)
     {
@@ -216,9 +210,10 @@ static class ModelingPage
                 Part(() => Now.Supported && !Now.Key, () => null, () => KeyCard.Build(false)),
                 Part(() => Now.Supported && Now.Style.Name.Length == 0, () => null, StyleCard),
                 Part(() => Now.Supported, () => null, () => begin),
+                Import(),
                 Part(() => Now.Supported && Now.Projects.Any(p => p.Step != "done"), () => Now.Projects.Where(p => p.Step != "done").Select(p => p.Id),
                     () => Kit.Column(16, [.. Now.Projects.Where(p => p.Step != "done").Select(p => Project(p.Id))])),
-                Mine(),
+                Kit.Card("我的角色", "要傳給別人，按「管理」再按「匯出模型」。", null, CharacterRows.Build()),
                 Part(() => Service.On("backup"), () => new { Now.Backup, ago = Show.Ago(Now.Backup.Time) }, Copies),
                 Part(() => Now.Supported && Now.Style.Name.Length > 0, () => Now.Style, StyleCard),
                 Part(() => Now.Supported && Now.Key, () => null, () => KeyCard.Build(true)),
@@ -244,32 +239,10 @@ static class ModelingPage
     private static UIElement Part(Func<bool> wanted, Func<object?> data, Func<UIElement> build) =>
         new Live(() => wanted() ? new { data = data() } : null, () => wanted() ? build() : null);
 
-    /// <summary>做好的和別人給的角色。別人給的檔案可以直接拖進來。</summary>
-    private static UIElement Mine()
-    {
-        var card = Kit.Card("我的角色", $"要傳給別人，按「管理」再按「匯出模型」。別人給的 {Modeling.Kind} 檔案拖進來就能用，不用建模。",
-            Kit.Row(8, new Live(() => Modeling.Bringing, () => Modeling.Bringing ? Kit.Spinner() : null), Kit.Button("匯入模型…", Modeling.PickAndBringIn).Unless(() => Modeling.Bringing)),
-            CharacterRows.Build());
-        var edge = new Border { BorderThickness = new(2), IsHitTestVisible = false, Visibility = Visibility.Hidden }.Use(Border.BorderBrushProperty, "Accent").Use(Border.CornerRadiusProperty, "Radius");
-        var well = new Grid { AllowDrop = true }.Sized([card, edge]);
-        void Over(DragEventArgs e)
-        {
-            var fits = e.Data.GetDataPresent(DataFormats.FileDrop);
-            e.Effects = fits ? DragDropEffects.Copy : DragDropEffects.None;
-            e.Handled = true;
-            edge.Visibility = fits ? Visibility.Visible : Visibility.Hidden;
-        }
-        well.DragEnter += (_, e) => Over(e);
-        well.DragOver += (_, e) => Over(e);
-        well.DragLeave += (_, _) => edge.Visibility = Visibility.Hidden;
-        well.Drop += (_, e) =>
-        {
-            edge.Visibility = Visibility.Hidden;
-            e.Handled = true;
-            if (e.Data.GetData(DataFormats.FileDrop) is string[] files) Ui.Run(() => Modeling.BringIn(files));
-        };
-        return well;
-    }
+    /// <summary>別人給的模型。跟「做一個新角色」一樣是多一個角色的方法，所以放在它旁邊；不能建模的電腦也能匯入。</summary>
+    private static UIElement Import() => Kit.Card("匯入模型", $"別人用「匯出模型」給你的 {Modeling.Kind} 檔案，拖進來就能用，不用建模。",
+        new Live(() => Modeling.Bringing, () => Modeling.Bringing ? Kit.Spinner() : null),
+        new Well($"把 {Modeling.Kind} 檔案拖進來", [Modeling.Kind], file => Modeling.BringIn([file]), Sign.Download, several: true).Follow(w => w.IsEnabled = !Modeling.Bringing));
 
     private static UIElement Install() => Kit.Card(
         Kit.Item("要先安裝綁定工具 PSD2Live（約 80 MB，從 GitHub 下載）", Now.Installing ? Kit.Spinner() : Kit.Main("安裝", () => Ui.Run(() => Modeling.Act("install", new { })))),
@@ -462,18 +435,20 @@ sealed class Well : Border
 
     private readonly string[] kinds;
     private readonly Func<string, Task> take;
+    private readonly bool several;
     private readonly System.Windows.Shapes.Rectangle edge;
 
-    public Well(string title, string[] kinds, Func<string, Task> take)
+    /// <param name="several">一次可以給好幾個檔案，一個一個交出去。只收真的檔案，不收網頁上的圖。</param>
+    public Well(string title, string[] kinds, Func<string, Task> take, string icon = Sign.Picture, bool several = false)
     {
-        (this.kinds, this.take) = (kinds, take);
+        (this.kinds, this.take, this.several) = (kinds, take, several);
         AllowDrop = true;
         Background = Brushes.Transparent;
         edge = new() { StrokeThickness = 1.4, StrokeDashArray = [4.5, 3.5], RadiusX = 12, RadiusY = 12, IsHitTestVisible = false };
         edge.Use(System.Windows.Shapes.Shape.StrokeProperty, "Muted").Opacity = 0.6;
         var buttons = Kit.Row(8, Kit.Button("選檔案…", Pick), kinds.Contains(".png") ? Kit.Button("貼上圖片", Paste) : null);
         buttons.HorizontalAlignment = HorizontalAlignment.Center;
-        var words = Kit.Column(9, Kit.Glyph(Sign.Picture, 26, "Muted"), Kit.Text(title).With(t => { t.TextAlignment = TextAlignment.Center; t.FontWeight = FontWeights.Medium; }), buttons);
+        var words = Kit.Column(9, Kit.Glyph(icon, 26, "Muted"), Kit.Text(title).With(t => { t.TextAlignment = TextAlignment.Center; t.FontWeight = FontWeights.Medium; }), buttons);
         Child = new Grid().Sized([edge, words.Space(16, 17, 16, 18)]);
         DragEnter += (_, e) => Over(e);
         DragOver += (_, e) => Over(e);
@@ -482,9 +457,14 @@ sealed class Well : Border
         {
             Light(false);
             e.Handled = true;
+            if (several)
+            {
+                foreach (var one in e.Data.GetData(DataFormats.FileDrop) as string[] ?? []) Take(one, false);
+                return;
+            }
             // 放下的當下就要把內容讀完，之後來源可能已經不在了
             var (file, kept) = Read(e.Data);
-            if (file is null) Service.Say("這個東西讀不出圖片，請先存成檔案再拖進來。");
+            if (file is null) Service.Say("這個東西讀不出來，請先存成檔案再拖進來。");
             else Take(file, kept);
         };
     }
@@ -493,7 +473,7 @@ sealed class Well : Border
 
     private void Over(DragEventArgs e)
     {
-        var fits = e.Data.GetDataPresent(DataFormats.FileDrop) || e.Data.GetDataPresent(Names) || e.Data.GetDataPresent(DataFormats.Bitmap);
+        var fits = e.Data.GetDataPresent(DataFormats.FileDrop) || !several && (e.Data.GetDataPresent(Names) || e.Data.GetDataPresent(DataFormats.Bitmap));
         e.Effects = fits ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
         Light(fits);
@@ -514,8 +494,9 @@ sealed class Well : Border
 
     private void Pick()
     {
-        var dialog = new OpenFileDialog { Filter = $"可以用的檔案|{string.Join(";", kinds.Select(k => "*" + k))}|所有檔案|*.*" };
-        if (dialog.ShowDialog(Dashboard.Shown) == true) Take(dialog.FileName, false);
+        var dialog = new OpenFileDialog { Filter = $"可以用的檔案|{string.Join(";", kinds.Select(k => "*" + k))}|所有檔案|*.*", Multiselect = several };
+        if (dialog.ShowDialog(Dashboard.Shown) != true) return;
+        foreach (var file in dialog.FileNames) Take(file, false);
     }
 
     private void Paste()
