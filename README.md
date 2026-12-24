@@ -6,6 +6,14 @@
 
 需要能用的 [Claude Code](https://code.claude.com/docs/en/setup)（終端機或桌面版的 Code 頁）；只有 Claude 的聊天不能用。這是個人做的獨立工具，跟 Anthropic 沒有關係。
 
+**直接下載來用**：到[最新版](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest)選自己電腦的檔案，安裝步驟在 [Part B-0](#part-b-0-用安裝檔安裝)。
+
+| 電腦 | 檔案 |
+|---|---|
+| Mac，Apple 晶片（M 系列） | `…-mac-arm64.dmg` |
+| Mac，Intel | `…-mac-x86_64.dmg` |
+| Windows 10（1809 以上）、11，64 位元 | `…-windows-x64.exe` |
+
 這份文件分成兩個獨立的部分，請依需求閱讀：
 
 - **[專案報告](#專案報告)**：每個功能是什麼、為什麼這樣設計、有哪些限制
@@ -183,7 +191,7 @@ gh auth login
 
 ## Part B-0. 用安裝檔安裝
 
-只是要用、不改程式的話，用[安裝檔](https://github.com/beethoreven/assistant-speaker-for-c/releases)就好，不用 clone，也不用另外裝 uv 和 Python（Part A 的 Claude Code 還是要有；GitHub 在設定視窗裡登入；Windows 另外要有 Git for Windows：https://git-scm.com/download/win ）。
+只是要用、不改程式的話，用[安裝檔](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest)就好，不用 clone，也不用另外裝 uv 和 Python（Part A 的 Claude Code 還是要有；GitHub 在設定視窗裡登入；Windows 另外要有 Git for Windows：https://git-scm.com/download/win ）。
 
 ### Mac
 
@@ -361,7 +369,15 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 
 助教阿蛇 is a 2D character that floats on your desktop, speaks Claude Code's replies aloud with lip sync and expressions, and lets you talk to Claude and answer its questions beside it. You make your own character from a single reference picture. Optional features you can switch on: backups of your own settings, projects and skills, session handoff notes, usage statistics and a reply-language check.
 
-It needs a working [Claude Code](https://code.claude.com/docs/en/setup) (terminal or the Code tab of the desktop app); Claude chat alone is not enough. This is an independent personal project, not affiliated with Anthropic.
+It needs a working [Claude Code](https://code.claude.com/docs/en/setup) (terminal or the Code tab of the desktop app); Claude chat alone is not enough. This is an independent personal project, not affiliated with Anthropic. The interface is in Traditional Chinese.
+
+**Just want to use it?** Get the file for your computer from the [latest release](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest), then follow [Part B-0](#part-b-0-install-from-the-installer).
+
+| Computer | File |
+|---|---|
+| Mac with Apple silicon (M series) | `…-mac-arm64.dmg` |
+| Mac with Intel | `…-mac-x86_64.dmg` |
+| Windows 10 (1809 or later) or 11, 64-bit | `…-windows-x64.exe` |
 
 This document has two independent parts:
 
@@ -540,7 +556,7 @@ Follow the official instructions: https://docs.claude.com/en/docs/claude-code/ov
 
 ## Part B-0. Install from the Installer
 
-If you only want to use it, [the installer](https://github.com/beethoreven/assistant-speaker-for-c/releases) is enough: no clone, no separate uv or Python (you still need Claude Code from Part A; you sign in to GitHub in the setup window; on Windows also Git for Windows: https://git-scm.com/download/win ).
+If you only want to use it, [the installer](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest) is enough: no clone, no separate uv or Python (you still need Claude Code from Part A; you sign in to GitHub in the setup window; on Windows also Git for Windows: https://git-scm.com/download/win ).
 
 ### Mac
 
