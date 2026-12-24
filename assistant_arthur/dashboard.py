@@ -355,6 +355,9 @@ def _install_rig() -> None:
 def _run_vault(work) -> None:
     try:
         _vault_job.update(ok=True, result=work())
+    except PermissionError as error:  # Windows：檔案正被別的程式開著（例如防毒在掃描）就換不掉，換到一半的下次會接著換
+        state.log_error("character-backup", error)
+        _vault_job.update(ok=False, result="有檔案正被別的程式使用，沒有全部做完。等一下再按一次。")
     except Exception as error:  # 背景執行緒的錯誤要回報到畫面，不然按了沒反應
         state.log_error("character-backup", error)
         _vault_job.update(ok=False, result=str(error) or "備份失敗")

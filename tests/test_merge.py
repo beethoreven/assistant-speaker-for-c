@@ -162,6 +162,27 @@ def test_the_drawing_style_follows_the_same_rule(at, tmp_path):
     assert style.document().read_text(encoding="utf-8") == "# 二"
 
 
+def test_a_file_in_use_is_explained_and_can_be_tried_again(at, monkeypatch):
+    at("mac")
+    make("第二版")
+    vault.backup()
+    at("windows")
+
+    def locked(source, target):
+        raise PermissionError(13, "Access is denied", str(source))
+
+    for key, value in {"running": True, "ok": True, "result": ""}.items():
+        monkeypatch.setitem(dashboard._vault_job, key, value)
+    with monkeypatch.context() as patch:
+        patch.setattr(state, "move", locked)
+        dashboard._run_vault(vault.restore)
+    told = dashboard._vault_job
+    assert not told["ok"] and not told["running"] and "再按一次" in told["result"] and "Access" not in told["result"]
+    assert model() == "第一版" and said("newer") == ["赤鬼"]
+    vault.restore()
+    assert model() == "第二版" and said("newer") == []
+
+
 def test_wrong_choices_are_refused(at, monkeypatch):
     for key, use in ((RED, "both"), ("../x", "here"), ("nobody", "backup")):
         with pytest.raises(vault.BackupError):

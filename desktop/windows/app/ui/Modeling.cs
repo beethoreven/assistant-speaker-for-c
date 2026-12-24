@@ -24,8 +24,12 @@ record ModelingState(bool Supported, bool Installed, bool Installing, string Ins
     /// <summary>使用者自己的畫風規格，所有角色共用。</summary>
     public record Drawing(string Name, string Title, string[] Pictures);
 
-    /// <summary>做好的角色和畫風 DNA 在 GitHub 上的備份。</summary>
-    public record Copy(bool Running, bool Ok, string Result, string[] Pending, string[] Missing, double? Time = null);
+    /// <summary>做好的角色和畫風 DNA 在 GitHub 上的備份。Newer：備份裡比這台新的，通常是在另一台電腦改的。</summary>
+    public record Copy(bool Running, bool Ok, string Result, string[] Pending, string[] Missing, string[] Newer, Copy.Split[] Apart, double? Time = null)
+    {
+        /// <summary>這台和備份都改過，要使用者選。</summary>
+        public record Split(string Id, string Name);
+    }
 }
 
 record Persona(string Id, string Name, string Description, Persona.Manner Style, Dictionary<string, string> Replace, string Voice, string Portrait,
@@ -380,11 +384,20 @@ static class ModelingPage
         void Act(string action) => Ui.Run(() => Modeling.Act(action, new { }));
         return Kit.Card("人物備份", "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。設定每天中午也會自動備份。", null,
             backup.Pending.Length > 0 ? Kit.Warn($"還沒備份：{string.Join("、", backup.Pending)}")
-                : backup.Time is { } time ? Kit.Label($"都備份好了，上次備份是{Show.Ago(time)}", Sign.Done, "Good") : Kit.Text("這台還沒有做好的角色。").Muted(),
+                : backup.Time is not { } time ? Kit.Text("這台還沒有做好的角色。").Muted()
+                : backup.Newer.Length + backup.Apart.Length == 0 ? Kit.Label($"都備份好了，上次備份是{Show.Ago(time)}", Sign.Done, "Good") : null,
+            backup.Newer.Length == 0 ? null : Kit.Label($"備份裡比這台新：{string.Join("、", backup.Newer)}。按「從備份拿回來」換成新的，原本的會另外留一份。", Sign.Download, "Warn"),
+            backup.Apart.Length == 0 ? null : Kit.Column(10, [.. backup.Apart.Select(Pick)]),
             backup.Missing.Length == 0 ? null : Kit.Text($"備份裡有、這台沒有：{string.Join("、", backup.Missing)}"),
             Kit.Row(9, Kit.Main("備份到 GitHub", () => Act("backup")).With(b => b.IsEnabled = !backup.Running && backup.Pending.Length > 0),
                 Kit.Button("從備份拿回來", () => Act("restore")).With(b => b.IsEnabled = !backup.Running),
                 backup.Running ? Kit.Spinner() : null, Kit.Callout(backup.Result).Ink(backup.Ok ? "Muted" : "Warn").Fill()));
+
+        UIElement Pick(ModelingState.Copy.Split item)
+        {
+            Button Use(string label, string which) => Kit.Button(label, () => Ui.Run(() => Modeling.Act("choose", new { id = item.Id, use = which }))).With(b => b.IsEnabled = !backup.Running);
+            return Kit.Item(Kit.Label($"「{item.Name}」這台和另一台都改過，要用哪一個？", Sign.Question, "Warn"), Use("用這台的", "here"), Use("用備份的", "backup"));
+        }
     }
 
     private static UIElement StyleCard()
