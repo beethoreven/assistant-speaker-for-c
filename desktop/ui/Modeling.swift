@@ -207,7 +207,7 @@ private struct ImportCard: View {
         Card(title: "匯入模型", note: "別人用「匯出模型」給你的 .asfcm 檔案，拖進來就能用，不用建模。") {
             if modeling.bringing { ProgressView().controlSize(.small) }
         } content: {
-            PictureWell(title: "把 .asfcm 檔案拖進來", types: [Modeling.kind], icon: "tray.and.arrow.down") { file in Task { await modeling.bringIn([file]) } }
+            PictureWell(title: "把 .asfcm 檔案拖進來", types: [Modeling.kind], icon: "tray.and.arrow.down", several: { files in Task { await modeling.bringIn(files) } })
                 .disabled(modeling.bringing)
         }
     }
@@ -236,7 +236,9 @@ struct PictureWell: View {
     let title: String
     let types: [UTType]
     var icon = "photo.badge.arrow.down"
-    let take: (String) -> Void
+    /// 一次可以給好幾個檔案的才設，設了就不會呼叫 take。
+    var several: (([String]) -> Void)?
+    var take: (String) -> Void = { _ in }
     @State private var over = false
 
     var body: some View {
@@ -258,7 +260,9 @@ struct PictureWell: View {
     private func pick() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = types
-        if panel.runModal() == .OK, let url = panel.url { take(url.path) }
+        panel.allowsMultipleSelection = several != nil
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        if let several { several(panel.urls.map(\.path)) } else { take(url.path) }
     }
 
     private func paste() {
@@ -272,6 +276,19 @@ struct PictureWell: View {
 
     private func drop(_ providers: [NSItemProvider]) -> Bool {
         guard let provider = providers.first else { return false }
+        if let several {
+            Task { @MainActor in
+                var files: [String] = []
+                for provider in providers {
+                    let path = await withCheckedContinuation { (done: CheckedContinuation<String?, Never>) in
+                        _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url?.path) }
+                    }
+                    if let path { files.append(path) }
+                }
+                if files.isEmpty { Service.shared.say("這個東西讀不出來，請先存成檔案再拖進來。") } else { several(files) }
+            }
+            return true
+        }
         let take = { @MainActor @Sendable (file: String?) in
             if let file { self.take(file) } else { Service.shared.say("這個東西讀不出來，請先存成檔案再拖進來。") }
         }
@@ -360,7 +377,7 @@ private struct ProjectCard: View {
             case "failed":
                 Label(project.message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                 Button("再試一次") { act("retry") }
-                redraw("或換一張圖，拖進來重做")
+                redraw("或換一張圖，拖進來重做，會再用一次切圖額度")
             default: EmptyView()
             }
             if !["writing", "ready"].contains(project.step) {

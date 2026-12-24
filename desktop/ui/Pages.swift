@@ -331,6 +331,7 @@ struct SkillsPage: View {
             Button("新的分類…") { filing = skill }
             if !(skill.sub ?? "").isEmpty { Button("變回未分類") { file(skill, "", "") } }
         } label: { Tag(text: name) }
+            .toggleStyle(.automatic) // 選單裡要用系統的勾選，不然控制台的開關外觀會被拆成好幾列
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().accessibilityLabel("\(skill.name) 的分類：\(name)")
     }
 
