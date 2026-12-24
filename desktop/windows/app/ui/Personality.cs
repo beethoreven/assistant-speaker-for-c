@@ -22,14 +22,16 @@ static class CharacterEditor
         Persona? Mine() => Modeling.State?.Characters.FirstOrDefault(c => c.Id == character.Id);
         ModelingState.Project? Making() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == character.Id && p.Step != "done");
 
-        // 補第二張圖之後重做的樣子：正在做、停下來的原因，或是可以放圖
-        IEnumerable<UIElement?> Blink(ModelingState.Shut second)
+        // 重做的樣子：正在做、停下來的原因，或是可以重做和放圖
+        IEnumerable<UIElement?> Remake(ModelingState.Shut second)
         {
-            if (Making() is { Working: true } making) return [Kit.Waiting(making.Message)];
-            var stopped = Making();
+            Button Redo(string label) => Kit.Button(label, () => Ui.Run(() => Modeling.Act("retry", new { id = character.Id })));
+            var making = Making();
+            if (making is { Working: true }) return [Kit.Waiting(making.Message)];
             return [
-                stopped is null ? null : Kit.Warn($"沒有重做成功，角色還是原本的樣子。{stopped.Message}"),
-                stopped is { Step: "failed" } ? Kit.Button("再試一次", () => Ui.Run(() => Modeling.Act("retry", new { id = character.Id }))).Left() : null,
+                making is null ? Kit.Item("程式更新過，換成新的做法", Redo("重做一次")) : Kit.Warn($"沒有重做成功，角色還是原本的樣子。{making.Message}"),
+                making is { Step: "failed" } ? Redo("再試一次").Left() : null,
+                Kit.Callout("補一張閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。").Muted(),
                 .. ModelingPage.SecondPicture(character.Id, second),
             ];
         }
@@ -143,8 +145,8 @@ static class CharacterEditor
                             Change(character with { Replace = replace });
                         })))]))),
             new Live(() => new { Mine()?.Second, making = Making() }, () => Mine()?.Second is not { } second ? null
-                : Kit.Card("眨眼和閉嘴", "補一張同一個角色、閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。會重做大約兩分鐘，調好的個性都留著。", null,
-                    [.. Blink(second)])),
+                : Kit.Card("重做和補圖", "用原本切好的圖重做一次，大約兩分鐘，不用切圖額度。名字、個性和聲音都留著，沒做成功的話角色還是原本的樣子。", null,
+                    [.. Remake(second)])),
             new Live(() => Service.State?.Speech.Voices, () => Service.State?.Speech is not { } speech ? null : Kit.Card("聲音", "換成這個角色時，會自動換成這個聲音。", null, Kit.Item("配的聲音",
                 Kit.Picker("聲音", [.. speech.Voices.Any(v => v.Id == character.Voice) ? Array.Empty<Kit.Choice>() : [new(character.Voice, "還沒配，用目前選的")], .. VoiceCard.Choices(speech.Voices)], character.Voice, id => Change(character with { Voice = id })),
                 Kit.Button("試聽", () => Ui.Run(async () =>
