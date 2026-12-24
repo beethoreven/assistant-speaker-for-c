@@ -108,16 +108,6 @@ struct Persona: Decodable, Identifiable, Equatable {
         brought = results.joined(separator: "\n")
     }
 
-    func pickAndBringIn() {
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [Self.kind]
-        panel.allowsMultipleSelection = true
-        panel.prompt = "匯入"
-        guard panel.runModal() == .OK else { return }
-        let files = panel.urls.map(\.path)
-        Task { await bringIn(files) }
-    }
-
     /// 存成一個檔案，回傳要告訴使用者的話；取消就是空的。
     func export(_ character: Persona) async -> String {
         let panel = NSSavePanel()
@@ -142,14 +132,16 @@ struct ModelingPage: View {
             if let state = modeling.state {
                 if !state.supported {
                     Card { Label("這台電腦不能建模，只能選用做好的角色。", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
+                    ImportCard()
                 } else {
                     if !state.installed { InstallCard(state: state) }
                     if !state.key { KeyCard(saved: false) }
                     if state.style.name.isEmpty { StyleCard(style: state.style) }
                     newCharacter
+                    ImportCard()
                     ForEach(state.projects.filter { $0.step != "done" }) { project in ProjectCard(project: project, page: state.page) { removing = project } }
                 }
-                MyCharacters()
+                Card("我的角色", note: "要傳給別人，按「管理」再按「匯出模型」。") { CharacterRows() }
                 if Service.shared.on("backup") { BackupCard(backup: state.backup) }
                 if state.supported {
                     if !state.style.name.isEmpty { StyleCard(style: state.style) }
@@ -197,32 +189,16 @@ struct ModelingPage: View {
     }
 }
 
-/// 做好的和別人給的角色。別人給的檔案可以直接拖進來。
-private struct MyCharacters: View {
+/// 別人給的模型。跟「做一個新角色」一樣是多一個角色的方法，所以放在它旁邊，不跟已經有的放在一起。
+private struct ImportCard: View {
     @State private var modeling = Modeling.shared
-    @State private var over = false
 
     var body: some View {
-        Card(title: "我的角色", note: "要傳給別人，按「管理」再按「匯出模型」。別人給的 .asfcm 檔案拖進來就能用，不用建模。") {
+        Card(title: "匯入模型", note: "別人用「匯出模型」給你的 .asfcm 檔案，拖進來就能用，不用建模。") {
             if modeling.bringing { ProgressView().controlSize(.small) }
-            Button("匯入模型…") { modeling.pickAndBringIn() }.disabled(modeling.bringing)
         } content: {
-            CharacterRows()
-        }
-        .overlay {
-            if over { RoundedRectangle(cornerRadius: Look.shared.theme.radius, style: .continuous).strokeBorder(Look.shared.theme.gradient, lineWidth: 2) }
-        }
-        .onDrop(of: [.fileURL], isTargeted: $over) { providers in
-            Task { @MainActor in
-                var files: [String] = []
-                for provider in providers {
-                    if let path = await withCheckedContinuation({ (done: CheckedContinuation<String?, Never>) in
-                        _ = provider.loadObject(ofClass: URL.self) { url, _ in done.resume(returning: url?.path) }
-                    }) { files.append(path) }
-                }
-                await modeling.bringIn(files)
-            }
-            return true
+            PictureWell(title: "把 .asfcm 檔案拖進來", types: [Modeling.kind], icon: "tray.and.arrow.down") { file in Task { await modeling.bringIn([file]) } }
+                .disabled(modeling.bringing)
         }
     }
 }
@@ -249,12 +225,13 @@ struct Portrait: View {
 private struct PictureWell: View {
     let title: String
     let types: [UTType]
+    var icon = "photo.badge.arrow.down"
     let take: (String) -> Void
     @State private var over = false
 
     var body: some View {
         VStack(spacing: 8) {
-            Image(systemName: "photo.badge.arrow.down").font(.title).foregroundStyle(over ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+            Image(systemName: icon).font(.title).foregroundStyle(over ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
             Text(title).fontWeight(.medium)
             HStack {
                 Button("選檔案…") { pick() }
@@ -286,7 +263,7 @@ private struct PictureWell: View {
     private func drop(_ providers: [NSItemProvider]) -> Bool {
         guard let provider = providers.first else { return false }
         let take = { @MainActor @Sendable (file: String?) in
-            if let file { self.take(file) } else { Service.shared.say("這個東西讀不出圖片，請先存成檔案再拖進來。") }
+            if let file { self.take(file) } else { Service.shared.say("這個東西讀不出來，請先存成檔案再拖進來。") }
         }
         if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
             _ = provider.loadObject(ofClass: URL.self) { url, _ in
