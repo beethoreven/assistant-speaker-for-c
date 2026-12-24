@@ -286,6 +286,7 @@ struct SkillsPage: View {
                     .labelsHidden().fixedSize()
                 }
             }
+            if let sync = data?.sync, sync.on { synced(sync) }
             if !problem.isEmpty {
                 Card { Label("讀不到 skill 清單：\(problem)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange) }
             } else if data != nil, shown.isEmpty {
@@ -294,6 +295,12 @@ struct SkillsPage: View {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16, alignment: .top)], spacing: 16) { ForEach(shown) { row($0) } }
         }
         .task { await load() }
+        .task(id: data?.sync.running) { // 正在跟另一台同步：看到做完，拿到新的分類馬上換
+            while data?.sync.running == true, !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1))
+                if !arranging { await load() }
+            }
+        }
         .sheet(isPresented: $arranging) { CategoryEditor(groups: data?.editable ?? []) { Task { await load() } } }
         .sheet(item: $filing) { skill in NewCategory(skill: skill, groups: data?.categories.map(\.name) ?? []) { file(skill, $0, $1) } }
     }
@@ -307,11 +314,46 @@ struct SkillsPage: View {
         } catch { problem = error.localizedDescription }
     }
 
-    private func file(_ skill: Skill, _ group: String, _ sub: String) {
+    private func file(_ skill: Skill, _ group: String, _ sub: String) { act("category", ["skill": skill.name, "group": group, "sub": sub]) }
+
+    private func act(_ action: String, _ body: [String: Any] = [:]) {
         Task {
-            await service.act("/api/skills/category", ["skill": skill.name, "group": group, "sub": sub])
+            await service.act("/api/skills/\(action)", body)
             await load()
         }
+    }
+
+    /// 分類跟其他電腦同步的樣子：拿到什麼、有沒有要選的、上次是什麼時候。
+    @ViewBuilder private func synced(_ sync: Skills.Sync) -> some View {
+        if sync.news != nil || !sync.apart.isEmpty {
+            Card {
+                if let news = sync.news {
+                    HStack(alignment: .top) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Label("從你的另一台電腦拿到新的分類", systemImage: "arrow.triangle.2.circlepath.circle.fill").foregroundStyle(.green)
+                            ForEach(news.changes, id: \.self) { Text("• \($0)") }
+                            Text(Show.moment(news.time)).font(.caption).foregroundStyle(Look.shared.theme.muted)
+                        }
+                        Spacer()
+                        Button("知道了") { act("seen") }
+                    }
+                }
+                ForEach(sync.apart) { item in
+                    HStack {
+                        Label("「\(item.skill)」兩台放的地方不一樣，要用哪一個？", systemImage: "questionmark.circle.fill").foregroundStyle(.orange)
+                        Spacer()
+                        Button("這台的「\(item.here)」") { act("choose", ["skill": item.skill, "use": "here"]) }
+                        Button("另一台的「\(item.there)」") { act("choose", ["skill": item.skill, "use": "there"]) }
+                    }
+                }
+            }
+        }
+        HStack(spacing: 6) {
+            if sync.running { ProgressView().controlSize(.mini) }
+            Text(sync.running ? "正在跟你的其他電腦同步分類" : !sync.problem.isEmpty ? "分類還沒同步，下次打開這頁會再試。（\(sync.problem)）"
+                : sync.time.map { "分類會跟你的其他電腦同步，上次同步：\(Show.ago($0))" } ?? "分類會跟你的其他電腦同步")
+        }
+        .font(.caption).foregroundStyle(Look.shared.theme.muted)
     }
 
     /// 分類標籤，按下去就能換。

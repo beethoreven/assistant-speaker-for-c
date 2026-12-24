@@ -35,7 +35,7 @@
 | 朗讀 | Stop hook＋`/speak` | 用微軟神經語音念出回覆裡三個固定區段 |
 | 念步驟名稱 | PostToolUse hook | 任務清單換到下一步時念「開始下一步：某某」；要先打開「朗讀」才能開 |
 | 交接紀錄 | Stop hook＋`/handoff` | 每次回完話留一份精簡交接檔，新 session 說「接續上次的工作」就能接手；也有跨 session 的待辦清單 |
-| 儀表板 | 本機網頁 | http://127.0.0.1:47321/ ：一頁看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
+| 儀表板 | 本機網頁 | http://127.0.0.1:47321/ ：一頁看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`，選好備份位置後會在自己的幾台電腦之間自動同步），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
 | 桌面人物 | Mac 與 Windows 的 App（[desktop/](desktop)） | 浮在畫面上的 2D 角色：把回覆說出來、對嘴、換表情，可以在旁邊對 Claude 說話、回答它的問題；控制台是同一個 App 的原生視窗 |
 | 建模 | 控制台的「建模」頁 | 給一張參考圖，照著提示詞到 ChatGPT 生圖，再把圖放回來，就自動切成圖層、綁定成桌面人物。切圖漏掉或畫錯的部分會照原圖補回來。可以再給第二張（同一張、閉著眼睛和嘴巴），眨眼和閉嘴就照那張；做好之後才補也行，不用重新切圖 |
 | 匯出、匯入模型 | 控制台的「建模」頁；匯出在角色的「管理」裡 | 把一個角色存成一個 `.asfcm` 檔案傳給別人，裡面有模型、頭像、名字、個性與表情設定、配的是哪個聲音。對方點兩下、或拖進「匯入模型」就能用，不用建模；重名會在後面加編號，不會蓋掉原本的。參考圖、提示詞、畫風規格、金鑰都不在裡面；語音檔也不在，對方用自己的金鑰或自己下載 |
@@ -143,6 +143,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 | `assistant_arthur/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
 | `assistant_arthur/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
 | `assistant_arthur/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
+| `assistant_arthur/category_sync.py` | skill 分類在幾台電腦之間自動同步：逐個 skill 判斷是哪一台改的，同一個 skill 兩台放得不一樣就請使用者選 |
 | `desktop/` | 桌面人物、控制台與第一次設定的 App，說明見 [desktop/README.md](desktop/README.md) |
 | `scripts/` | 做 Mac 與 Windows 的安裝檔、集中第三方授權 |
 | `assistant_arthur/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
@@ -400,7 +401,7 @@ assistant-arthur is not a separate agent wrapper. Every feature is a native Clau
 | Read aloud | Stop hook + `/speak` | Reads the three fixed sections of a reply with a Microsoft neural voice |
 | Step announcements | PostToolUse hook | Says "starting next step: X" when the task list moves to the next step |
 | Handoff notes | Stop hook + `/handoff` | Keeps a short handoff note after every reply so a new session can pick up the work; also a cross-session to-do list |
-| Dashboard | Local web page | http://127.0.0.1:47321/ : one page for feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
+| Dashboard | Local web page | http://127.0.0.1:47321/ : one page for feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder and kept in sync between your computers once a backup location is chosen), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
 | Desktop character | Mac and Windows app ([desktop/](desktop)) | A 2D character floating on the screen: speaks replies with lip sync and expressions, and lets you talk to Claude and answer its questions beside it; the control panel is a native window of the same app |
 | Character making | The control panel's "建模" page | Give it a reference picture, generate the drawing in ChatGPT with the prepared prompt, put the result back, and it is cut into layers and rigged into a desktop character automatically. Parts the cutting step lost or drew wrong are restored from the picture. A second picture (the same drawing with eyes and mouth closed) is optional and is used for blinking and the closed mouth; it can be added after the character is finished, without cutting again |
 | Export and import a model | The control panel's "建模" page; export is under a character's 「管理」 | Saves one character as a single `.asfcm` file to share: the model, portrait, name, personality and expressions, and which voice it uses. The recipient double-clicks it or drops it on 「匯入模型」, with no character making needed; a taken name gets a number and nothing is replaced. The reference picture, prompts, drawing style and keys are not in the file, and neither is any voice data: the recipient uses their own key or download |
@@ -508,6 +509,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 | `assistant_arthur/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
 | `assistant_arthur/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
 | `assistant_arthur/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
+| `assistant_arthur/category_sync.py` | Keeps skill categories in sync between the user's computers: decides skill by skill which side changed, and the user picks when both moved the same one |
 | `desktop/` | The app: desktop character, control panel and first-time setup; see [desktop/README.md](desktop/README.md) |
 | `scripts/` | Builds the Mac and Windows installers and collects third-party licenses |
 | `assistant_arthur/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |

@@ -1,7 +1,8 @@
 """人物與設定的備份：推到使用者自己 GitHub 上的私人 repo，也能從那裡拿回來。放在哪個 repo 見 github.py。
 
 人物圖和個人設定不進程式的 repo，程式公開時才不會一起出去。
-- 主分支：做好的角色、畫風規格（使用者按了才備份）、助教阿蛇的設定（按了會備份，每天中午也會）。
+- 主分支：做好的角色、畫風規格（使用者按了才備份）、助教阿蛇的設定（按了會備份，每天中午也會）、
+  每台電腦共用的 skill 分類（shared/，有變更就在背景同步，見 category_sync.py）。
 - records-<平台> 分支：做到一半的角色和紀錄，永遠只有最新一份（內容見 settings_backup.py）。
 本機有一份 clone（狀態資料夾的 character-backup/），內容永遠等於 GitHub 上的，拿它比對就知道哪些還沒備份，不用連線。
 好幾台電腦可以共用一份備份：是哪一邊改過的由 merge.py 判斷，備份比較新時不蓋掉它，兩邊都改過就請使用者選。
@@ -17,7 +18,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from assistant_arthur import avatar, github, settings_backup, state, voices
+from assistant_arthur import avatar, category_sync, github, settings_backup, state, voices
 from assistant_arthur.backup import NO_PLACE, BackupError, _git, _ignored, _require_private, same_remote
 from assistant_arthur.modeling import characters, merge, style
 
@@ -198,8 +199,11 @@ def _align(tree: Path) -> None:
     _git("clean", "-fdq", cwd=tree)
 
 
+LOCK_WAIT = 20  # 秒。分類在背景同步要幾秒，使用者剛好按了備份就等一下，不要說「另一個備份正在執行」
+
+
 def _lock():
-    return state.FileLock("character-backup.lock", wait=0)
+    return state.FileLock("character-backup.lock", wait=LOCK_WAIT)
 
 
 def daily() -> str:
@@ -327,7 +331,9 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
     tree = _sync()
     now, base = status(), merge.read()
     names = [name for name in now["pending"] if characters_too or name == SETTINGS_NAME]
+    shared = category_sync.take(tree, address())  # 以前的版本把分類放在 settings/ 裡，要在換掉它之前讀
     settings_backup.save(_settings())
+    category_sync.put(tree, shared)
     for unit in _units() if characters_too else ():
         found = unit.compared(base)
         if not found.both:
@@ -338,15 +344,41 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
         _align(tree)
         raise BackupError(f"這些檔案被 git 的忽略規則擋掉，沒有備份：{'、'.join(lost[:3])}")
     if _git("diff", "--cached", "--quiet", cwd=tree).returncode == 0:
+        category_sync.agreed(shared)
         return (note or "都已經備份過了，沒有新的變更。"), ""
-    done = _git("commit", "-q", "-m", f"備份：{'、'.join(names) or SETTINGS_NAME}", cwd=tree)
+    if problem := _push(tree, f"備份：{'、'.join(names) or SETTINGS_NAME}"):
+        return "", problem
+    category_sync.agreed(shared)
+    return f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}", ""
+
+
+def _push(tree: Path, message: str) -> str:
+    """提交已經加進去的修改並推送，回傳沒推上去的原因。"""
+    done = _git("commit", "-q", "-m", message, cwd=tree)
     if done.returncode == 0:
         done = _git("push", "-q", "origin", "HEAD:refs/heads/main", cwd=tree)
     if done.returncode != 0:  # 沒推上去就不算備份：退回跟 GitHub 一樣，畫面才會繼續說還沒備份
         _align(tree)
-        return "", done.stderr.strip() or "沒有說明原因"
+        return done.stderr.strip() or "沒有說明原因"
     _git("fetch", "-q", "origin", cwd=tree)
-    return f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}", ""
+    return ""
+
+
+def sync_categories() -> None:
+    """只同步 skill 的分類，其他的都不動。"""
+    problem = ""
+    with _lock():
+        for _ in range(4):  # 另一台剛好先推就會被拒絕，對齊之後重新合併
+            tree = _sync()
+            shared = category_sync.take(tree, address())
+            category_sync.put(tree, shared)
+            _git("add", "-A", cwd=tree)
+            if _git("diff", "--cached", "--quiet", cwd=tree).returncode == 0:
+                return category_sync.agreed(shared)
+            _require_private(address())
+            if not (problem := _push(tree, "同步 skill 分類")):
+                return category_sync.agreed(shared)
+    raise BackupError(f"推不上 GitHub：{problem[-160:]}")
 
 
 def _left(now: dict) -> str:
@@ -395,6 +427,7 @@ def restore(settings_too: bool = False) -> str:
                 _replace(tree / STYLE, style.folder())
                 back.append(STYLE_NAME)
             back += _restore_records()
+            category_sync.take(tree, address())
             notes = []
             if settings_too:  # 放在角色後面：設定裡記著目前是哪個角色、每個角色配的聲音
                 notes = settings_backup.restore(_settings())

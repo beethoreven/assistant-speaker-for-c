@@ -40,9 +40,12 @@ struct CategoryEditor: View {
     @State private var groups: [Group]
     @State private var problem = ""
     @State private var working = false
+    /// 打開時的樣子。整理到一半，另一台的修改剛好進來的話，背景服務靠它把兩邊合在一起。
+    private let before: [SkillGroup]
 
     init(groups: [SkillGroup], saved: @escaping () -> Void) {
         self.saved = saved
+        before = groups
         _groups = State(initialValue: groups.map { group in Group(name: group.name, subs: group.subs.map { Sub(name: $0.name, skills: $0.skills) }) })
     }
 
@@ -108,9 +111,10 @@ struct CategoryEditor: View {
         problem = ""
         working = true
         let tree = groups.map { group in ["name": group.name, "subs": group.subs.map { ["name": $0.name, "skills": $0.skills] as [String: Any] }] as [String: Any] }
+        let opened = before.map { group in ["name": group.name, "subs": group.subs.map { ["name": $0.name, "skills": $0.skills] as [String: Any] }] as [String: Any] }
         Task {
             do {
-                try await Service.shared.post("/api/skills/categories", ["categories": tree])
+                try await Service.shared.post("/api/skills/categories", ["categories": tree, "before": opened])
                 saved()
                 dismiss()
             } catch { problem = error.localizedDescription }

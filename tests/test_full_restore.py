@@ -124,7 +124,7 @@ def test_a_new_user_gets_one_private_repo_that_holds_everything(hub, tmp_path, m
     assert done == {"created": True, "owner": "tester", "repos": [github.NAME]}
     back_up()
     tree = git("--git-dir", hub / f"{github.NAME}.git", "ls-tree", "-r", "--name-only", "main")
-    for part in (f"global_backup/{HERE}/claude/CLAUDE.md", f"global_backup/{HERE}/claude/skills/mine/SKILL.md", "characters/gold/character.p2lrt", f"settings/{HERE}/skill-categories.json"):
+    for part in (f"global_backup/{HERE}/claude/CLAUDE.md", f"global_backup/{HERE}/claude/skills/mine/SKILL.md", "characters/gold/character.p2lrt", "shared/skill-categories.json"):
         assert part in tree  # 使用者的全域 gitignore 擋 CLAUDE.md，備份裡還是要有
     assert "7+tester@users.noreply.github.com" in git("--git-dir", hub / f"{github.NAME}.git", "log", "-1", "--format=%ae")
 

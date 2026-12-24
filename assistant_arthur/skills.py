@@ -3,7 +3,7 @@
 - 每次呼叫都直接讀 ~/.claude/skills，不快取：二十幾個 SKILL.md 只讀開頭，幾毫秒就好，資訊永遠是最新的。
 - 說明直接用每個 skill 自己 SKILL.md 開頭的 description，不呼叫 LLM。
 - 排除 synced（Claude 官方內建、從帳號同步下來的）、.trash 與隱藏資料夾。
-- 分類是使用者定的（兩層），存在狀態資料夾的 skill-categories.json，跟著設定備份。沒登記的標成「未分類」，由使用者決定放哪裡，不要自己猜。
+- 分類是使用者定的（兩層），存在狀態資料夾的 skill-categories.json，由 category_sync.py 在幾台電腦之間同步。沒登記的標成「未分類」，由使用者決定放哪裡，不要自己猜。
 - 要先裝 assistant-arthur 才能用的 skill（needs_repo）看是不是連結到這個 repo，跟分類無關。
 - 安裝包：skills/<名稱>/ 的實際內容（連結會解開）＋ install.sh ＋ 安裝說明。家目錄路徑換成 {{HOME}}，
   install.sh 安裝時換回；看起來含金鑰的檔不放進去，並寫在說明裡。
@@ -38,16 +38,29 @@ DEFAULT_CATEGORIES: dict[str, dict[str, list[str]]] = {
 }
 
 
+def parse(text: str) -> dict[str, dict[str, list[str]]]:
+    return {str(group): {str(sub): [str(name) for name in names] for sub, names in subs.items()} for group, subs in json.loads(text).items()}
+
+
+def dump(tree: dict) -> str:
+    return json.dumps(tree, ensure_ascii=False, indent=2) + "\n"
+
+
+def own_categories() -> dict[str, dict[str, list[str]]] | None:
+    """使用者自己的分類；還沒有就是 None。"""
+    try:
+        return parse((state.state_dir() / CATEGORIES_FILE).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (ValueError, AttributeError, TypeError) as error:  # 檔案改壞了：當作沒有，頁面不能整個打不開
+        state.log_error("skill-categories", error)
+        return None
+
+
 def categories() -> dict[str, dict[str, list[str]]]:
     """兩層分類 → skill 名稱。"""
-    try:
-        data = json.loads((state.state_dir() / CATEGORIES_FILE).read_text(encoding="utf-8"))
-        return {str(group): {str(sub): [str(name) for name in names] for sub, names in subs.items()} for group, subs in data.items()}
-    except FileNotFoundError:
-        return DEFAULT_CATEGORIES
-    except (ValueError, AttributeError, TypeError) as error:  # 檔案改壞了：先用預設的，頁面不能整個打不開
-        state.log_error("skill-categories", error)
-        return DEFAULT_CATEGORIES
+    own = own_categories()
+    return DEFAULT_CATEGORIES if own is None else own
 
 
 def category_of(name: str) -> tuple[str, str]:
@@ -63,12 +76,12 @@ def category_tree() -> list[dict]:
     return [{"name": group, "subs": list(subs)} for group, subs in categories().items()]
 
 
-def _lock() -> state.FileLock:
+def lock() -> state.FileLock:
     return state.FileLock("skill-categories.lock", wait=5)
 
 
-def _write_categories(data: dict) -> None:
-    state.write_atomic(state.state_dir() / CATEGORIES_FILE, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+def write_categories(data: dict) -> None:
+    state.write_atomic(state.state_dir() / CATEGORIES_FILE, dump(data))
 
 
 def _name(value) -> str:
@@ -82,17 +95,34 @@ def set_category(skill: str, group: str, sub: str) -> None:
     """把一個 skill 放進分類，沒有這個分類就建立；group 是空的就變回未分類。"""
     if skill not in {item["name"] for item in list_skills()}:
         raise ValueError("沒有這個 skill。")
-    if group:
-        group, sub = _name(group), _name(sub)
-    with _lock():
+    place(skill, (_name(group), _name(sub)) if group else None)
+
+
+def place(skill: str, where: tuple[str, str] | None) -> None:
+    with lock():
         data = {g: {s: [n for n in names if n != skill] for s, names in subs.items()} for g, subs in categories().items()}
-        if group:
-            data.setdefault(group, {}).setdefault(sub, []).append(skill)
-        _write_categories(data)
+        if where:
+            data.setdefault(where[0], {}).setdefault(where[1], []).append(skill)
+        write_categories(data)
 
 
-def save_categories(tree: list) -> None:
-    """整份換掉：改名、刪除、調整順序。拿掉的分類裡的 skill 變成未分類，skill 本身不動。"""
+def save_categories(tree: list, before: list | None = None) -> list[str]:
+    """使用者整理好的分類：改名、刪除、調整順序。拿掉的分類裡的 skill 變成未分類，skill 本身不動。回傳換了地方的 skill。
+
+    before：開始整理時的樣子。整理的時候另一台的修改剛好同步進來，就合在一起，不會被蓋掉。"""
+    from assistant_arthur import category_sync
+
+    data = _checked(tree)
+    with lock():
+        now = categories()
+        if before is not None:
+            data = category_sync.merge(_checked(before), data, now)[0]
+        write_categories(data)
+    old, new = category_sync.places(now), category_sync.places(data)
+    return [name for name in {**old, **new} if old.get(name) != new.get(name)]
+
+
+def _checked(tree: list) -> dict[str, dict[str, list[str]]]:
     data: dict[str, dict[str, list[str]]] = {}
     seen: set[str] = set()
     for item in tree:
@@ -106,8 +136,7 @@ def save_categories(tree: list) -> None:
                 raise ValueError(f"「{group}」底下的「{sub}」重複了。")
             data[group][sub] = [name for name in map(str, part["skills"]) if name not in seen]
             seen.update(data[group][sub])
-    with _lock():
-        _write_categories(data)
+    return data
 
 
 def editable_categories() -> list[dict]:

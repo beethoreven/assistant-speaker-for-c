@@ -20,7 +20,7 @@ from assistant_arthur import avatar, features, install, state, tokenctl, voices
 from assistant_arthur.backup import _hide_home, _home, _show_home, find_secret
 
 CODEBASE = "codebase.txt"  # 專案放在哪個資料夾
-SETTINGS = ("features.json", "voice.json", "voices.json", "rate", "pause", "desktop.json", "look.json", "project-backups.json", "skill-categories.json",
+SETTINGS = ("features.json", "voice.json", "voices.json", "rate", "pause", "desktop.json", "look.json", "project-backups.json",
             "token/week-reset.txt", "token/projects.txt", CODEBASE)
 LOGIN = "login.txt"  # 「登入時自動打開」記在系統裡，不在狀態資料夾，這裡只記開或關
 WITH_PATHS = ("token/projects.txt", CODEBASE)  # 一行一個完整路徑，換電腦時家目錄可能不同
@@ -33,6 +33,7 @@ README = """# 助教阿蛇的設定備份
 由 assistant-arthur 的 `assistant_arthur/settings_backup.py` 產生，不要手改。每台電腦（mac、windows）一個資料夾，只放回同一種系統。
 
 - 這裡是開關、聲音、語速、人物視窗、風格等設定。沒有任何金鑰，換電腦要重新填。
+- skill 的分類是每台電腦共用的，在 `shared/`，會自動同步。
 - 做到一半的角色，以及（打開開關才有的）交接紀錄與用量紀錄，在 `records-<平台>` 分支，永遠只有最新一份。
 - 還原：在桌面人物 App 的「設定」頁按「拿回設定」，或第一次設定時按「從備份拿回來」。
 """

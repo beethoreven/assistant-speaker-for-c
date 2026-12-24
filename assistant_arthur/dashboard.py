@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from assistant_arthur import backup, features, full_restore, github, handoff, skills, speech, state, token_report, tokenctl, updates, voices
+from assistant_arthur import backup, category_sync, features, full_restore, github, handoff, skills, speech, state, token_report, tokenctl, updates, voices
 from assistant_arthur.modeling import ask_api, characters, projects, prompts, rig, seethrough, share, style, vault
 from assistant_arthur.modeling.ask import AskError
 
@@ -264,6 +264,7 @@ def _chores_loop() -> None:
             updates.check()
         except Exception as error:
             state.log_error("update-check", error)
+        category_sync.start()
         try:
             projects.clean()
         except Exception as error:
@@ -528,8 +529,13 @@ def act(path: str, body: dict) -> tuple[int, dict]:
         try:
             if path == "/api/skills/category":
                 skills.set_category(str(body.get("skill", "")), str(body.get("group") or ""), str(body.get("sub") or ""))
+                category_sync.moved([str(body.get("skill", ""))])
             elif path == "/api/skills/categories":
-                skills.save_categories(body["categories"])
+                category_sync.moved(skills.save_categories(body["categories"], body.get("before")))
+            elif path == "/api/skills/choose":
+                category_sync.choose(str(body.get("skill", "")), str(body.get("use", "")))
+            elif path == "/api/skills/seen":
+                category_sync.seen()
             else:
                 return 404, {"error": "沒有這個動作。"}
         except (KeyError, TypeError):
@@ -616,7 +622,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
         if path == "/api/skills":  # 每次都重新讀 skill 資料夾，資訊永遠是最新的
             try:
-                return self._json(200, {"skills": skills.list_skills(), "categories": skills.category_tree(), "editable": skills.editable_categories()})
+                category_sync.start(every=60)  # 打開這頁就看另一台有沒有改；在背景做，這裡不等
+                return self._json(200, {"skills": skills.list_skills(), "categories": skills.category_tree(), "editable": skills.editable_categories(), "sync": category_sync.status()})
             except Exception as error:
                 state.log_error("dashboard-skills", error)
                 return self._json(500, {"error": str(error)})

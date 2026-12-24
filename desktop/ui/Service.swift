@@ -159,6 +159,20 @@ struct Skills: Decodable {
     let categories: [Category]
     /// 編輯分類用，連同每個分類裡有哪些 skill。
     let editable: [SkillGroup]
+    let sync: Sync
+
+    /// 分類在使用者的幾台電腦之間同步。
+    struct Sync: Decodable {
+        struct News: Decodable { let changes: [String]; let time: Double }
+        /// 兩台放得不一樣，要使用者選。
+        struct Apart: Decodable, Identifiable { let skill, here, there: String; var id: String { skill } }
+        let on, running: Bool
+        let time: Double?
+        let problem: String
+        /// 從另一台拿到的修改，按「知道了」才不見。
+        let news: News?
+        let apart: [Apart]
+    }
 }
 
 struct SkillGroup: Decodable {

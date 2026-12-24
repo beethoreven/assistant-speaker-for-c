@@ -84,8 +84,8 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "backup",
         "備份",
-        "把 Claude Code 的全域設定、專案的 CLAUDE.md 和 skill、做好的角色，備份到自己 GitHub 上的私人 repo",
-        "assistant_arthur/backup.py、assistant_arthur/modeling/vault.py",
+        "把 Claude Code 的全域設定、專案的 CLAUDE.md 和 skill、做好的角色，備份到自己 GitHub 上的私人 repo；skill 的分類會在你的幾台電腦之間自動同步",
+        "assistant_arthur/backup.py、assistant_arthur/modeling/vault.py、assistant_arthur/category_sync.py",
         True,
         skills=("arthur-backup",),
     ),
