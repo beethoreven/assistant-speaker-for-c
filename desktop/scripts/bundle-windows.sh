@@ -10,13 +10,14 @@ OUT=dist/windows
 P2L=1.7.0
 P2L_SHA256=65f6044e4145367404deae43a024bec89b5d5004b2f633fe6155b09f28d98d69
 SDK="dist/p2lrt-sdk-v$P2L-windows-x64"
-if [ ! -d "$SDK" ]; then
+if [ ! -f "$SDK/LICENSE" ]; then
     mkdir -p dist
     rm -rf dist/p2lrt-sdk-*
     curl -fsSL -o "$SDK.zip" "https://github.com/tsunehimatoi/p2l-runtime/releases/download/v$P2L/p2lrt-sdk-v$P2L-windows-x64.zip"
     echo "$P2L_SHA256 *$SDK.zip" | sha256sum --check --quiet
     unzip -q "$SDK.zip" -d "$SDK.new"
-    mv "$SDK.new" "$SDK"
+    mv "$SDK.new/$(basename "$SDK")" "$SDK" # 壓縮檔裡本來就有一層同名的資料夾
+    rmdir "$SDK.new"
     rm "$SDK.zip"
 fi
 

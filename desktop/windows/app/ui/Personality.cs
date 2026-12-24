@@ -21,14 +21,16 @@ static class CharacterEditor
         bool Current() => App.State.Avatar == character.Id;
         Persona? Mine() => Modeling.State?.Characters.FirstOrDefault(c => c.Id == character.Id);
         ModelingState.Project? Making() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == character.Id && p.Step != "done");
+        ModelingState.Finished? Finished() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == character.Id)?.Finished;
 
-        // 重做的樣子：正在做、停下來的原因，或是可以重做和放圖
+        // 重做的樣子：正在做、做完的訊息、停下來的原因，或是可以重做和放圖
         IEnumerable<UIElement?> Remake(ModelingState.Shut second)
         {
             Button Redo(string label) => Kit.Button(label, () => Ui.Run(() => Modeling.Act("retry", new { id = character.Id })));
             var making = Making();
             if (making is { Working: true }) return [Kit.Waiting(making.Message)];
             return [
+                Finished() is { } finished ? ModelingPage.Note(character.Id, finished) : null,
                 making is null ? Kit.Item("程式更新過，換成新的做法", Redo("重做一次")) : Kit.Warn($"沒有重做成功，角色還是原本的樣子。{making.Message}"),
                 making is { Step: "failed" } ? Redo("再試一次").Left() : null,
                 Kit.Callout("補一張閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。").Muted(),
@@ -144,7 +146,7 @@ static class CharacterEditor
                             else replace[face] = to;
                             Change(character with { Replace = replace });
                         })))]))),
-            new Live(() => new { Mine()?.Second, making = Making() }, () => Mine()?.Second is not { } second ? null
+            new Live(() => new { Mine()?.Second, making = Making(), finished = Finished() }, () => Mine()?.Second is not { } second ? null
                 : Kit.Card("重做和補圖", "用原本切好的圖重做一次，大約兩分鐘，不用切圖額度。名字、個性和聲音都留著，沒做成功的話角色還是原本的樣子。", null,
                     [.. Remake(second)])),
             new Live(() => Service.State?.Speech.Voices, () => Service.State?.Speech is not { } speech ? null : Kit.Card("聲音", "換成這個角色時，會自動換成這個聲音。", null, Kit.Item("配的聲音",

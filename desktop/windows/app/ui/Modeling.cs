@@ -11,7 +11,8 @@ namespace AssistantArthurDesktop;
 record ModelingState(bool Supported, bool Installed, bool Installing, string InstallError, bool Key, bool Token, string Page, ModelingState.Drawing Style,
     ModelingState.Project[] Projects, Persona[] Characters, ModelingState.Copy Backup)
 {
-    public record Project(string Id, string Name, string Step, string Message, string Prompt, string Fix, string Picture, bool Custom, bool Recovered, bool Insist, Shut Second, string[] Problems, double? RetryAt = null, double? Expires = null)
+    public record Project(string Id, string Name, string Step, string Message, string Prompt, string Fix, string Picture, bool Custom, bool Recovered, bool Insist, Shut Second, string[] Problems, double? RetryAt = null, double? Expires = null,
+        Finished? Finished = null) // 做完留下的訊息，使用者按「知道了」才會不見
     {
         public bool Working => Step is "writing" or "checking" or "cutting" or "repairing" or "rigging";
         /// <summary>五個階段裡走到第幾個。</summary>
@@ -20,6 +21,9 @@ record ModelingState(bool Supported, bool Installed, bool Installing, string Ins
 
     /// <summary>第二張圖：同一張、閉著眼睛和嘴巴。可以不給。</summary>
     public record Shut(string Prompt, string Note, bool Added);
+
+    /// <summary>做完了：新做好的還是重做的、改了什麼。</summary>
+    public record Finished(string Title, string[] Changes, double Time);
 
     /// <summary>使用者自己的畫風規格，所有角色共用。</summary>
     public record Drawing(string Name, string Title, string[] Pictures);
@@ -234,8 +238,7 @@ static class ModelingPage
                 Part(() => Now.Supported && Now.Style.Name.Length == 0, () => null, StyleCard),
                 Part(() => Now.Supported, () => null, () => begin),
                 Import(),
-                Part(() => Now.Supported && Now.Projects.Any(p => p.Step != "done"), () => Now.Projects.Where(p => p.Step != "done").Select(p => p.Id),
-                    () => Kit.Column(16, [.. Now.Projects.Where(p => p.Step != "done").Select(p => Project(p.Id))])),
+                Part(() => Now.Supported && Listed.Any(), () => Listed.Select(p => p.Id), () => Kit.Column(16, [.. Listed.Select(p => Project(p.Id))])),
                 Kit.Card("我的角色", "要傳給別人，按「管理」再按「匯出模型」。", null, CharacterRows.Build()),
                 Part(() => Service.On("backup"), () => new { Now.Backup, ago = Show.Ago(Now.Backup.Time) }, Copies),
                 Part(() => Now.Supported && Now.Style.Name.Length > 0, () => Now.Style, StyleCard),
@@ -275,11 +278,26 @@ static class ModelingPage
 
     private static readonly string[] Stages = ["提示詞", "生圖", "切圖", "綁定", "完成"];
 
+    /// <summary>製作中的，和做完了、使用者還沒看過訊息的。</summary>
+    private static IEnumerable<ModelingState.Project> Listed => Now.Projects.Where(p => p.Step != "done" || p.Finished is not null);
+
     private static UIElement Project(string id)
     {
         ModelingState.Project? Found() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == id);
-        return new Live(Found, () => Found() is { } project ? ProjectCard(project) : null);
+        string? Name() => Modeling.State?.Characters.FirstOrDefault(c => c.Id == id)?.Name; // 做好之後可能改過名字
+        return new Live(() => new { project = Found(), name = Name() }, () => Found() switch
+        {
+            { Step: "done", Finished: { } finished } done => Kit.Card(Kit.Row(14, ((FrameworkElement)Kit.Portrait(done.Picture, 60)).Top(),
+                Kit.Column(7, Kit.Head(Name() ?? done.Name).One(), Note(id, finished)).Fill())), // 進度原本就在這裡，做完也在同一個地方交代
+            { Step: not "done" } project => ProjectCard(project),
+            _ => null,
+        });
     }
+
+    /// <summary>做完了、改了什麼。一直留著，按「知道了」才不見。</summary>
+    public static UIElement Note(string id, ModelingState.Finished finished) => Kit.Row(12,
+        Kit.Column(4, [Kit.Label(finished.Title, Sign.Done, "Good"), .. finished.Changes.Select(c => Kit.Text($"• {c}")), Kit.Caption(Show.Moment(finished.Time)).Muted()]).Fill(),
+        Kit.Button("知道了", () => Ui.Run(() => Modeling.Act("seen", new { id }))).Top());
 
     /// <summary>第二張圖。跟第一張一樣，只有眼睛和嘴巴閉著；做到哪一步、做好之後都能放。</summary>
     public static IEnumerable<UIElement?> SecondPicture(string id, ModelingState.Shut second)
