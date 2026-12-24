@@ -1,14 +1,13 @@
 # 做 Apple 晶片的 Mac 安裝檔，並在同一台機器上跑完測試、實際啟動綁定工具。
-# 發布 Release 時自動執行，做好的放進那個 Release；手動執行時可以指定標籤，不填就只留在這次執行的結果裡。
+# 手動執行：先打標籤、建立草稿的 Release，再用那個標籤執行，做好的放進草稿。三個安裝檔都到齊才發布，不能邊做邊發。
+# 不填標籤就只留在這次執行的結果裡。
 name: Apple 晶片的 Mac 安裝檔
 
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
-        description: 要放進哪個 Release（例如 v0.1.4），不填就不放
+        description: 要放進哪個 Release（例如 v0.1.5），不填就不放
         required: false
 
 permissions:
@@ -19,12 +18,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 60
     env:
-      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+      TAG: ${{ inputs.tag }}
       TZ: Asia/Taipei
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ inputs.tag || github.event.release.tag_name || github.ref }}
+          ref: ${{ inputs.tag || github.ref }}
       - uses: astral-sh/setup-uv@v10.4.2
       - name: 背景程式的測試
         run: |
