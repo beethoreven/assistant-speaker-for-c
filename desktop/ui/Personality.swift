@@ -16,7 +16,8 @@ struct CharacterEditor: View {
     private var faces: [String] { app.state.avatars.first { $0.id == character.id }?.faces ?? [] }
     private var current: Bool { app.state.avatar == character.id }
     private var second: ModelingState.Second? { Modeling.shared.state?.characters.first { $0.id == character.id }?.second }
-    private var making: ModelingState.Project? { Modeling.shared.state?.projects.first { $0.id == character.id && $0.working } }
+    /// 補第二張圖之後的重做：正在做，或停下來了。
+    private var making: ModelingState.Project? { Modeling.shared.state?.projects.first { $0.id == character.id && $0.step != "done" } }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -65,7 +66,15 @@ struct CharacterEditor: View {
                     }
                     if let second {
                         Card("眨眼和閉嘴", note: "補一張同一個角色、閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。會重做大約兩分鐘，調好的個性都留著。") {
-                            if let making { HStack { ProgressView().controlSize(.small); Text(making.message) } } else { SecondPicture(id: character.id, second: second) }
+                            if let making, making.working {
+                                HStack { ProgressView().controlSize(.small); Text(making.message) }
+                            } else {
+                                if let making {
+                                    Label("沒有重做成功，角色還是原本的樣子。\(making.message)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                                    if making.step == "failed" { Button("再試一次") { Task { await Modeling.shared.act("/api/modeling/retry", ["id": character.id]) } } }
+                                }
+                                SecondPicture(id: character.id, second: second)
+                            }
                         }
                     }
                     if let speech = service.state?.speech {
@@ -96,6 +105,12 @@ struct CharacterEditor: View {
         .frame(width: 600, height: 680)
         .themed()
         .onChange(of: character) { save() }
+        .task { // 從「互動」頁也打得開，那一頁不會一直更新，所以重做的進度要自己看
+            while !Task.isCancelled {
+                await Modeling.shared.refresh()
+                try? await Task.sleep(for: .seconds(making?.working == true ? 2 : 8))
+            }
+        }
         .onDisappear { Task { await Modeling.shared.refresh() } }
         .confirmationDialog("刪除「\(character.name)」？", isPresented: $removing) {
             Button("移到垃圾桶", role: .destructive) { remove() }

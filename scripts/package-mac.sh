@@ -65,7 +65,7 @@ done
 # 先編譯好，執行時就不會再寫檔案進 App：App 的內容一變，簽章就對不上
 "$VENV/bin/python" -m compileall -q -j 0 --invalidation-mode unchecked-hash "$BACKEND"
 "$VENV/bin/python" -P -c "import sys; sys.path.insert(0, '$BACKEND')
-import anthropic, numpy, opencc, scipy.ndimage, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup"
+import anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup"
 
 "$VENV/bin/python" -P scripts/licenses.py "$VENV" "$WORK/uv" "$APP" "$BUNDLE/Contents/Resources/licenses.txt"
 
