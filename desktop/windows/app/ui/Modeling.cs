@@ -42,7 +42,8 @@ static class Modeling
     public static ModelingState? State { get; private set; }
     public static string Problem { get; private set; } = "";
     private static int asked, shown;
-    public static bool Busy => State is { } s && (s.Installing || s.Backup.Running || s.Projects.Any(p => p.Working));
+    private static bool following;
+    private static bool Busy => State is { } s && (s.Installing || s.Backup.Running || s.Projects.Any(p => p.Working));
 
     public static async Task Refresh()
     {
@@ -54,6 +55,20 @@ static class Modeling
         shown = mine;
         (State, Problem) = (now ?? State, problem);
         Ui.Refresh();
+        Follow();
+    }
+
+    /// <summary>有事情在做就一直看到做完：從「互動」頁打開的角色面板也能放圖重做，不能只有建模頁會更新。</summary>
+    private static async void Follow()
+    {
+        if (following) return;
+        following = true;
+        while (Busy && Dashboard.Shown is not null)
+        {
+            await Task.Delay(2000);
+            await Refresh();
+        }
+        following = false;
     }
 
     public static async Task Act(string action, object body)
@@ -228,13 +243,13 @@ static class ModelingPage
         return board;
     }
 
-    /// <summary>有做事的時候看得勤一點；離開這一頁就停。</summary>
+    /// <summary>在這一頁時定期更新；有事情在做的時候 Modeling 自己會看得更勤。</summary>
     private static async void Watch(FrameworkElement page)
     {
         await Modeling.Refresh();
         do // 第一次問到的時候，這一頁可能還沒排好，所以先等過一輪才看還在不在
         {
-            await Task.Delay(Modeling.Busy ? 2000 : 8000);
+            await Task.Delay(8000);
             if (page.IsLoaded) await Modeling.Refresh();
         } while (page.IsLoaded);
     }
@@ -322,7 +337,7 @@ static class ModelingPage
                 case "failed":
                     yield return Kit.Warn(project.Message);
                     yield return Retry("再試一次");
-                    yield return Redraw("或換一張圖，拖進來重做");
+                    yield return Redraw("或換一張圖，拖進來重做，會再用一次切圖額度");
                     break;
             }
         }
@@ -341,7 +356,7 @@ static class ModelingPage
                 steps).Fill()),
             project.Working ? Kit.Waiting(project.Message) : null,
             .. Body(),
-            .. project.Step is "writing" or "ready" ? [] : SecondPicture(project.Id, project.Second),
+            .. project.Step is "writing" or "ready" ? Array.Empty<UIElement?>() : [Kit.Line(), .. SecondPicture(project.Id, project.Second)],
             project.Expires is { } expires ? Kit.Caption($"一直沒動的話，{Show.Day(expires)} 會自動刪掉").Muted() : null,
         ]);
     }

@@ -83,5 +83,5 @@ def add(character: str, name: str, model: Path, picture: Path | None) -> None:
         shutil.copyfile(picture, path / "portrait.jpg")
     fresh = path / "character.p2lrt.new"
     shutil.copyfile(model, fresh)
-    fresh.replace(path / "character.p2lrt")
+    state.move(fresh, path / "character.p2lrt")  # 重做的可能是正在桌面上的角色
     avatar.reload()

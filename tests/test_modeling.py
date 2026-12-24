@@ -168,6 +168,32 @@ def test_a_second_picture_that_cannot_be_lined_up_is_explained(picture, monkeypa
     assert projects.second_of(project) == {"prompt": prompts.SECOND, "added": False, "note": closed.DIFFERENT}
 
 
+def test_a_picture_can_be_replaced_while_it_is_being_repaired(tmp_path, monkeypatch):
+    """修圖要好一陣子，這時候換一張第二張圖不能失敗。Windows 上檔案開著就換不掉。"""
+    from assistant_arthur.modeling import repair
+
+    made = Image.new("RGBA", (8, 8), "red")
+
+    class Slow:
+        size, log = 8, []
+
+        def __init__(self, *arguments):
+            self.held = arguments  # 真的修圖時也一直拿著這些圖
+
+        def run(self):
+            for name in ("square.png", "second.png"):
+                made.save(tmp_path / "new.png")
+                (tmp_path / "new.png").replace(tmp_path / name)
+            return [("face", made)]
+
+    monkeypatch.setattr(repair, "Repair", Slow)
+    for name in ("square.png", "second.png"):
+        made.save(tmp_path / name)
+    psd.write(tmp_path / "cut.psd", [("face", made)], 8)
+    build.repair(tmp_path / "square.png", tmp_path / "cut.psd", tmp_path / "done.psd", "yes", str(tmp_path / "second.png"), "eyes")
+    assert (tmp_path / "done.psd").exists()
+
+
 def test_only_characters_made_here_can_get_a_second_picture():
     assert projects.second_of("gold") is None and projects.second_of("Aa_1") is None
 

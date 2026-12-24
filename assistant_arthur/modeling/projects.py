@@ -148,7 +148,7 @@ def draw(project: str, picture: str, anyway: bool = False) -> None:
     _read(project)
     style.copy_picture(picture, fresh, "png")
     with _lock:
-        fresh.replace(_path(project) / "drawn.png")
+        state.move(fresh, _path(project) / "drawn.png")
         for name in ("cut.psd", "second.png"):  # 第二張是跟著原本那張畫的
             (_path(project) / name).unlink(missing_ok=True)
         _next(project, "checking", problems=[], fix="", mouth="unknown", insist=True, second="", second_note="")
@@ -162,7 +162,7 @@ def add_second(project: str, picture: str) -> None:
         raise ValueError("要先放第一張（睜眼、張嘴的），再放這一張。")
     style.copy_picture(picture, folder / "second.new.png", "png")
     with _lock:
-        (folder / "second.new.png").replace(folder / "second.png")
+        state.move(folder / "second.new.png", folder / "second.png")
         fresh = {"second": "new", "second_note": ""}
         if (folder / "cut.psd").exists() and _read(project)["step"] not in ("checking", "cutting", "rejected"):
             _next(project, "repairing", **fresh)

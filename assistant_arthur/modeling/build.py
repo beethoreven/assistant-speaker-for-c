@@ -44,11 +44,17 @@ def prepare(source: Path, target: Path) -> None:
     canvas.resize((SIZE, SIZE), Image.LANCZOS).save(target)
 
 
+def _whole(path: Path) -> Image.Image:
+    """整張讀進記憶體，檔案馬上放開：修圖要好一陣子，Windows 上檔案開著的時候使用者換不了圖。"""
+    with Image.open(path) as image:
+        return image.convert("RGB")
+
+
 def repair(source: Path, cut: Path, target: Path, mouth: str, second: str = "", use: str = "") -> None:
     from assistant_arthur.modeling import psd  # scipy 載入要一陣子，只有這一步用得到
     from assistant_arthur.modeling.repair import Repair
 
-    work = Repair(Image.open(source), psd.read(cut), {"yes": True, "no": False}.get(mouth), Image.open(second) if second else None, tuple(use.split(",")))
+    work = Repair(_whole(source), psd.read(cut), {"yes": True, "no": False}.get(mouth), _whole(Path(second)) if second else None, tuple(use.split(",")))
     layers = work.run()
     psd.write(target, layers, work.size)
     target.with_suffix(".layers").write_text("\n".join(name for name, _ in layers), encoding="utf-8")

@@ -70,7 +70,7 @@ find "$BACKEND" -name __pycache__ -type d -prune -exec rm -rf {} +
 LONG='\\?\'$(cygpath -w "$BACKEND") # 有些套件的路徑很長，這種寫法才能超過 260 個字
 "$HERE/python.exe" -m compileall -q -j 0 -s "$LONG" --invalidation-mode unchecked-hash "$LONG"
 "$HERE/python.exe" -P -c "import sys; sys.path.insert(0, sys.argv[1])
-import ctypes, sqlite3, ssl, winsound, anthropic, numpy, opencc, scipy.ndimage, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup
+import ctypes, sqlite3, ssl, winsound, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup
 from assistant_arthur import state
 assert state.packaged() and state.venv_python(windowed=True).exists(), state.venv_python()" "$(cygpath -m "$BACKEND")"
 "$HERE/uv.exe" --version > /dev/null
