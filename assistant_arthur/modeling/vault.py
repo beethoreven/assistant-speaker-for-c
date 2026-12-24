@@ -89,10 +89,12 @@ class Unit:
 
     @property
     def fresh(self) -> bool:
-        return not _contents(self.saved)
+        """備份裡沒有這個。以前備份過也一樣算：備份裡整個不見，不能當成要刪掉這台的。"""
+        saved = _contents(self.saved)
+        return "character.p2lrt" not in saved if self.key != STYLE else not saved
 
     def compared(self, base: dict[str, merge.Files]) -> merge.Compared:
-        return merge.compare(_content(self.here), _contents(self.saved), base.get(self.key, {}))
+        return merge.compare(_content(self.here), _contents(self.saved), {} if self.fresh else base.get(self.key, {}))
 
     @property
     def new_voice(self) -> bool:
@@ -158,12 +160,16 @@ def _sync() -> Path:
         done = _git("clone", "-q", url, str(tree), cwd=tree.parent)
         if done.returncode != 0:
             raise BackupError(f"拿不到 GitHub 上的備份，請到「設定」頁的「備份位置」確認登入的帳號。（{done.stderr.strip()[-160:]}）")
+        if merge.address() != url:
+            merge.write({}, url)
         _agree(learn=True)
         return tree
     done = _git("fetch", "-q", "origin", cwd=tree)
     if done.returncode != 0:
         raise BackupError(f"連不上 GitHub：{done.stderr.strip()[-160:]}")
     _align(tree)
+    if merge.address() != url:  # 以前的版本沒有記網址
+        merge.write(merge.read(), url)
     _agree(learn=True)
     return tree
 
@@ -172,9 +178,11 @@ def _agree(learn: bool = False) -> None:
     """記下這台跟備份一致的檔案；learn 時，沒有記到的從備份的歷史查。這台已經沒有的角色不留紀錄。"""
     before, tree, base = merge.read(), folder(), {}
     for unit in _units():
+        if unit.fresh:
+            continue
         here, saved = _content(unit.here), _contents(unit.saved)
         base[unit.key] = merge.agreed(here, saved, before.get(unit.key, {}))
-        if learn and saved:
+        if learn:
             where = unit.saved.relative_to(tree).as_posix()
             base[unit.key] = merge.learn(
                 here, saved, base[unit.key],

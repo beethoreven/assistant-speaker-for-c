@@ -183,6 +183,50 @@ def test_a_file_in_use_is_explained_and_can_be_tried_again(at, monkeypatch):
     assert model() == "第二版" and said("newer") == []
 
 
+@pytest.fixture
+def moved(at, tmp_path, monkeypatch):
+    """備份過之後換到另一個還是空的 repo。"""
+    at("mac")
+    other = tmp_path / "other.git"
+    git("init", "-q", "--bare", "-b", "main", other)
+    monkeypatch.setattr(vault, "address", lambda: str(other))
+
+
+def test_an_empty_backup_never_removes_a_character(moved):
+    vault.restore()
+    assert model() == "第一版" and said("pending") == ["赤鬼"] and said("newer") == said("apart") == []
+
+
+def test_what_was_agreed_with_one_backup_says_nothing_about_another(at, tmp_path, monkeypatch):
+    at("mac")
+    make("第二版")
+    vault.backup()
+    old = tmp_path / "old.git"
+    git("clone", "-q", "--bare", tmp_path / "characters.git", old)
+    git("-C", old, "update-ref", "refs/heads/main", "refs/heads/main~1")  # 另一個地方只有第一版
+    monkeypatch.setattr(vault, "address", lambda: str(old))
+    vault.restore()
+    assert model() == "第二版" and said("newer") == []
+
+
+def test_everything_is_saved_again_in_a_new_place(moved):
+    vault.backup()
+    assert (vault.folder() / "characters/red/character.p2lrt").read_bytes().decode() == "第一版" and said("pending") == []
+
+
+def test_a_character_removed_from_the_backup_stays_on_this_computer(at, tmp_path):
+    at("mac")
+    work = tmp_path / "work"
+    git("clone", "-q", tmp_path / "characters.git", work)
+    git("-C", work, "rm", "-rq", "characters/red")
+    git("-C", work, "commit", "-qm", "刪掉")
+    git("-C", work, "push", "-q", "origin", "main")
+    vault.restore()
+    assert model() == "第一版" and said("pending") == ["赤鬼"]
+    vault.backup()
+    assert (vault.folder() / "characters/red/character.p2lrt").exists()
+
+
 def test_wrong_choices_are_refused(at, monkeypatch):
     for key, use in ((RED, "both"), ("../x", "here"), ("nobody", "backup")):
         with pytest.raises(vault.BackupError):

@@ -5,6 +5,7 @@
 - 備份跟它一樣、這台不一樣：這台改過，還沒備份。
 - 都不一樣：兩邊都改過，要問使用者。
 以前的版本沒有記，就從備份的 git 歷史找：這台的內容是以前備份過的某一版，代表備份比較新。
+紀錄只對同一個備份有意義，所以連備份的網址一起記：換了地方就從頭算，不然新地方沒有的檔案會被當成在另一台刪掉的。
 """
 
 from __future__ import annotations
@@ -28,16 +29,26 @@ class Compared:
     both: list[str] = field(default_factory=list)
 
 
-def read() -> dict[str, Files]:
+def _raw() -> dict:
     try:
         data = json.loads((state.state_dir() / FILE).read_text(encoding="utf-8"))
-        return {key: files for key, files in data.items() if isinstance(files, dict)} if isinstance(data, dict) else {}
+        return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
 
 
-def write(base: dict[str, Files]) -> None:
-    state.write_atomic(state.state_dir() / FILE, json.dumps(base, ensure_ascii=False, indent=1, sort_keys=True))
+def read() -> dict[str, Files]:
+    return {key: files for key, files in _raw().items() if isinstance(files, dict)}
+
+
+def address() -> str:
+    """這份紀錄是跟哪一個備份比的。"""
+    return str(_raw().get("address") or "")
+
+
+def write(base: dict[str, Files], url: str = "") -> None:
+    """url：換了備份的地方才要給，沒給就跟原本的一樣。"""
+    state.write_atomic(state.state_dir() / FILE, json.dumps({**base, "address": url or address()}, ensure_ascii=False, indent=1, sort_keys=True))
 
 
 def compare(here: Files, saved: Files, base: Files) -> Compared:
