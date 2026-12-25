@@ -33,7 +33,7 @@ def pytest_configure(config):
     # Windows：pytest 預設的暫存資料夾在 AppData\Local\Temp，路徑太長（假家目錄的記憶資料夾名稱會超過 260 字），
     # 而且在那裡產生、執行檔案會碰到防毒的自動沙箱。改放 repo 底下（已在 .gitignore）。
     if sys.platform == "win32" and not config.option.basetemp:
-        base = REPO / ".pytest-tmp"
+        base = REPO / ".pytest-tmp" / "t"  # pytest 開始時會把這個資料夾整個刪掉，不能包含上面的替身
         if len(str(base)) > 60:  # .claude/worktrees/ 底下的工作區：假家目錄的路徑會出現兩次，還是會超過 260 字
             base = REPO.parent / ".t" / f"{zlib.crc32(REPO.name.encode()):08x}"
             base.parent.mkdir(exist_ok=True)
