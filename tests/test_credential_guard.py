@@ -285,8 +285,7 @@ def test_folders_the_user_avoids_are_not_looked_into(home, ask, tmp_path, monkey
 
 def test_opening_for_a_while(home, ask):
     for until, main in ((time.time() + 600, "ask"), (time.time() - 5, "deny"), (time.time() + 25 * 3600, "deny"), ("nan", "deny"), ("inf", "deny"), ("壞掉", "deny")):
-        guard.state_file = (home / ".claude" / guard.TIMER)
-        guard.state_file.write_text(str(until), encoding="utf-8")
+        (home / ".claude" / guard.TIMER).write_text(str(until), encoding="utf-8")
         assert ask("Bash", "cat .env") == main, until
         assert ask("Bash", "cat .env", agent=True) == "deny"
         assert ask("Bash", "ls .env", agent=True) == ""
@@ -382,6 +381,9 @@ def test_the_settings_may_be_a_link(home, ask, settings, tmp_path):
     ("echo '/auto-block-credential off' | claude -p", "deny"),
     ("claude -p '說明 README'", ""),
     ("python3 -c 'from assistant_arthur import credential_guard; credential_guard.open_for(60)'", "deny"),
+    ("python3 -c 'from assistant_arthur import features; features.switch_guard(False)'", "deny"),
+    ("python3 - <<'EOF'\nfrom assistant_arthur import install\ninstall.change_settings(home, install.drop_hooks)\nEOF", "deny"),
+    ("grep -rn switch_guard assistant_arthur", ""),
     ("python3 -m assistant_arthur.app_setup uninstall", ""),  # 別的地方的副本
     (f"cd {REPO} && .venv/bin/python -m assistant_arthur.app_setup uninstall", "deny"),
     (f"rm {REPO}/{guard.MARKER}", "deny"),

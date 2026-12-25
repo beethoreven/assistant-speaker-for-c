@@ -138,7 +138,7 @@ def _parents(path: str) -> list[str]:
 
 
 _SWITCH = re.compile(rf"credentialctl(?:\.py)?[\"']?\s+[\"']?(?:--)?(?:open|off)\b|{SKILL}[\"'\s]+(?:--)?(?:open|off)\b", re.I)
-_SWITCH_CODE = re.compile(r"credential(?:ctl|_guard)\b[\s\S]*\b(?:open_for|off|main)\b")
+_SWITCH_CODE = re.compile(r"credential(?:ctl|_guard)\b[\s\S]*\b(?:open_for|off|main)\b|\b(?:switch_guard|guard_hook|drop_hooks)\b")
 
 
 def _runs(name: str, rest: list[str], here: str) -> str:

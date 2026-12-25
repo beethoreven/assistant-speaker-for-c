@@ -69,7 +69,7 @@ CODE_READS = re.compile(r"open\(|read_text|read_bytes|readFile|createReadStream|
                         r"|subprocess|os\.system|popen|exec(?:File)?Sync|shutil|system\(|slurp")
 CODE_WRITES = re.compile(r"open\([^)]*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]|\.write|write_(?:text|bytes)|writeFile|appendFile|json\.dump\(|WriteAll"
                          r"|os\.(?:replace|rename|remove|truncate)|\.rename\(|unlink|rmtree|rmSync|shutil\.(?:copy|move)|copyFile|chmod"
-                         r"|subprocess|os\.system|popen|exec(?:File)?Sync|system\(|open_for\(|credentialctl")
+                         r"|subprocess|os\.system|popen|exec(?:File)?Sync|system\(|open_for\(|credentialctl|switch_guard|guard_hook|drop_hooks")
 HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(.*?)(?:\n\s*\2[ \t]*(?=\n|\)|$)|\Z)", re.S)
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 
