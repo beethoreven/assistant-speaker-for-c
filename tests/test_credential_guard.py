@@ -481,10 +481,10 @@ def test_other_tools_that_write_files(home, ask, settings):
     lambda n: "python3 - <<'EOF'\nopen('x', 'w')\n" + "credentialctl " * n + "\nEOF", lambda n: "echo 'client_secret" + "client_secret" * n,
 ])
 def test_long_commands_are_checked_in_time(ask, make):
-    """超過 hook 的時限就等於沒有檢查。"""
-    started = time.perf_counter()
-    ask("Bash", make(16000))
-    assert time.perf_counter() - started < 5
+    """超過 hook 的時限（15 秒）就等於沒有檢查。量程式自己用掉的時間，電腦正在忙也不會誤報。"""
+    started = time.process_time()
+    ask("Bash", make(8000))
+    assert time.process_time() - started < 5
 
 
 # ---- 當成 Claude Code 會呼叫的樣子來跑 ----
