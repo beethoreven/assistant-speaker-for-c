@@ -41,11 +41,11 @@ struct CategoryEditor: View {
     @State private var problem = ""
     @State private var working = false
     /// 打開時的樣子。整理到一半，另一台的修改剛好進來的話，背景服務靠它把兩邊合在一起。
-    private let before: [SkillGroup]
+    @State private var before: [SkillGroup]
 
     init(groups: [SkillGroup], saved: @escaping () -> Void) {
         self.saved = saved
-        before = groups
+        _before = State(initialValue: groups) // 後面的資料換了，畫面會重建這個面板，一般的常數會跟著變
         _groups = State(initialValue: groups.map { group in Group(name: group.name, subs: group.subs.map { Sub(name: $0.name, skills: $0.skills) }) })
     }
 

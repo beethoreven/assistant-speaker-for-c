@@ -20,6 +20,23 @@ public class ShareTests
     }
 
     [TestMethod]
+    public void The_app_does_not_stay_in_the_folder_a_file_was_opened_from()
+    {
+        var (before, folder) = (Environment.CurrentDirectory, Directory.CreateTempSubdirectory("aad-").FullName);
+        try
+        {
+            Environment.CurrentDirectory = folder;
+            Program.Leave();
+            Directory.Delete(folder); // 還留在裡面的話刪不掉
+            Assert.IsTrue(File.Exists("assistant-arthur-desktop.dll")); // 找東西時先找到的是自己的資料夾
+        }
+        finally
+        {
+            Environment.CurrentDirectory = before;
+        }
+    }
+
+    [TestMethod]
     public void Files_reach_the_running_app_unchanged()
     {
         var sent = Wire.Write<Request>(new Request.Import([@"C:\我的 檔案\小青.asfcm"]));

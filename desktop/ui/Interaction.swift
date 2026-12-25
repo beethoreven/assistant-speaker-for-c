@@ -101,6 +101,7 @@ struct CharacterRows: View {
                             if app.state.avatar == character.id { Tag(text: "使用中") }
                         }
                         Text(voice(character.voice)).font(.caption).foregroundStyle(Look.shared.theme.muted)
+                        if let tuning = modeling.tunings[character.id] { tuned(tuning) }
                     }
                     Spacer()
                     if app.state.avatar != character.id { Button("使用") { app.send("avatar", ["id": character.id]) } }
@@ -109,6 +110,15 @@ struct CharacterRows: View {
             }
         }
         .sheet(item: $editing) { CharacterEditor(character: $0) }
+    }
+
+    /// 請 Claude 調個性，等的時候關掉面板的話，做到哪裡、結果是什麼寫在這裡，打開「管理」看過才不見。
+    @ViewBuilder private func tuned(_ tuning: Modeling.Tuning) -> some View {
+        if tuning.running {
+            HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Claude 正在調整個性").font(.caption).foregroundStyle(Look.shared.theme.muted) }
+        } else {
+            Text(tuning.ok ? "Claude 調好個性了：\(tuning.note)" : "個性沒有調成：\(tuning.note)").font(.caption).foregroundStyle(tuning.ok ? Color.green : Color.orange)
+        }
     }
 
     private func voice(_ id: String) -> String {
@@ -148,6 +158,13 @@ private struct VoiceCard: View {
                 }
                 .buttonStyle(.main)
                 if speech.speaking { Button("停止") { Task { await service.act("/api/speak/stop", [:], done: "已停止朗讀") } } }
+            }
+            if !service.voiceFailure.isEmpty {
+                HStack {
+                    Label(service.voiceFailure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.callout)
+                    Spacer()
+                    Button("知道了") { service.dismissVoiceFailure() }
+                }
             }
             if let saved = speech.sample {
                 VStack(alignment: .leading, spacing: 6) {

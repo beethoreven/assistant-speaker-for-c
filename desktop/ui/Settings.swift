@@ -31,8 +31,8 @@ struct SettingsPage: View {
             Card("App") {
                 Toggle("登入時自動打開", isOn: Binding(get: { app.state.login }, set: { app.send("login", ["on": $0]) }))
                 LabeledContent("版本") { Text(app.state.version).foregroundStyle(look.theme.muted) }
-                if let newer = service.state?.update, let page = URL(string: newer.url) {
-                    LabeledContent("有新版 \(newer.version)") { Link("到下載頁", destination: page) }
+                if let newer = service.state?.update {
+                    LabeledContent("有新版 \(newer.version)") { Button("到下載頁") { browse(newer.url) } }
                 }
                 if let licenses = Bundle.main.url(forResource: "licenses", withExtension: "txt") {
                     LabeledContent("授權聲明") { Button("打開") { NSWorkspace.shared.open(licenses) } }

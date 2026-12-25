@@ -96,8 +96,14 @@ private struct AskView: View {
                 }
             } else {
                 ScrollView {
-                    Text(ask.detail).font(ask.kind == "plan" ? .callout : .system(.caption, design: .monospaced))
-                        .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(9)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(ask.detail).font(ask.kind == "plan" ? .callout : .system(.caption, design: .monospaced))
+                        if !ask.note.isEmpty { // 說明不會執行，跟指令用一條線隔開
+                            Divider()
+                            Text(verbatim: "說明：\(ask.note)").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(9)
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 .frame(maxHeight: 260)

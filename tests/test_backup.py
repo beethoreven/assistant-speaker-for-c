@@ -1,11 +1,17 @@
 """全域備份：用假的家目錄檢查結構、掃描、路徑替換與還原。"""
 
+import errno
 import json
+import os
+import shutil
+import stat
+import subprocess
+import time
 from pathlib import Path
 
 import pytest
 
-from assistant_arthur import backup, state
+from assistant_arthur import backup, full_restore, github, state
 from conftest import make_link
 
 PLAT = state.platform_name()
@@ -73,7 +79,7 @@ def test_restore_roundtrip(home, tmp_path, monkeypatch):
     (new_home / ".claude").mkdir(parents=True)
     monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(new_home / "Codebase"))
     (new_home / ".claude" / "CLAUDE.md").write_text("新電腦原本的", encoding="utf-8")
-    plan = dict((d.relative_to(new_home).as_posix(), s) for s, d in backup.restore_plan(new_home, out))
+    plan = dict((d.relative_to(new_home).as_posix(), s) for s, d in backup.restore_plan(new_home, out)[0])
     mem_key = f".claude/projects/{backup._encode(new_home)}-Codebase-my-project/memory/MEMORY.md"
     assert mem_key in plan
     assert not any("plugins" in k for k in plan)
@@ -187,7 +193,7 @@ def test_project_backup_skips_external_skills(home, tmp_path, monkeypatch):
     repo.mkdir()
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     use(monkeypatch, repo)
-    proj = home / "Codebase" / "video-test"
+    proj = home / "Codebase" / "demo-project"
     skills = proj / ".claude" / "skills"
     for name, front in [("mine", "name: mine"), ("locked", "name: locked"),
                         ("versioned", "name: versioned\nversion: 4.0.1"), ("vendor", "name: vendor\nagent_created: false")]:
@@ -196,7 +202,7 @@ def test_project_backup_skips_external_skills(home, tmp_path, monkeypatch):
     (skills / "vendor" / "LOCAL-PATCHES.md").write_text("改了一行\n", encoding="utf-8")
     (proj / "skills-lock.json").write_text(json.dumps({"skills": {"locked": {"source": "someone/repo"}}}), encoding="utf-8")
     backup.project_backup(proj, push=False)
-    out = repo / "project_backup" / PLAT / "video-test"
+    out = repo / "project_backup" / PLAT / "demo-project"
     assert (out / "claude/skills/mine/SKILL.md").exists()
     for name in ("locked", "versioned"):
         assert not (out / "claude/skills" / name).exists()
@@ -280,7 +286,7 @@ def test_windows_style_paths_are_hidden(tmp_path):
 
 
 def test_memory_of_codebase_project_outside_home(tmp_path, monkeypatch):
-    """Windows 的專案在 I:\\Codebase，不在家目錄底下：記成 Codebase/<名稱>，還原時接到那台的 Codebase。"""
+    """專案資料夾不在家目錄底下：記成 Codebase/<名稱>，還原時接到那台的專案資料夾。"""
     home = tmp_path / "home"
     codebase = tmp_path / "drive" / "Codebase"
     (codebase / "one-two-to-three").mkdir(parents=True)
@@ -432,6 +438,42 @@ MADE_UP = "a1B2c3D4" * 4  # 當場編的字串，只有形狀像，不是任何�
     "MYSQL_PASSWORD=abcd1234",
     "postgresql://me:a1b2c3d4@db.example.com/x",
     f"Authorization: Bearer {MADE_UP}",
+    f"Authorization: Basic {MADE_UP}==",
+    f"單獨一個 hf_{MADE_UP}",
+    f"npm_{MADE_UP}",
+    f"pypi-{MADE_UP}{MADE_UP}",
+    f"tskey-auth-{MADE_UP}-{MADE_UP}",
+    f"whsec_{MADE_UP}",
+    f"sk_test_{MADE_UP}",
+    f"ya29.{MADE_UP}",
+    f"SG.{MADE_UP}.{MADE_UP}",
+    "ASIA" + "A1B2C3D4" * 2,
+    f"https://hooks.slack.com/services/T0/B0/{MADE_UP}",
+    f"https://discord.com/api/webhooks/123456/{MADE_UP}",
+    "-----BEGIN PGP PRIVATE KEY" + " BLOCK-----",
+    "PuTTY-User-Key-File-" + "3: ssh-ed25519",
+    # 說明文字裡的寫法
+    f"微軟語音金鑰：{MADE_UP}",
+    f"金鑰 1: {MADE_UP}",
+    f"**金鑰（正式）**：`{MADE_UP}`",
+    f"**權杖：** {MADE_UP}",
+    f"| 金鑰 | {MADE_UP} |",
+    f"| `API key` | `{MADE_UP}` |",
+    f"API key: {MADE_UP}",
+    f"Speech key：{MADE_UP}",
+    f"token 是 {MADE_UP}",
+    "密碼是 abcd1234",
+    "密碼：abcd1234",
+    "密碼: 「Ab$cd!234」",
+    "- **密碼**：abcd1234",
+    "| 測試機 | 密碼 | abcd1234 |",
+    '"密碼": "abcd1234"',
+    "Password：abcd1234",
+    "密碼是：abcd1234",
+    "密碼為: abcd1234",
+    "密碼：“abcd1234”",
+    f"金鑰是：{MADE_UP}",
+    "API key：a1b2c3d4-e5f6-4a1b-8c2d-a1b2c3d4e5f6",
 ])
 def test_secret_formats_are_caught(text):
     assert backup.find_secret(text)
@@ -444,6 +486,28 @@ def test_secret_formats_are_caught(text):
     "password: string",
     "Bearer tokens are described below",
     "token 用量紀錄：start-record-token、stop-record-token",
+    "金鑰在 `~/.config/my-project/service-2.txt`，只有自己能讀",
+    "金鑰：放在 ~/.config/my-project/service-2.txt",
+    "| 微軟語音金鑰 | 祕密，絕不進 repo | 重新複製 |",
+    "金鑰：$AZURE_SPEECH_KEY_NUMBER_2",
+    "API key：your-api-key-goes-here-1234",
+    "API key: 到 https://example.com/account/keys/2026 申請",
+    "權杖：read_token_from_keychain_v2()",
+    f"提交 {'0a1b2c3d' * 5}",
+    f"MD5：{'0a1b2c3d' * 4}",
+    "tskey- 開頭的才是金鑰；100.101.102.103 和 my-pc.tail1234.ts.net 不是",
+    "| API key | my-project-key-2026-12-24 |",
+    "權杖：MY_PROJECT_ACCESS_TOKEN_2",
+    "| `token` | `cache_creation_1h_input_tokens` |",
+    "密碼：至少 8 個字，英文和數字都要有",
+    "密碼是：至少 8 個字",
+    "密碼是 AES-256-GCM 加密的",
+    "| 密碼 | HMAC-SHA256 |",
+    "密碼是使用者自己設定的",
+    "密碼：$DB_PASSWORD_2",
+    "| password | varchar(255) |",
+    "| 密碼 | argon2id |",
+    "password: str | None = None",
 ])
 def test_documentation_is_not_a_secret(text):
     assert not backup.find_secret(text)
@@ -527,10 +591,34 @@ def test_hung_git_is_stopped_with_its_children(home, tmp_path, monkeypatch):
     assert "沒有回應" in (state.state_dir() / "backup-last.txt").read_text(encoding="utf-8")
 
 
-def test_skipped_run_is_recorded(home):
-    with backup._backup_lock():
+def test_skipped_run_is_recorded(home, capsys):
+    with state.FileLock("backup.lock"):  # 做到一半被關掉的，不會收拾
         backup.run(push=False)
-    assert "略過" in (state.state_dir() / "backup-last.txt").read_text(encoding="utf-8")
+        backup.run(push=False)
+    assert (state.state_dir() / "backup-last.txt").read_text(encoding="utf-8").count("略過") == 1
+    assert backup.project_backup(home / "不在了", push=False)  # 別人做完就拿掉，沒有更早的結果就是空的
+    assert backup.main(["status"]) == 0 and capsys.readouterr().out.strip() == "還沒備份過。"
+
+
+def test_a_skipped_run_is_not_shown_after_the_other_one_finishes(home, tmp_path, monkeypatch):
+    """全域備份輪到時剛好在備份專案：專案做完，畫面要回到上次的結果。"""
+    use(monkeypatch, _git_repo(tmp_path / "repo"))
+    proj = home / "Codebase" / "my-project"
+    (proj / "CLAUDE.md").write_text("# 專案\n", encoding="utf-8")
+    shown = lambda: (state.state_dir() / "backup-last.txt").read_text(encoding="utf-8")
+    backup.run(push=False)
+    before = shown()
+    original, during = backup._project_backup_locked, []
+
+    def meanwhile(*args):
+        backup.run(push=False)
+        during.append(shown())
+        return original(*args)
+
+    monkeypatch.setattr(backup, "_project_backup_locked", meanwhile)
+    backup.project_backup(proj, push=False)
+    assert "略過" in during[0] and before in during[0]
+    assert "已提交" in before and shown() == before
 
 
 @pytest.mark.skipif(PLAT != "mac", reason="osascript 只有 Mac 有")
@@ -574,3 +662,355 @@ def test_knows_which_projects_need_a_backup(home, tmp_path, monkeypatch):
     changed = backup.project_changes("my-project")
     assert changed["state"] == "changed" and changed["files"] == ["CLAUDE.md", "claude/skills/mine/SKILL.md"]
     assert backup.project_changes("不在了")["state"] == "gone"
+
+
+def test_the_backup_does_not_claim_more_than_the_scan_can_do():
+    from assistant_arthur import settings_backup
+
+    assert not [text for text in (github.README, settings_backup.README) if "沒有任何金鑰" in text]
+
+
+# ---- 路徑太長（Windows 預設檔案 260 個字、資料夾 248 個字） ----
+
+def _just_fits(folder, limit, *inside):
+    """在 folder 底下放一個檔案（給了 inside 就是資料夾裡的檔案），名稱長到整個路徑剛好是 limit 個字。"""
+    path = (folder / ("n" * (limit - 1 - len(str(folder))))).joinpath(*inside)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("很深的檔案\n", encoding="utf-8")
+    return path
+
+
+windows_only = pytest.mark.skipif(PLAT != "windows", reason="只有 Windows 預設限制路徑長度")
+
+
+@windows_only
+def test_one_path_that_is_too_long_does_not_stop_the_backup(home, tmp_path, monkeypatch):
+    skill = home / ".claude" / "skills" / "my-skill"
+    long_name = _just_fits(skill, 255)
+    long_folder = _just_fits(skill, 247, "a.md")
+    out = tmp_path / "a-folder-that-is-longer-than-the-home-folder" / "gb"
+    done, skipped = backup.build(home, out)
+    said = [line for line in skipped if "路徑太長" in line]
+    assert len(said) == 2 and long_name.name in said[1] + said[0] and long_folder.parent.name in said[0] + said[1]
+    assert next(item for item in done if item.key == "skill:my-skill").files == ["SKILL.md"]
+    assert (out / "claude/CLAUDE.md").exists() and "路徑太長" in (out / "SKIPPED.md").read_text(encoding="utf-8")
+
+    def full(path, text):
+        raise OSError(errno.ENOSPC, "磁碟滿了")
+
+    monkeypatch.setattr(backup, "_write", full)
+    with pytest.raises(OSError, match="磁碟滿了"):  # 其他的錯誤不能當成少一個檔而已
+        backup.build(home, out)
+
+
+@windows_only
+def test_a_long_path_in_the_backup_comes_back_and_does_not_stop_later_backups(home, pushed, tmp_path, monkeypatch, capsys):
+    """別台電腦的使用者名稱比較短，備份得進去的檔案，路徑在這台可能剛好超過。"""
+    new_home, other = tmp_path / "n", tmp_path / "other"
+    restored = new_home / ".claude" / "skills" / "deep"
+    inside = Path("d" * (240 - len(str(restored)) - len("//a.md")), "a.md")  # 放回去的位置剛好 240 個字，備份工作區比它長得多
+    subprocess.run(["git", "clone", "-q", str(pushed), str(other)], check=True)
+    folder = other / "global_backup" / PLAT
+    deep = backup._long(folder / "claude" / "skills" / "deep" / inside)
+    deep.parent.mkdir(parents=True)
+    deep.write_text("很深的檔案\n", encoding="utf-8")
+    manifest = json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))
+    longer = "d" * 100 + "/" + "e" * 200  # 放回去的位置也太長：略過這一個，其他的照樣放
+    manifest["items"].append({"key": "skill:deep", "backup": "claude/skills/deep", "files": [longer, inside.as_posix()]})
+    (folder / "MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
+    for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "別台的"], ["push", "-q"]):
+        subprocess.run(["git", "-C", str(other), "-c", "core.longpaths=true", *args], check=True)
+    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(new_home))
+    try:
+        assert [source.is_file() for unit in full_restore.units()[0] if unit.key == "skill:deep" for source, _ in unit.missing] == [True]
+        assert backup.restore(apply=True) == 0 and f"略過：skill:deep 的 {longer}（路徑太長）" in capsys.readouterr().out
+        assert (restored / inside).read_text(encoding="utf-8") == "很深的檔案\n"
+        monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(home))
+        assert "推上 GitHub" in backup.run()
+    finally:
+        for left in (other, backup._base()):
+            state.remove_tree(backup._long(left))
+
+
+@windows_only
+def test_a_project_with_a_path_that_is_too_long(home, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    repo = _git_repo(tmp_path / "a-repo-folder-that-is-a-lot-longer-than-the-home-folder")
+    use(monkeypatch, repo)
+    proj = home / "Codebase" / "my-project"
+    (proj / "CLAUDE.md").write_text("# 專案\n", encoding="utf-8")
+    long_name = _just_fits(proj / ".claude" / "skills" / "deploy", 255)
+    result = backup.project_backup(proj, push=False)
+    assert "已備份 1 個檔案" in result and f"{long_name.name}：路徑太長" in result
+    assert backup.project_changes("my-project")["state"] == "same"  # 再備份一次也放不進去，不能一直說要備份
+
+
+@windows_only
+def test_git_takes_files_with_long_paths(tmp_path):
+    """git 預設遇到太長的路徑只印警告、照樣說成功，那個檔就默默不見了。"""
+    repo = _git_repo(tmp_path / "repo")
+    real = f"\\\\?\\{repo / ('d' * 120) / ('e' * 120)}"
+    os.makedirs(real)
+    try:
+        Path(real, "a.md").write_text("x", encoding="utf-8")
+        github.git("add", "-A", cwd=repo, check=True)
+        assert github.git("ls-files", cwd=repo).stdout.strip().endswith("/a.md")
+    finally:
+        shutil.rmtree(f"\\\\?\\{repo}", onexc=lambda step, name, error: (os.chmod(name, 0o600), os.unlink(name)))
+
+
+# ---- git 出錯、被打斷 ----
+
+@pytest.fixture
+def pushed(home, tmp_path, monkeypatch):
+    """選好位置、已經備份過一次的電腦。回傳遠端。"""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)  # 這台的全域忽略規則可能會擋 CLAUDE.md
+    remote, _ = _clone_with_remote(tmp_path)
+    connect(monkeypatch, remote)
+    monkeypatch.setattr(backup, "_notify", lambda message: None)
+    (home / "Codebase" / "my-project" / "CLAUDE.md").write_text("# 專案\n", encoding="utf-8")
+    assert "推上 GitHub" in backup.run()
+    return remote
+
+
+def test_a_lock_left_by_a_crash_is_cleared(home, pushed, capsys):
+    lock = next((backup._base() / ".git" / "worktrees").iterdir()) / "index.lock"
+    lock.touch()
+    said = backup.run()  # 剛留下的可能還有 git 在用，不能清，但要說得出是什麼
+    assert "備份失敗" in said and "鎖定檔" in said and lock.exists()
+    long_ago = (time.time() - 3600,) * 2
+    for again in (backup.run, lambda: backup.project_backup(home / "Codebase" / "my-project"), lambda: backup.restore(apply=False)):
+        lock.touch()
+        os.utime(lock, long_ago)
+        again()
+        assert not lock.exists()
+    assert "失敗" not in (state.state_dir() / "backup-last.txt").read_text(encoding="utf-8")
+    assert "只是預覽" in capsys.readouterr().out and "my-project" in backup.project_backup_times()
+
+
+def test_restore_waits_for_its_turn(home, pushed, capsys):
+    with state.FileLock("backup.lock"):
+        assert backup.restore(apply=True) == 1
+    assert "另一個備份正在執行" in capsys.readouterr().out
+
+
+def test_a_failed_add_is_not_taken_as_no_change(home, pushed, monkeypatch):
+    real = state.run_limited
+    failed = lambda args, **options: subprocess.CompletedProcess(args, 128, "", "fatal: 壞了") if "add" in args else real(args, **options)
+    monkeypatch.setattr(state, "run_limited", failed)
+    (home / ".claude" / "CLAUDE.md").write_text("# 改過\n", encoding="utf-8")
+    assert "備份失敗" in backup.run()
+    assert "備份失敗" in backup.project_backup(home / "Codebase" / "my-project")
+    assert backup.project_backup_times() == {}
+
+
+def test_transfers_get_more_time_and_only_the_main_branch(home, pushed, tmp_path, monkeypatch):
+    big = _git_repo(tmp_path / "big")
+    (big / "big.psd").write_text("做到一半的角色", encoding="utf-8")
+    for args in (["add", "-A"], ["commit", "-q", "-m", "紀錄"], ["push", "-q", str(pushed), "HEAD:refs/heads/records-mac"]):
+        subprocess.run(["git", "-C", str(big), *args], check=True)
+    record = subprocess.run(["git", "-C", str(big), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    state.remove_tree(backup._base())
+    given, real = [], state.run_limited
+
+    def watch(args, timeout, env=None):
+        given.append((set(args) & {"clone", "fetch", "push"}, timeout))
+        return real(args, timeout=timeout, env=env)
+
+    monkeypatch.setattr(state, "run_limited", watch)
+    (home / ".claude" / "CLAUDE.md").write_text("# 改過\n", encoding="utf-8")
+    assert "推上 GitHub" in backup.run()
+    assert {timeout for transfer, timeout in given if not transfer} == {github.GIT_TIMEOUT}
+    assert all(github.GIT_TIMEOUT < timeout <= github.TRANSFER_TIMEOUT for transfer, timeout in given if transfer)
+    assert subprocess.run(["git", "-C", str(backup._base()), "cat-file", "-e", record], capture_output=True).returncode != 0
+
+
+def test_a_push_that_never_ends_is_not_a_project_backup(home, pushed, monkeypatch):
+    real = state.run_limited
+
+    def slow(args, timeout, env=None):
+        if "push" in args:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return real(args, timeout=timeout, env=env)
+
+    monkeypatch.setattr(state, "run_limited", slow)
+    assert "備份失敗" in backup.project_backup(home / "Codebase" / "my-project")
+    assert backup.project_backup_times() == {} and backup.project_changes("my-project")["state"] == "changed"
+
+
+# ---- 還原只放回備份會收的位置 ----
+
+def test_everything_that_is_backed_up_has_a_place_to_go_back_to(home):
+    (home / ".claude" / "scheduled-tasks").mkdir()
+    for item in backup.items(home):
+        entry = {"key": item.key, "project": f"~/{item.project}"}
+        assert backup._place_for(entry, home) == home / item.source, item.key
+
+
+def test_restore_ignores_places_the_backup_never_uses(home, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "global_backup" / PLAT
+    out.parent.mkdir()
+    backup.build(home, out)
+    use(monkeypatch, tmp_path)
+    new_home = tmp_path / "Users" / "new"
+    new_home.mkdir()
+    for folder in (out, out.parent):
+        (folder / "evil.md").write_text("壞的", encoding="utf-8")
+    manifest = json.loads((out / "MANIFEST.json").read_text(encoding="utf-8"))
+    by_key = {entry["key"]: entry for entry in manifest["items"]}
+    by_key["claude-md"]["source"] = "~/../outside.md"
+    by_key["skill:my-skill"]["source"] = "~/Startup"
+    wrong = ["../../evil.md", (tmp_path / "evil.md").as_posix(), "/evil.md"] + (["..\\..\\evil.md"] if PLAT == "windows" else [])
+    by_key["hooks"]["files"] += wrong
+    skill = by_key["skill:my-skill"]
+    manifest["items"] += [skill | {"key": key} for key in ("startup", "skill:", "skill:..", "skill:a/b", "skill:synced")]
+    manifest["items"].append(by_key["gitconfig"] | {"backup": "../evil.md"})
+    (out / "MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
+    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(new_home))
+    monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(new_home / "Codebase"))
+    assert backup.restore(apply=True) == 0
+    assert {path.name for path in tmp_path.iterdir()} == {"Users", "global_backup", "linked", "state"}
+    assert (new_home / ".claude" / "CLAUDE.md").exists() and (new_home / ".claude/skills/my-skill/SKILL.md").exists()
+    assert {path.name for path in new_home.iterdir()} == {".claude", ".gitconfig"}
+    assert {path.name for path in (new_home / ".claude" / "skills").iterdir()} == {"my-skill"}
+    assert capsys.readouterr().out.count("（位置不對）") == len(wrong) + 5 + 1
+
+
+def test_restore_never_writes_into_a_linked_skill(home, tmp_path, monkeypatch, capsys):
+    """skill 是連結的（例如助教阿蛇自己的，指到程式）：跟著寫過去，改到的是別的地方的檔案。"""
+    out = tmp_path / "global_backup" / PLAT
+    out.parent.mkdir()
+    backup.build(home, out)
+    use(monkeypatch, tmp_path)
+    (home / ".claude/skills/my-skill/SKILL.md").unlink()
+    (home / ".claude/skills/my-skill").rmdir()
+    make_link(home / ".claude/skills/my-skill", tmp_path / "linked")
+    assert backup.restore(apply=True) == 0
+    assert not list((tmp_path / "linked").iterdir())
+    assert "略過：skill:my-skill 的 SKILL.md（這台的是連結）" in capsys.readouterr().out
+
+
+# ---- 還原時換掉這台的檔案 ----
+
+@pytest.fixture
+def replaced(home, tmp_path, monkeypatch):
+    """備份過之後，這台的 settings.json 又改過。回傳它的位置。"""
+    out = tmp_path / "global_backup" / PLAT
+    out.parent.mkdir()
+    backup.build(home, out)
+    use(monkeypatch, tmp_path)
+    place = home / ".claude" / "settings.json"
+    place.write_text('{"new": true}', encoding="utf-8")
+    return place
+
+
+def test_a_restore_that_fails_leaves_the_file_whole(replaced, monkeypatch):
+    def full(source, target, **more):
+        raise OSError(errno.ENOSPC, "磁碟滿了")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(state, "move", full)
+        with pytest.raises(OSError, match="磁碟滿了"):
+            backup.restore(apply=True)
+    assert replaced.read_text(encoding="utf-8") == '{"new": true}'
+    assert not list(replaced.parent.glob("*.tmp"))
+    assert backup.restore(apply=True) == 0 and '"x"' in replaced.read_text(encoding="utf-8")
+
+
+def test_a_restored_file_keeps_its_permissions(replaced, monkeypatch):
+    replaced.chmod(0o600)
+    mode, given = stat.S_IMODE(replaced.stat().st_mode), []  # Windows 只分能不能寫，所以看的是設回去的值
+    monkeypatch.setattr(Path, "chmod", lambda path, mode: given.append((path.name, mode)))
+    backup._put_back(replaced, "{}", False, replaced.with_name("old"))
+    backup._put_back(replaced.with_name("new.sh"), "", True, replaced.with_name("old.sh"))
+    assert given == [("settings.json", mode), ("new.sh", 0o755)]
+
+
+def test_a_settings_file_that_is_a_link_stays_a_link(replaced, tmp_path):
+    """有人把設定檔做成連結，指到自己管理的資料夾：換掉內容，不要換掉連結。"""
+    real = tmp_path / "mine.json"
+    real.write_bytes(replaced.read_bytes())
+    real.chmod(0o600)
+    replaced.unlink()
+    try:
+        replaced.symlink_to(real)
+    except OSError:
+        pytest.skip("這台 Windows 不能建檔案的符號連結")
+    assert backup.restore(apply=True) == 0
+    assert replaced.is_symlink() and '"x"' in real.read_text(encoding="utf-8")
+    assert state.IS_WINDOWS or real.stat().st_mode & 0o777 == 0o600
+
+
+@windows_only
+def test_a_path_that_just_fits_can_be_restored(tmp_path):
+    """先寫的暫存檔名稱比較長，留下來的原檔放得比較深，不能因為它們放不下就失敗。"""
+    place = _just_fits(tmp_path, 235, "0123456789012345678.md")
+    assert not backup._too_long(place)
+    keep = tmp_path / "before-restore" / ("d" * 200) / place.name
+    assert backup._too_long(keep)
+    backup._put_back(place, "新的", False, keep)
+    assert place.read_text(encoding="utf-8") == "新的"
+    assert backup._long(keep).read_text(encoding="utf-8") == "很深的檔案\n"
+    shutil.rmtree(backup._long(keep.parent))  # 太長的路徑，pytest 自己清不掉
+
+
+def test_a_file_that_cannot_be_written_does_not_stop_the_others(replaced, home, capsys):
+    """唯讀的不動，也不留下多餘的複本；其他的照樣放回去。"""
+    before, skill = replaced.read_bytes(), home / ".claude" / "skills" / "my-skill" / "SKILL.md"
+    around = set(replaced.parent.iterdir())
+    skill.unlink()
+    replaced.chmod(0o444)
+    assert backup.restore(apply=True) == 1
+    said = capsys.readouterr().out
+    assert replaced.read_bytes() == before and set(replaced.parent.iterdir()) == around
+    assert skill.exists() and backup.UNWRITABLE in said and "有 1 個檔案沒有放回去" in said
+    replaced.chmod(0o644)
+    assert backup.restore(apply=True) == 0 and '"x"' in replaced.read_text(encoding="utf-8")
+
+
+def test_the_times_of_other_projects_are_not_lost_while_the_file_is_in_use(home, monkeypatch):
+    """讀不到就當成空的話，寫回去時其他專案的時間會全部不見。"""
+    backup._mark_project_backup("one")
+    record, real, busy = state.state_dir() / backup.PROJECT_TIMES, Path.read_text, 1  # busy：接下來幾次讀不到
+
+    def read(path, *args, **kwargs):
+        nonlocal busy
+        if path == record and busy:
+            busy -= 1
+            raise PermissionError(13, "being replaced")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    backup._mark_project_backup("two")  # 剛好在換檔的那一瞬間，等一下就讀得到
+    assert set(backup.project_backup_times()) == {"one", "two"}
+    busy = float("inf")
+    with pytest.raises(PermissionError):
+        backup._mark_project_backup("three")
+    busy = 0
+    assert set(backup.project_backup_times()) == {"one", "two"}
+
+
+def test_restore_preview_shows_git_config_diff(home, tmp_path, monkeypatch, capsys):
+    out = tmp_path / "global_backup" / PLAT
+    out.parent.mkdir()
+    backup.build(home, out)
+    use(monkeypatch, tmp_path)
+    with open(out / "home" / ".gitconfig", "a", encoding="utf-8") as config:
+        config.write("[core]\n\tsshCommand = something-else\n")
+    backup.restore(apply=False)
+    assert "+\tsshCommand = something-else" in capsys.readouterr().out
+
+
+def test_the_command_shown_after_installing_works_from_any_folder(home, tmp_path):
+    """安裝程式用完整路徑就能執行，使用者的終端機不一定停在程式的資料夾。"""
+    script, *shell = ("install.ps1", state.system_tool("powershell"), "-NoProfile", "-Command") if PLAT == "windows" else ("install.sh", "bash", "-c")
+    line = next(line for line in (state.REPO / script).read_text(encoding="utf-8-sig").splitlines() if "選備份位置：" in line)
+
+    def run(command, folder):
+        return subprocess.run([*shell, command], cwd=folder, capture_output=True, text=True, encoding="utf-8", errors="replace")
+
+    shown = run(line.replace("$PSScriptRoot", f"'{state.REPO}'"), state.REPO).stdout
+    command = "cd " + shown.partition("cd ")[2].strip()
+    assert command.endswith(" place")
+    done = run(command.removesuffix("place") + "status", tmp_path)  # place 會連到 GitHub，換成只看結果的
+    assert done.returncode == 0, done.stderr

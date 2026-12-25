@@ -13,14 +13,15 @@ description: assistant-arthur 外掛的控制台與總開關：列出所有外�
 | 「把語言檢查關掉」「打開念步驟名稱」 | `off <功能>`／`on <功能>`，功能用中文名稱或 key 都可以 |
 | 「外掛全部關掉」 | `all-off` |
 | 「外掛全部打開」 | `all-on` |
-| 「打開儀表板」「打開控制台」 | `dashboard`（Mac 裝了桌面人物的 App 就開 App 的視窗，沒有才開瀏覽器 http://127.0.0.1:47321/） |
+| 「打開儀表板」「打開控制台」 | `dashboard`（裝了桌面人物的 App 就開 App 的視窗，沒有才開瀏覽器） |
+| 「打開網頁版的儀表板」「用瀏覽器打開儀表板」 | `dashboard web`（一定用瀏覽器開。瀏覽器要這樣打開過一次才看得到內容，之後會記住） |
 
 規則：
 
 - `list` 的結果照原樣用條列整理給使用者，不要省略「上次執行」。
 - 開關改完回報一句結果即可。使用者講的功能名稱對不到時，先 `list` 再問是哪一個。
 - 有些開關連著 skill，例如關掉「交接紀錄」，`/handoff` 和 `/work-journal` 會一起拿掉，打開再放回來。要重新開一個對話才看得到變化。
-- 打開「備份」之前要先在 App 的「設定」頁登入 GitHub，選好備份位置。
+- 打開「備份」之前要先在 App 的「設定」頁登入 GitHub，選好備份位置。沒有用 App 的，請使用者登入 `gh`，再執行 `backupctl place`：選好會自動打開「備份」，新建備份 repo 的話「全域備份」也一起打開。
 - 「念步驟名稱」在「朗讀」底下：朗讀關著時它鎖定為關，要先打開朗讀。使用者只叫你開念步驟名稱時，告訴他要先開朗讀，不要自己順手打開。
 - 新功能一律預設關閉；朗讀的總開關打開後，仍要各 session 用 `/speak on` 才會念。
 
@@ -33,4 +34,4 @@ description: assistant-arthur 外掛的控制台與總開關：列出所有外�
 | 「上次備份的結果」「備份狀況」 | `backupctl status` |
 | 「在新電腦還原設定」 | 先 `backupctl restore` 預覽並把清單給使用者看，同意後才 `backupctl restore --apply` |
 
-新電腦還原的完整說明在 repo 的 `global_backup/README.md`（兩台的備份分在 `mac/`、`windows/`，各有自己的 README；看另一台的用 `backupctl restore --from mac|windows`，只能預覽）。
+新電腦還原的完整說明在備份 repo 的 `global_backup/<平台>/README.md`（兩台的備份分在 `mac/`、`windows/`，各有自己的 README；看另一台的用 `backupctl restore --from mac|windows`，只能預覽）。

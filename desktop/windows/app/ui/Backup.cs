@@ -47,6 +47,9 @@ static class BackupPlace
             return;
         }
         await Refresh();
+        if (State?.Job is not { Running: false, Error.Length: > 0 } job) return;
+        Problem = job.Error; // 一開始就失敗了，輪不到 Watch 說
+        Ui.Refresh();
     }
 
     /// <summary>登入進行中就一直看到它做完。背景服務連續問不到就不等了。</summary>
@@ -88,10 +91,11 @@ static class BackupPlace
 }
 
 /// <summary>從備份拿回來時會多出、會改到的東西。</summary>
-record Restorable(Restorable.Item[] New, Restorable.Item[] Changed, string[] Characters, bool Settings, bool Empty)
+/// <param name="Place">人物和助教阿蛇的設定放在哪裡。</param>
+record Restorable(Restorable.Item[] New, Restorable.Item[] Changed, string Place, string[] Characters, bool Settings, bool Empty)
 {
-    /// <summary>Newer：這台的在備份之後又改過。</summary>
-    public record Item(string Key, string Name, string Group, bool Newer, string[] Files);
+    /// <summary>Newer：這台的在備份之後又改過。Place：要放在哪裡。Runs：放回來之後 Claude Code 會自動執行、這台原本沒有的指令。</summary>
+    public record Item(string Key, string Name, string Group, bool Newer, string[] Files, string Place, string[] Runs);
 
     [JsonIgnore] public bool Nothing => New.Length == 0 && Changed.Length == 0 && Characters.Length == 0 && !Settings && Empty;
 }
@@ -102,7 +106,7 @@ static class PlaceView
     {
         _ = BackupPlace.Refresh();
         return Kit.Column(14, Kit.Head("備份要放在哪裡？"),
-            Kit.Text("人物、設定、自己寫的 skill 和 Claude 的記憶，會備份到你自己 GitHub 的私人 repo，換電腦時一次拿回來。金鑰不會備份。").Muted(),
+            Kit.Text("人物、設定、自己寫的 skill 和 Claude 的記憶，會備份到你自己 GitHub 的私人 repo，換電腦時一次拿回來。你填的金鑰不會備份，換電腦要重新填；skill、記憶裡看起來有金鑰的檔案會跳過。").Muted(),
             new Live(() => new { BackupPlace.State, BackupPlace.Problem }, () => Kit.Column(14, [
                 .. BackupPlace.State is { } state ? Choices(state) : BackupPlace.Problem.Length == 0 ? [Kit.Waiting("正在看你的 GitHub…")] : [Again()],
                 BackupPlace.Problem.Length == 0 ? null : Kit.Warn(BackupPlace.Problem),
@@ -132,7 +136,8 @@ static class PlaceView
             ];
         if (state.Problem.Length > 0) return [Kit.Warn(state.Problem), Kit.Row(10, Again(), Other())];
         if (state.Login.Length == 0)
-            return [new Button { Content = "用 GitHub 登入", Style = (Style)Kit.Styles["MainPill"] }.Busy(BackupPlace.LogIn).Left(), Kit.Words("還沒有帳號的話，先免費註冊一個", () => Ui.Browse("https://github.com/signup"))];
+            return [new Button { Content = "用 GitHub 登入", Style = (Style)Kit.Styles["MainPill"] }.Busy(BackupPlace.LogIn).Left(),
+                Kit.Callout("這個登入可以讀寫你帳號裡所有的 repo，助教阿蛇只用來放備份。").Muted(), Kit.Words("還沒有帳號的話，先免費註冊一個", () => Ui.Browse("https://github.com/signup"))];
         var names = string.Join("、", state.Found.Select(name => $"{state.Login}/{name}"));
         return [Kit.Label(state.Create ? $"會建立私人的 {names}" : $"找到你原本的備份：{names}", state.Create ? Sign.Add : Sign.Done, state.Create ? "Text" : "Good"), Other()];
     }
@@ -153,10 +158,17 @@ static class RestoreList
         UIElement Tick(Restorable.Item item)
         {
             var name = item.Group == "設定" ? item.Name : $"{item.Group}：{item.Name}";
-            return Kit.Toggle(Kit.Row(8, Kit.Text(name).One().Tip(string.Join("\n", item.Files)), item.Newer ? Kit.Caption("這台的比較新").Ink("Warn") : null), () => replace.Contains(item.Key),
+            var toggle = Kit.Toggle(Kit.Row(8, Kit.Text(name).One().Tip(string.Join("\n", item.Files)), item.Newer ? Kit.Caption("這台的比較新").Ink("Warn") : null), () => replace.Contains(item.Key),
                 on => Now(() => { if (on) replace.Add(item.Key); else replace.Remove(item.Key); })).Named(name);
+            return Kit.Column(4, toggle, Kit.Caption(item.Place).Muted(), Runs(item));
         }
-        static UIElement? Line(string title, string[] names) => names.Length == 0 ? null : Kit.Callout($"{title}（{names.Length}）：{string.Join("、", names)}");
+        static UIElement? Runs(Restorable.Item item) => item.Runs.Length == 0 ? null
+            : Kit.Column(4, [Kit.Caption("還原後 Claude Code 會自動執行這些指令：").Ink("Warn"), .. item.Runs.Select(line => Kit.Copyable(line, 12, true))]);
+        UIElement? Group(string group)
+        {
+            var items = found.New.Where(item => item.Group == group).ToArray();
+            return items.Length == 0 ? null : Kit.Column(4, [Kit.Callout($"{group}（{items.Length}）"), .. items.SelectMany(item => new[] { Kit.Caption($"{item.Name}：{item.Place}").Muted(), Runs(item) })]);
+        }
 
         if (found.Nothing) return Kit.Text("備份裡沒有這種電腦可以拿回來的東西。");
         // 要使用者決定的放最上面，不用捲動就看得到
@@ -166,12 +178,12 @@ static class RestoreList
             asks || adds ? null : Kit.Text("這台跟備份一樣，沒有要換掉或補上的。"),
             asks ? Kit.Head("這台已經有、跟備份不一樣的") : null,
             asks ? Kit.Callout("打開的會換成備份的，原本的另外留一份。沒打開的不動。").Muted() : null,
-            found.Settings ? Kit.Toggle("助教阿蛇的開關、聲音、外觀", settings, on => Now(() => set(on))) : null,
+            found.Settings ? Kit.Column(4, Kit.Toggle("助教阿蛇的開關、聲音、外觀", settings, on => Now(() => set(on))), Kit.Caption(found.Place).Muted()) : null,
             .. found.Changed.Select(Tick),
             adds ? Kit.Head("會補上這台沒有的").Space(0, 6, 0, 0) : null,
-            Line("人物", found.Characters),
-            .. Groups.Select(group => Line(group, [.. found.New.Where(item => item.Group == group).Select(item => item.Name)])),
-            Kit.Callout("做到一半的角色、交接和用量紀錄，備份裡有的也會補上。").Muted(),
+            found.Characters.Length > 0 ? Kit.Column(4, Kit.Callout($"人物（{found.Characters.Length}）：{string.Join("、", found.Characters)}"), Kit.Caption(found.Place).Muted()) : null,
+            .. Groups.Select(Group),
+            Kit.Callout($"做到一半的角色、交接和用量紀錄，備份裡有的也會補上，放在 {found.Place}。").Muted(),
         ]);
     }
 }

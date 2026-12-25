@@ -38,11 +38,16 @@ def _config_path() -> Path:
 def load_config() -> dict[str, str] | None:
     """讀金鑰檔；沒有檔案或欄位不齊就回傳 None（改用內建聲音）。"""
     try:
-        lines = _config_path().read_text(encoding="utf-8").splitlines()
+        return _parse(_config_path().read_bytes())
     except OSError:
         return None
+
+
+def _parse(content: bytes) -> dict[str, str] | None:
+    """Windows 的編輯器和 PowerShell 會在檔案開頭加 BOM，要去掉，不然第一行的名稱認不得。
+    編碼不對時不拋例外：解碼失敗的例外帶著整個檔案的內容，會連金鑰一起寫進錯誤紀錄。"""
     config: dict[str, str] = {}
-    for line in lines:
+    for line in content.decode("utf-8-sig", errors="replace").splitlines():
         line = line.strip()
         if line and not line.startswith("#") and "=" in line:
             key, value = line.split("=", 1)
@@ -57,13 +62,18 @@ def _endpoint(config: dict[str, str], path: str) -> str:
     return f"https://{region}.tts.speech.microsoft.com/cognitiveservices/{path}"
 
 
+def _headers(config: dict[str, str]) -> dict[str, str]:
+    """貼金鑰時可能夾到看不見的字元，連線前先擋下來：放進標頭才失敗的話，例外會帶著整把金鑰，會被寫進錯誤紀錄。"""
+    key = config["AZURE_SPEECH_KEY"]
+    if not (key.isascii() and key.isprintable()):
+        raise RuntimeError("微軟語音金鑰裡有不該出現的字元（可能看不見），請重新貼一次金鑰")
+    return {"Ocp-Apim-Subscription-Key": key, "User-Agent": "assistant-arthur"}
+
+
 def list_voices(config: dict[str, str]) -> list[dict]:
     """跟微軟查使用者的區域有哪些聲音：正式版的標準神經語音，taiwanese 是會不會講台灣國語（zh-TW）。
     預覽版、HD、OpenAI（Turbo）的聲音不列：只有部分區域能用，也不在免費額度裡。失敗時拋出例外。"""
-    request = urllib.request.Request(
-        _endpoint(config, "voices/list"),
-        headers={"Ocp-Apim-Subscription-Key": config["AZURE_SPEECH_KEY"], "User-Agent": "assistant-arthur"},
-    )
+    request = urllib.request.Request(_endpoint(config, "voices/list"), headers=_headers(config))
     with urllib.request.urlopen(request, timeout=LIST_TIMEOUT_SECONDS) as response:
         rows = json.load(response)
     return [
@@ -131,12 +141,7 @@ def synthesize(
         _endpoint(config, "v1"),
         data=ssml.encode("utf-8"),
         method="POST",
-        headers={
-            "Ocp-Apim-Subscription-Key": config["AZURE_SPEECH_KEY"],
-            "Content-Type": "application/ssml+xml",
-            "X-Microsoft-OutputFormat": OUTPUT_FORMAT,
-            "User-Agent": "assistant-arthur",
-        },
+        headers=_headers(config) | {"Content-Type": "application/ssml+xml", "X-Microsoft-OutputFormat": OUTPUT_FORMAT},
     )
     with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
         audio = response.read()
@@ -145,12 +150,23 @@ def synthesize(
     return audio
 
 
-_SENTENCE_END = re.compile(r"(?<=[。！？!?；;\n])")
+_SENTENCE_END = re.compile(r"(?<=[。！？!?；;])")
+
+
+def _join_lines(text: str) -> str:
+    """接成一行。清單項目的結尾常常沒有標點，補上句號才有停頓，前後的英文字也不會黏成一個字。"""
+    out = ""
+    for line in filter(None, map(str.strip, text.splitlines())):
+        end = out.rstrip("）」』)\"")[-1:]  # 「（程式碼略過。）」這種，標點在括號裡面
+        if end and end not in "，。、；：！？…":
+            out += " " if end in ",.;:!?" else "。"
+        out += line
+    return out
 
 
 def split_chunks(text: str, limit: int = 220) -> list[str]:
     """依句子切成小段：第一段短一點，讓聲音早點開始；之後每段不超過 limit 字。"""
-    sentences = [s.strip() for s in _SENTENCE_END.split(text) if s.strip()]
+    sentences = [s for s in _SENTENCE_END.split(_join_lines(text)) if s.strip()]
     chunks: list[str] = []
     current = ""
     for sentence in sentences:
@@ -161,7 +177,7 @@ def split_chunks(text: str, limit: int = 220) -> list[str]:
         while len(sentence) > limit:  # 一句就超過上限（例如沒有標點的長段），硬切
             chunks.append(sentence[:limit])
             sentence = sentence[limit:]
-        current += sentence
+        current += sentence if current else sentence.lstrip()
     if current:
         chunks.append(current)
     return chunks

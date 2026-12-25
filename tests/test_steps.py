@@ -1,6 +1,7 @@
 """念步驟名稱：記住清單、判斷換步驟、hook 的開關條件。"""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -44,8 +45,6 @@ def test_other_tools_ignored():
 
 
 def run_hook(tmp_path, payload):
-    import os
-
     env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"), ASSISTANT_ARTHUR_TTS="say")
     return subprocess.run([sys.executable, str(ROOT / "hooks" / "step_hook.py")],
                           input=json.dumps(payload), capture_output=True, text=True, env=env)
@@ -74,9 +73,44 @@ def test_hook_tracks_while_speak_is_switched_off(tmp_path):
 
 
 def test_hook_bad_input_exits_zero(tmp_path):
-    import os
-
     env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
     res = subprocess.run([sys.executable, str(ROOT / "hooks" / "step_hook.py")],
                          input="不是 JSON", capture_output=True, text=True, env=env)
     assert res.returncode == 0 and res.stdout == ""
+
+
+def create(number, subject):
+    return "TaskCreate", {"subject": subject, "description": "細節"}, {"task": {"id": str(number), "subject": subject}}
+
+
+def test_task_tools_remember_names_by_number():
+    """TaskUpdate 只給編號；編號是 TaskCreate 做完才有的，在結果裡。"""
+    for number, subject in ((1, "寫測試"), (2, "跑測試")):
+        assert steps.next_step("s", *create(number, subject)) is None
+    assert steps.next_step("s", "TaskUpdate", {"taskId": "1", "status": "in_progress"}, {"success": True}) == "寫測試"
+    assert steps.next_step("s", "TaskUpdate", {"taskId": "1", "status": "in_progress"}) is None  # 同一步
+    assert steps.next_step("s", "TaskUpdate", {"taskId": "1", "status": "completed"}) is None
+    assert steps.next_step("s", "TaskUpdate", {"taskId": "2", "subject": "跑全部的測試"}) is None
+    assert steps.next_step("s", "TaskUpdate", {"taskId": "2", "status": "in_progress"}) == "跑全部的測試"
+    assert steps.next_step("s", "TaskUpdate", {"taskId": "9", "status": "in_progress"}) is None  # 沒看過的編號
+    assert steps.next_step("s", "TaskCreate", {"subject": "失敗的"}, "錯誤訊息") is None
+    # Claude 把欄位名稱寫錯時，結果裡的編號還是對的
+    assert steps.next_step("s", "TaskUpdate", {"task_id": "1", "status": "in_progress"}, {"success": True, "taskId": "1"}) == "寫測試"
+
+
+def test_tasks_created_at_the_same_time_are_all_remembered(tmp_path):
+    """Claude 會一次開好幾項，每一項各跑一支 hook。"""
+    features.set_enabled("step_announce", True)
+    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
+    hooks = []
+    for number in range(8):
+        name, tool_input, response = create(number, f"第{number}項")
+        payload = {"session_id": "s", "tool_name": name, "tool_input": tool_input, "tool_response": response}
+        hook = subprocess.Popen([sys.executable, str(ROOT / "hooks" / "step_hook.py")], stdin=subprocess.PIPE, text=True, env=env)
+        hook.stdin.write(json.dumps(payload))
+        hooks.append(hook)
+    for hook in hooks:
+        hook.stdin.close()
+    assert [hook.wait(30) for hook in hooks] == [0] * 8
+    for number in range(8):
+        assert steps.next_step("s", "TaskUpdate", {"taskId": str(number), "status": "in_progress"}) == f"第{number}項"

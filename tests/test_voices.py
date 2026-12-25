@@ -1,6 +1,7 @@
 """可以選的聲音、共用設定，以及每個人物記住的聲音。"""
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -69,6 +70,30 @@ def test_each_character_remembers_its_last_voice():
     voices.select_character("")  # 不用人物時換聲音，不會動到人物的紀錄
     voices.set_voice(ZHE)
     assert voices.select_character("snake") == YU
+
+
+def test_settings_being_replaced_are_not_taken_as_empty(monkeypatch):
+    """Windows 上剛好在換檔的那一瞬間讀不到：等一下就好；一直讀不到也不能當成空的再寫回去。"""
+    voices.remove(YU)
+    voices.set_voice(ZHE)
+    before = {name: (state.state_dir() / name).read_text(encoding="utf-8") for name in ("voices.json", "voice.json")}
+    real, busy = Path.read_text, {}
+
+    def read(path, *args, **kwargs):
+        if busy.get(path.name, 0) > 0:
+            busy[path.name] -= 1
+            raise PermissionError(13, "being replaced")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    busy.update({"voices.json": 1, "voice.json": 1})
+    assert voices.current() == ZHE and YU not in voices.menu() and not any(busy.values())
+    for name, change in (("voices.json", lambda: voices.remove(CHEN)), ("voice.json", lambda: voices.set_voice(CHEN))):
+        busy[name] = 10_000
+        with pytest.raises(PermissionError):
+            change()
+        busy.clear()
+    assert {name: (state.state_dir() / name).read_text(encoding="utf-8") for name in before} == before
 
 
 def test_broken_or_unknown_settings_fall_back_to_default():
@@ -178,6 +203,29 @@ def test_offered_voices_come_from_the_region(monkeypatch, no_local):
     monkeypatch.setattr(voices, "_available", offline)
     choices, note = voices.offered()
     assert choices == [CHEN, ZHE] and "network down" in note
+
+
+def test_failed_lookup_is_not_repeated_while_downloading(played, monkeypatch):
+    asked = []
+
+    def refused(config):
+        asked.append(config)
+        raise OSError("HTTP Error 401")
+
+    def install():
+        for _ in range(5):  # 下載時畫面一直重讀清單看進度
+            assert "HTTP Error 401" in voices.offered()[1]
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(voices, "_checked", {"time": 0.0, "rows": [], "error": ""})
+    monkeypatch.setattr(azure_tts, "list_voices", refused)
+    monkeypatch.setattr(prime_tts, "install", install)
+    voices.offered()
+    with pytest.raises(RuntimeError):
+        voices.add(voices.LOCAL[0])
+    assert len(asked) == 1
+    monkeypatch.setattr(azure_tts, "list_voices", lambda config: rows(YU.id))  # 沒有在下載時每次都重查，修好就看得到
+    assert "401" not in voices.offered()[1]
 
 
 def test_preview_of_a_voice_not_in_the_menu(played, monkeypatch):

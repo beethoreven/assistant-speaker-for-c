@@ -4,11 +4,13 @@
 # 需要 uv、.NET 11 SDK（不在 PATH 就設 DOTNET_ROOT）、Inno Setup 7（不在 PATH 就設 ISCC 指到 ISCC.exe）。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/fetch.sh
+export PYTHONUTF8=1 # 不是中文版的 Windows，Python 印中文會中斷
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
 BUILD="$(date +%Y%m%d%H%M%S)-$(git describe --always --dirty)"
 # 有些套件的檔名很長，repo 放得太深會超過 Windows 一個路徑 260 個字的上限
 ROOT=$(cygpath -w "$PWD")
-[ ${#ROOT} -le 40 ] || { echo "資料夾的路徑太長，最多 40 個字：請把 repo 放到比較短的位置再打包（$ROOT）" >&2; exit 1; }
+[ ${#ROOT} -le 40 ] || { echo "資料夾的路徑太長，最多 40 個字：請把 repo 放到比較短的位置再打包（${ROOT}）" >&2; exit 1; }
 
 # 全部在 repo 底下做，不用系統的暫存資料夾：防毒會把 AppData\Local 裡剛產生的 exe 丟進沙箱
 STAGE="$PWD/dist/windows-x64"
@@ -28,19 +30,6 @@ mkdir -p "$BACKEND/.venv"
 cp -R assistant_arthur hooks skills pyproject.toml "$BACKEND/"
 printf '{"version": "%s", "build": "%s"}\n' "$VERSION" "$BUILD" > "$BACKEND/build.json"
 
-# 下載固定的版本、核對雜湊，解開放在 dist/<名稱>-<版本>/，下次不用再下載
-fetch() { # 名稱 版本 網址 雜湊
-    FETCHED="dist/$1-$2"
-    if [ ! -d "$FETCHED" ]; then
-        rm -rf "dist/$1"-*
-        curl -fsSL -o "$FETCHED.zip" "$3"
-        echo "$4 *$FETCHED.zip" | sha256sum --check --quiet
-        unzip -q "$FETCHED.zip" -d "$FETCHED.new"
-        mv "$FETCHED.new" "$FETCHED"
-        rm "$FETCHED.zip"
-    fi
-}
-
 # Python：官方放在 NuGet 的版本，整個資料夾可以搬走。不用 uv 提供的：它的 python.exe 沒有簽章，會被防毒當成病毒收走。
 # 放在 .venv/Scripts，程式裡找 Python 的路徑就跟 repo 的 venv 一樣
 PYTHON=3.14.11
@@ -48,15 +37,13 @@ PYTHON=3.14.11
 fetch python "$PYTHON" "https://api.nuget.org/v3-flatcontainer/python/$PYTHON/python.$PYTHON.nupkg" 8a4fa1ea5416120d30b6488ac4757cd0ccca3f132e3b7da22d696ccad30090ae
 HERE="$BACKEND/.venv/Scripts"
 cp -R "$FETCHED/tools" "$HERE"
-uv export -q --frozen --no-dev --no-hashes > "$STAGE/requirements.txt"
-uv pip install -q --python "$HERE/python.exe" --link-mode copy --only-binary :all: -r "$STAGE/requirements.txt"
-UV=$(realpath "$(command -v uv)")
-cp "${UV%.exe}.exe" "$HERE/uv.exe"
-# 執行檔裡沒有授權條款，PyPI 上同一版的套件才有
-uv pip install -q --python "$HERE/python.exe" --target "$STAGE/uv" --only-binary :all: "uv==$(uv --version | cut -d' ' -f2)"
+uv export -q --frozen --no-dev > "$STAGE/requirements.txt"
+uv pip install -q --require-hashes --python "$HERE/python.exe" --link-mode copy --only-binary :all: -r "$STAGE/requirements.txt"
+# uv 用 PyPI 上的官方版本：跟官網下載的是同一個檔，有簽章，還附了授權條款
+uv pip install -q --require-hashes --python "$HERE/python.exe" --target "$STAGE/uv" --only-binary :all: -r scripts/uv_requirements.txt
+cp "$STAGE/uv"/*/uv.exe "$HERE/uv.exe"
 # GitHub 的登入工具，備份用。授權條款要一起附上
-GH=2.108.0
-fetch gh "$GH" "https://github.com/cli/cli/releases/download/v$GH/gh_${GH}_windows_amd64.zip" fbf16c540c4c167fd0b55da15e52cd62ee47a36bdb54e3092583699eff301ef7
+fetch_gh windows_amd64
 cp "$FETCHED/bin/gh.exe" "$HERE/gh.exe"
 cp "$FETCHED/LICENSE" "$HERE/gh.LICENSE"
 
@@ -70,7 +57,7 @@ find "$BACKEND" -name __pycache__ -type d -prune -exec rm -rf {} +
 LONG='\\?\'$(cygpath -w "$BACKEND") # 有些套件的路徑很長，這種寫法才能超過 260 個字
 "$HERE/python.exe" -m compileall -q -j 0 -s "$LONG" --invalidation-mode unchecked-hash "$LONG"
 "$HERE/python.exe" -P -c "import sys; sys.path.insert(0, sys.argv[1])
-import ctypes, sqlite3, ssl, winsound, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup
+import compression.zstd, ctypes, sqlite3, ssl, winsound, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup
 from assistant_arthur import state
 assert state.packaged() and state.venv_python(windowed=True).exists(), state.venv_python()" "$(cygpath -m "$BACKEND")"
 "$HERE/uv.exe" --version > /dev/null

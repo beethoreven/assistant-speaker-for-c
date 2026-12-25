@@ -98,7 +98,7 @@ fn answer(request: Request, reader: &mut BufReader<UnixStream>, handle: &impl Fn
         Request::Play { path, face, text } => {
             let (done, finished) = mpsc::channel();
             handle(Command::Play { path, face, text, done });
-            return Ok(match wait(&finished, reader) {
+            return Ok(match wait(&finished, reader, Duration::from_millis(30)) {
                 Waited::Got(Ok(())) => Some(Reply::done()),
                 Waited::Got(Err(error)) => Some(Reply::failed(error)),
                 Waited::Dropped => Some(Reply::failed("播放中斷")),
@@ -121,7 +121,7 @@ fn answer(request: Request, reader: &mut BufReader<UnixStream>, handle: &impl Fn
             let (answer, answered) = mpsc::channel();
             let (asked, number) = mpsc::channel();
             handle(Command::Ask { info, answer, asked });
-            let waited = wait(&answered, reader);
+            let waited = wait(&answered, reader, Duration::from_millis(250)); // 可能要等人一小時，不用看得那麼勤
             if let (Waited::Left, Ok(id)) = (&waited, number.try_recv()) {
                 handle(Command::Withdraw(id));
             }
@@ -185,10 +185,9 @@ enum Waited<T> {
     Left,
 }
 
-/// 等 App 的結果，同時留意對方有沒有斷線。
-fn wait<T>(result: &mpsc::Receiver<T>, reader: &mut BufReader<UnixStream>) -> Waited<T> {
-    const STEP: Duration = Duration::from_millis(30);
-    if reader.get_ref().set_read_timeout(Some(STEP)).is_err() {
+/// 等 App 的結果，同時留意對方有沒有斷線。斷線馬上知道，結果每隔 `step` 看一次。
+fn wait<T>(result: &mpsc::Receiver<T>, reader: &mut BufReader<UnixStream>, step: Duration) -> Waited<T> {
+    if reader.get_ref().set_read_timeout(Some(step)).is_err() {
         return Waited::Left;
     }
     loop {
@@ -200,7 +199,7 @@ fn wait<T>(result: &mpsc::Receiver<T>, reader: &mut BufReader<UnixStream>) -> Wa
         match reader.fill_buf() {
             Ok([]) => return Waited::Left,
             // 對方已經送來下一個指令：留著等這件事結束再處理，這裡改成單純等待
-            Ok(_) => match result.recv_timeout(STEP) {
+            Ok(_) => match result.recv_timeout(step) {
                 Ok(value) => return Waited::Got(value),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return Waited::Dropped,

@@ -1,26 +1,32 @@
 // 目前連著的對話、排隊要送的話，以及正在等使用者回答的問題。對應 src/chat.rs，規則兩邊要一樣。
 //
 // 送出的話和回答都只從這裡發出，呼叫的人只有視窗上的按鈕。
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace AssistantArthurDesktop;
 
-enum Delivery { Waiting, Sending, Delivered }
+/// <summary>Unsure：不知道有沒有送到，或不知道還要不要送。不會自己送，也不擋後面的話，等使用者決定。</summary>
+enum Delivery { Waiting, Sending, Delivered, Unsure }
 
 /// <summary>使用者說的一句話。確定進到對話裡之前都留著，App 重開也不會不見。</summary>
 sealed record Queued(long Id, string Session, string Text)
 {
+    /// <summary>新對話的編號由 Claude Code 決定，認出來之前 Session 先用這個開頭的代號。</summary>
+    public const string New = "new-";
+
     [JsonConverter(typeof(JsonStringEnumConverter<Delivery>))] public Delivery State { get; init; }
     /// <summary>送不進去的原因；有原因的先停著，等情況變了再送。</summary>
     public string Problem { get; init; } = "";
     [JsonIgnore] public double? Arrived { get; init; }
 }
 
-/// <summary>剛從 App 開始（或叫醒）的對話。</summary>
-record Started(string Id, string Title, string Folder);
+/// <summary>剛從 App 開始（或叫醒）的對話。First 是新對話的第一句話；叫醒的是 null。</summary>
+record Started(string Id, string Title, string Folder, string? First = null);
 
 /// <summary>使用者按下的回答。Answers 是選擇題：題目 → 選的答案。</summary>
 record Answer(bool Allow, Dictionary<string, string> Answers, string Message);
@@ -32,7 +38,7 @@ record SessionItem(string Id, string Title, string Cwd, string Folder, string St
 }
 
 /// <summary>給視窗顯示的問題。Kind 是 question、plan 或 permission。</summary>
-record AskItem(long Id, string Kind, string Tool, string Detail, AskItem.Quiz[] Questions, string Title, string Folder)
+record AskItem(long Id, string Kind, string Tool, string Detail, AskItem.Quiz[] Questions, string Title, string Folder, string Note = "")
 {
     public record Option(string Label, string? Description = null);
     public record Quiz(string Question, string? Header = null, Option[]? Options = null, bool? MultiSelect = null);
@@ -45,6 +51,10 @@ sealed class Chat(Func<double> now)
     private const double ShowDelivered = 5 * 60;
     /// <summary>比對「剛送出的話」時只看開頭這麼多字，太長的內容不用整份傳來傳去。</summary>
     private const int Compare = 2000;
+    /// <summary>claude 指令做完之後這麼久還沒認出來，就是不確定有沒有送到。指令自己一直沒做完的，等久一點。</summary>
+    private const double Recognise = 2 * 60, Stuck = 10 * 60;
+    /// <summary>一輪最多當成在忙這麼久：被中斷的那一輪不會有「做完」的消息。</summary>
+    private const double LongestTurn = 2 * 3600;
 
     private sealed class Session(long connection, Request.Connect info, long used, Func<string, bool> send)
     {
@@ -56,15 +66,20 @@ sealed class Chat(Func<double> now)
         public string Id => Info.Session;
     }
 
+    /// <summary>剛叫醒或剛從 App 開的對話，還沒認出來。Session 是叫醒的那一個，或新對話先用的代號；Known 是那時候已經有的對話。</summary>
+    private sealed record Fresh(string Session, string Text, string Title, string Folder, IReadOnlySet<string> Known)
+    {
+        public double Due { get; set; }
+    }
+
     private sealed record Asked(long Id, Request.Ask Info, TaskCompletionSource<JsonNode?> Answer);
 
     private readonly List<Session> sessions = [];
     private readonly List<Asked> asks = [];
     private readonly List<Queued> queue = [];
-    /// <summary>剛從 App 開的新對話的第一句話。對話的編號由 Claude Code 決定，只能靠這句話認出來。</summary>
-    private readonly List<(string Text, string Title, string Folder)> fresh = [];
-    /// <summary>正在處理的這一輪是從 App 問的。</summary>
-    private readonly HashSet<string> mine = [];
+    private readonly List<Fresh> fresh = [];
+    /// <summary>正在處理的這一輪是從 App 問的，以及什麼時候開始。</summary>
+    private readonly Dictionary<string, double> mine = [];
     private Started? started;
     private long clock;
 
@@ -86,7 +101,7 @@ sealed class Chat(Func<double> now)
     {
         if (sessions.Find(s => s.Connection == connection) is not { } session) return;
         sessions.Remove(session);
-        PutBack(session.Id, "");
+        if (fresh.All(f => f.Session != session.Id)) PutBack(session.Id, ""); // 叫醒時說的那句跟著指令過去了，不是走這條線：再送會變成兩次
     }
 
     /// <summary>收到對話的消息。</summary>
@@ -122,20 +137,37 @@ sealed class Chat(Func<double> now)
     public void Say(string session, string text) =>
         queue.Add(new(Math.Max(queue.Count == 0 ? 0 : queue.Max(q => q.Id) + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), session, text.Trim()));
 
-    /// <summary>還在排隊的可以反悔。</summary>
-    public void Cancel(long id) => queue.RemoveAll(q => q.Id == id && q.State == Delivery.Waiting);
+    /// <summary>開新對話：第一句話也先留著，確定開始了才算送到。回傳先用的代號。</summary>
+    public string Start(string text, string title, string folder, IReadOnlySet<string> known)
+    {
+        var session = Queued.New + Guid.NewGuid().ToString("N");
+        Say(session, text);
+        Starting(session, Take(session)!, title, folder, known);
+        return session;
+    }
+
+    /// <summary>還沒送出去的、不確定有沒有送到的，使用者可以不送了。</summary>
+    public void Cancel(long id) => queue.RemoveAll(q => q.Id == id && q.State is Delivery.Waiting or Delivery.Unsure);
+
+    /// <summary>不確定的那一句，使用者說再送一次。</summary>
+    public void Again(long id) => Change(q => q.Id == id && q.State == Delivery.Unsure, q => q with { State = Delivery.Waiting, Problem = "" });
+
+    /// <summary>對話封存了，還沒送的就停著：之後取消封存，過時的話才不會自己送出去。</summary>
+    public void Shelve(IReadOnlySet<string> archived) =>
+        Change(q => q.State == Delivery.Waiting && archived.Contains(q.Session) && Status(q.Session) is null, q => q with { State = Delivery.Unsure, Problem = "這個對話封存過，這句先停著沒有送" });
 
     /// <summary>上次關掉 App 時還沒送到的。</summary>
     public void Restore(IEnumerable<Queued> saved)
     {
         queue.Clear();
-        queue.AddRange(saved.Where(q => q.State != Delivery.Delivered).Select(q => q with { State = Delivery.Waiting }));
+        queue.AddRange(saved.Where(q => q.State != Delivery.Delivered).Select(q => q.State == Delivery.Sending ? q with { State = Delivery.Waiting } : q));
     }
 
-    /// <summary>要存起來的：還沒確定送到的。</summary>
-    public Queued[] Unsent() => [.. queue.Where(q => q.State != Delivery.Delivered)];
+    /// <summary>要存起來的：還沒確定送到的。跟著 claude 指令過去的，重開之後就認不出來了，存成不確定：自己再送一次會變成兩次。</summary>
+    public Queued[] Unsent() => [.. queue.Where(q => q.State != Delivery.Delivered)
+        .Select(q => q.State == Delivery.Sending && fresh.Exists(f => f.Session == q.Session) ? q with { State = Delivery.Unsure } : q)];
 
-    public void Retry(string session) => Change(q => q.Session == session, q => q with { Problem = "" });
+    public void Retry(string session) => Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { Problem = "" });
 
     /// <summary>把某個對話正在排隊的合成一段，標成正在送。同一時間只送一批，才知道哪些真的到了。</summary>
     public string? Take(string session)
@@ -160,13 +192,13 @@ sealed class Chat(Func<double> now)
     public void PutBack(string session, string problem) =>
         Change(q => q.Session == session && q.State == Delivery.Sending, q => q with { State = Delivery.Waiting, Problem = problem });
 
-    private void Arrive(string session) =>
-        Change(q => q.Session == session && q.State == Delivery.Sending, q => q with { State = Delivery.Delivered, Arrived = now() });
+    private void Arrive(string session, Delivery before = Delivery.Sending) =>
+        Change(q => q.Session == session && q.State == before, q => q with { State = Delivery.Delivered, Problem = "", Arrived = now() });
 
-    /// <summary>正在送的那一批，合起來的樣子。</summary>
-    private string? Sending(string session)
+    /// <summary>某個對話正在送（或不確定）的那一批，合起來的樣子。</summary>
+    private string? Together(string session, Delivery state)
     {
-        var texts = queue.Where(q => q.Session == session && q.State == Delivery.Sending).Select(q => q.Text).ToArray();
+        var texts = queue.Where(q => q.Session == session && q.State == state).Select(q => q.Text).ToArray();
         return texts.Length == 0 ? null : Opening(string.Join("\n\n", texts));
     }
 
@@ -175,10 +207,33 @@ sealed class Chat(Func<double> now)
 
     public bool Busy => sessions.Any(s => s.Status == "busy");
 
-    /// <summary>從 App 開了新對話或叫醒了一個，第一句話是 text。</summary>
-    public void Starting(string text, string title, string folder) => fresh.Add((Opening(text), title, folder));
+    /// <summary>要用 claude 指令叫醒對話或開新對話了，第一句話是 text。</summary>
+    public void Starting(string session, string text, string title, string folder, IReadOnlySet<string> known) => fresh.Add(new(session, text, title, folder, known) { Due = now() + Stuck });
 
-    public void CouldNotStart(string text) => fresh.RemoveAll(f => f.Text == Opening(text));
+    /// <summary>指令做完了：接下來等對話自己回報收到這句話。</summary>
+    public void Launched(string session)
+    {
+        if (fresh.Find(f => f.Session == session) is { } one) one.Due = now() + Recognise;
+    }
+
+    /// <summary>指令說沒有成功，所以確定沒送到。</summary>
+    public void CouldNotStart(string session, string problem)
+    {
+        if (fresh.RemoveAll(f => f.Session == session) > 0) PutBack(session, problem);
+    }
+
+    /// <summary>等太久、還沒認出來的對話。</summary>
+    public string[] Late() => [.. fresh.Where(f => f.Due <= now()).Select(f => f.Session)];
+
+    /// <summary>不再等它回報：那句話變成不確定有沒有送到。</summary>
+    public void GiveUp(string session)
+    {
+        fresh.RemoveAll(f => f.Session == session);
+        Change(q => q.Session == session && q.State == Delivery.Sending, q => q with { State = Delivery.Unsure });
+    }
+
+    /// <summary>還在忙。沒接上的不會說自己忙不忙，只知道從 App 問的那一輪做完了沒。</summary>
+    public bool Working(string id) => Status(id) is { } status ? status != "idle" : mine.TryGetValue(id, out var since) && now() - since < LongestTurn;
 
     /// <summary>對話開始或結束一輪；回傳這一輪是不是從 App 問的。</summary>
     public bool Work(string id, Work state, string? prompt)
@@ -189,24 +244,21 @@ sealed class Chat(Func<double> now)
             return mine.Remove(id);
         }
         var words = prompt is null ? null : Opening(prompt);
-        if (words is not null && fresh.FindIndex(f => f.Text == words) is >= 0 and var at)
+        // 編號相同的優先。編號對不上的只剩新對話，和叫醒時另外開的副本：那時候還沒有的對話才可能是，早就有的是別人剛好說了同一句
+        if (words is not null && (fresh.Find(f => f.Session == id && Opening(f.Text) == words) ?? fresh.Find(f => !f.Known.Contains(id) && Opening(f.Text) == words)) is { } one)
         {
-            var (_, title, folder) = fresh[at];
-            fresh.RemoveAt(at);
-            // 叫醒時可能另外開了一份副本：排著的話跟著換過去
-            if (queue.Where(q => q.State == Delivery.Sending).Select(q => q.Session).Distinct().FirstOrDefault(s => Sending(s) == words) is { } old)
-            {
-                Change(q => q.Session == old, q => q with { Session = id });
-                Arrive(id);
-            }
-            started = new(id, title, folder);
-            mine.Add(id);
+            fresh.Remove(one);
+            Change(q => q.Session == one.Session, q => q with { Session = id }); // 排著的話跟著換過去
+            Arrive(id);
+            started = new(id, one.Title, one.Folder, one.Session.StartsWith(Queued.New) ? one.Text : null);
+            mine[id] = now();
             return true;
         }
-        if (words is not null && Sending(id) == words)
+        foreach (var before in new[] { Delivery.Sending, Delivery.Unsure }) // 不確定的，晚一點才收到也算送到
         {
-            Arrive(id);
-            mine.Add(id);
+            if (words is null || Together(id, before) != words) continue;
+            Arrive(id, before);
+            mine[id] = now();
             return true;
         }
         mine.Remove(id);
@@ -260,7 +312,8 @@ sealed class Chat(Func<double> now)
     {
         var questions = Questions(ask.Info);
         var kind = questions is not null ? "question" : ask.Info.Tool == "ExitPlanMode" ? "plan" : "permission";
-        return new AskItem(ask.Id, kind, ask.Info.Tool, questions is null ? Detail(ask.Info) : "", questions ?? [], sessions.Find(s => s.Id == ask.Info.Session)?.Info.Title ?? "", Folder(ask.Info.Cwd));
+        var detail = questions is null ? Detail(ask.Info) : "";
+        return new AskItem(ask.Id, kind, ask.Info.Tool, kind == "permission" ? Reveal(detail) : detail, questions ?? [], sessions.Find(s => s.Id == ask.Info.Session)?.Info.Title ?? "", Folder(ask.Info.Cwd), Reveal(Note(ask.Info) ?? ""));
     })];
 
     private static readonly JsonSerializerOptions Camel = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -289,16 +342,54 @@ sealed class Chat(Func<double> now)
 
     private static string Folder(string cwd) => Path.GetFileName(cwd.TrimEnd('/', '\\')) is { Length: > 0 } name ? name : cwd;
 
-    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions Pretty = new() { WriteIndented = true, NewLine = "\n", Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>整份列出來。內建的寫法連表情符號和全形空白都寫成代碼，要換回來才看得懂；只有控制字元留著。</summary>
+    private static string Whole(JsonNode? input) => Regex.Replace(Sorted(input)?.ToJsonString(Pretty) ?? "null", @"\\(?:u(\w{4})|.)", found =>
+        found.Groups[1] is { Success: true } code && Convert.ToChar(Convert.ToInt32(code.Value, 16)) is >= ' ' and var letter ? letter.ToString() : found.Value.ToLowerInvariant());
+
+    /// <summary>每一層的欄位都照字母排，跟 Mac 版列出來的順序一樣。</summary>
+    private static JsonNode? Sorted(JsonNode? node) => node switch
+    {
+        JsonObject fields => new JsonObject(fields.OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => KeyValuePair.Create(f.Key, Sorted(f.Value)))),
+        JsonArray items => new JsonArray([.. items.Select(Sorted)]),
+        _ => node?.DeepClone(),
+    };
+
+    /// <summary>看不見的字元（零寬、改變方向、控制字元）換成看得見的記號：不然畫面上看起來一樣，實際執行的卻不同。
+    /// 換行、縮排，和選表情符號樣子的 U+FE0E、U+FE0F 不算。計畫不用換：不會直接執行，有些表情符號又是靠看不見的字元接起來的。
+    /// full_restore.py 的 _UNSEEN 是同一組規則，要一起改。</summary>
+    private static string Reveal(string text)
+    {
+        var shown = new StringBuilder(text.Length);
+        var letters = text.EnumerateRunes().ToArray();
+        for (var at = 0; at < letters.Length; at++)
+        {
+            var letter = letters[at];
+            // 選樣子的只會在表情符號後面，或 1️⃣ 這種的中間；接在別的字後面就看不見
+            var style = letter.Value is 0xFE0E or 0xFE0F && (at > 0 && letters[at - 1].Value is >= 0x203C and <= 0x303D or >= 0x1F000 and <= 0x1FAFF || at + 1 < letters.Length && letters[at + 1].Value == 0x20E3);
+            shown.Append(!style && letter.Value is <= 0x08 or 0x0B or 0x0C or >= 0x0E and <= 0x1F or >= 0x7F and <= 0x9F or 0xAD or 0x34F or 0x61C or 0x115F or 0x1160
+                or 0x17B4 or 0x17B5 or >= 0x180B and <= 0x180F or >= 0x200B and <= 0x200F or >= 0x2028 and <= 0x202E or >= 0x2060 and <= 0x206F or 0x3164
+                or >= 0xFE00 and <= 0xFE0F or 0xFEFF or 0xFFA0 or >= 0xFFF0 and <= 0xFFFB or >= 0x1BCA0 and <= 0x1BCA3 or >= 0x1D173 and <= 0x1D17A or >= 0xE0000 and <= 0xE0FFF
+                ? $"〔U+{letter.Value:X4}〕" : letter.ToString());
+        }
+        return shown.ToString();
+    }
+
+    /// <summary>指令旁邊的說明。它不會執行，所以跟指令分開放：接成一段的話，指令裡也能寫一段假的說明。整份列出來時已經在裡面，是 null。</summary>
+    internal static string? Note(Request.Ask ask)
+    {
+        static string? Words(JsonNode? value) => value?.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : null;
+        return ask.Tool is "Bash" or "PowerShell" && ask.Input is JsonObject { Count: 2 } input && Words(input["command"]) is not null ? Words(input["description"]) : null;
+    }
 
     /// <summary>要使用者允許的內容，一字不漏：看不到全部就不能算是同意。</summary>
     internal static string Detail(Request.Ask ask)
     {
-        static string Whole(JsonNode? input) => input?.ToJsonString(Pretty) ?? "null";
         string[] known = ask.Tool switch
         {
             "ExitPlanMode" => ["plan"],
-            "Bash" or "PowerShell" => ["command", "description"],
+            "Bash" or "PowerShell" => ["command"],
             "Write" => ["file_path", "content"],
             _ => [],
         };
@@ -307,6 +398,7 @@ sealed class Chat(Func<double> now)
         List<string> parts = [.. known.Select(key => input[key]?.GetValue<string>() ?? "").Where(text => text.Length > 0)];
         var others = input.DeepClone().AsObject();
         foreach (var key in known) others.Remove(key);
+        if (Note(ask) is not null) others.Remove("description");
         if (ask.Tool != "ExitPlanMode") return others.Count > 0 ? Whole(input) : string.Join("\n\n", parts);
         // 計畫照原樣顯示才好讀，其他會一起被允許的接在後面。計畫存在哪個檔案是 Claude Code 自己加的，內容就是上面的計畫
         if (parts.Count > 0) others.Remove("planFilePath");

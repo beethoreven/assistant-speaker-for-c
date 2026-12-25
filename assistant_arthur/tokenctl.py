@@ -48,7 +48,7 @@ def now() -> datetime:
 
 def _read_lines(path: Path) -> list[dict]:
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = state.read_text(path).splitlines()
     except FileNotFoundError:
         return []
     result = []
@@ -73,7 +73,7 @@ def observations() -> list[dict]:
 
 def projects() -> list[str]:
     try:
-        return [x for x in (folder() / "projects.txt").read_text(encoding="utf-8").splitlines() if x.strip()]
+        return [x for x in state.read_text(folder() / "projects.txt").splitlines() if x.strip()]
     except FileNotFoundError:
         return []
 
@@ -114,7 +114,7 @@ def add_unlisted(name: str) -> str | None:
     cwd = tu.parse_file(path).cwd if path else ""
     if not cwd:
         return None
-    folder_path = project_folder(cwd)
+    folder_path = state.project_folder(cwd)
     return None if add_projects([folder_path]) else folder_path
 
 
@@ -132,15 +132,6 @@ def find_transcript(session_id: str) -> Path | None:
             if path.is_file():
                 return path
     return None
-
-
-def project_folder(cwd: str) -> str:
-    """worktree（<專案>/.claude/worktrees/<名稱>）算在原本的專案底下。"""
-    path = Path(cwd)
-    for parent in path.parents:
-        if parent.name == "worktrees" and parent.parent.name == ".claude":
-            return str(parent.parent.parent)
-    return cwd
 
 
 # ---- 官方百分比樣本 ----
@@ -162,7 +153,7 @@ def observe(found: dict[str, dict], at: datetime) -> None:
 
 def plan_changed_at() -> datetime | None:
     try:
-        return tu.parse_time((folder() / "plan-changed").read_text(encoding="utf-8").strip())
+        return tu.parse_time(state.read_text(folder() / "plan-changed").strip())
     except FileNotFoundError:
         return None
 
@@ -224,10 +215,10 @@ def cmd_start(args) -> int:
         return 1
     active = folder() / "active" / f"{state._safe(session)}.json"
     if active.exists():
-        started = json.loads(active.read_text(encoding="utf-8"))["start"]
+        started = json.loads(state.read_text(active))["start"]
         print(f"這個對話已經在記錄了，從 {local_time(started)} 開始。要結算請用 /stop-record-token；要放棄重來，先執行 cancel。")
         return 0
-    at, found, cwd = now(), official(args), project_folder(tu.parse_file(transcript).cwd or os.getcwd())
+    at, found, cwd = now(), official(args), state.project_folder(tu.parse_file(transcript).cwd or os.getcwd())
     refused = add_projects([cwd])
     data = {"start": at.isoformat(), "session": session, "transcript": str(transcript), "cwd": cwd, "official": found}
     state.write_atomic(active, json.dumps(data, ensure_ascii=False))
@@ -246,7 +237,7 @@ def cmd_stop(args) -> int:
     if not session or not active.exists():
         print("這個對話沒有在記錄。請先用 /start-record-token 開始（要在同一個對話裡開始和停止）。")
         return 1
-    begun = json.loads(active.read_text(encoding="utf-8"))
+    begun = json.loads(state.read_text(active))
     transcript = Path(begun["transcript"])
     if not transcript.is_file():
         print("對話紀錄檔不見了，沒辦法結算。")
@@ -322,7 +313,7 @@ def cmd_cancel(args) -> int:
 
 def cmd_status(args) -> int:
     for path in sorted((folder() / "active").glob("*.json")):
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(state.read_text(path))
         print(f"記錄中：{Path(data['cwd']).name}，從 {local_time(data['start'])} 開始")
     current = ledger().rates(now())
     for kind, label in (("five", "5 小時"), ("week", "週")):

@@ -48,15 +48,28 @@ def _each(digits: str) -> str:
     return "".join(_DIGITS[int(c)] for c in digits)
 
 
+def _fraction(match: re.Match) -> str:
+    """3/4 念成四分之三；12/24 這種看起來是日期的不動。"""
+    top, bottom = int(match[1]), int(match[2])
+    if top >= bottom or 10 < bottom <= 31 and top <= 12:
+        return match[0]
+    return f"{bottom}分之{top}"
+
+
 def normalize(text: str) -> str:
     """阿拉伯數字換成國字。"""
     text = re.sub(rf"(?<=\d)\s+(?=[{_HAN}])|(?<=[{_HAN}])\s+(?=\d)", "", text)
     text = re.sub(r"(?<=\d),(?=\d{3}(?!\d))", "", text)
+    text = re.sub(r"(?<!\d)(\d{4})([-/])(0?[1-9]|1[0-2])\2(0?[1-9]|[12]\d|3[01])(?!\d)", lambda m: f"{m[1]}年{int(m[3])}月{int(m[4])}日", text)
+    text = re.sub(r"(?<![\d/])(\d+)/(\d+)(?=\s*(?:的|以上|以下|左右))", _fraction, text)
+    # 冒號後面只有一位數的是比例，時間的分鐘一定是兩位數
+    text = re.sub(r"(?<![\d:])(\d+):(?=\d(?![\d:])|\d+\s*的?比例)", r"\1比", text)
+    text = re.sub(r"(比例[^\d，。、；\n]{0,4}\d+):(?=\d)", r"\1比", text)
     text = re.sub(r"(\d{4})(?=\s*年)", lambda m: _each(m[1]), text)
     text = re.sub(r"(\d{1,2})[:：](\d{2})(?!\d)", lambda m: f"{number(int(m[1]))}點" + (f"{'零' if m[2][0] == '0' else ''}{number(int(m[2]))}分" if int(m[2]) else ""), text)
     text = re.sub(r"(\d+)(?:\.(\d+))?\s*[%％]", lambda m: "百分之" + number(int(m[1])) + (f"點{_each(m[2])}" if m[2] else ""), text)
     text = re.sub(r"\d+(?:\.\d+)+", lambda m: "點".join(number(int(p)) if i == 0 else _each(p) for i, p in enumerate(m[0].split("."))), text)
-    text = re.sub(r"(?<!\d)2(?=\s*[個次張種支隻本件則位台段句天週條項組份])", "兩", text)
+    text = re.sub(r"(?<![\d第])2(?=\s*[個次張種支隻本件則位台段句天週條項組份])", "兩", text)
     return re.sub(r"\d+", lambda m: _each(m[0]) if len(m[0]) > 1 and m[0][0] == "0" else number(int(m[0])), text)
 
 

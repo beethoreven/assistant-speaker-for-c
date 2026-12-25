@@ -25,6 +25,7 @@ def env(tmp_path, monkeypatch):
     e = dict(os.environ)
     e["XDG_STATE_HOME"] = str(tmp_path / "state")
     e.pop("ASSISTANT_ARTHUR_LANGCHECK", None)
+    e.pop("CLAUDE_CODE_SESSION_ATTENDED", None)
     return e
 
 
@@ -147,3 +148,27 @@ def test_speak_next_skips_its_own_turn(tmp_path, env, monkeypatch):
     assert state.speak_mode("s2") == "once"  # 第一次（設定那一輪）不念，只降級
     run(payload, env)
     assert state.speak_mode("s2") == "off"  # 第二次念了，開關歸零
+
+
+@pytest.mark.parametrize("inserted", [
+    {"isCompactSummary": True, "isVisibleInTranscriptOnly": True, "message": {"content": "This session is being continued from a previous conversation that ran out of context. " + ENGLISH}},
+    {"isCompactSummary": True, "isVisibleInTranscriptOnly": True, "message": {"content": "先前的討論：README 要不要做英文版，還有簡體字的檢查。"}},
+    {"message": {"content": "[SYSTEM NOTIFICATION]\nThis is an automated background-task event.\n<task-notification>\n<task-id>b1</task-id>\n<summary>Background command \"run the full test suite\" completed (exit code 0)</summary>\n</task-notification>"}},
+])
+def test_only_what_the_user_typed_can_ask_for_english(tmp_path, env, inserted):
+    """長對話壓縮後的摘要、背景工作做完的通知也記成 user，但不是使用者打的。"""
+    path = _write_jsonl(tmp_path, [
+        {"type": "user", "message": {"content": "幫我重構結帳頁"}},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "好，開始做。"}]}},
+        {"type": "user", **inserted},
+    ])
+    res = run({"session_id": "s1", "transcript_path": path, "last_assistant_message": ENGLISH}, env)
+    assert json.loads(res.stdout)["decision"] == "block"
+
+
+def test_a_run_nobody_is_watching_is_not_checked(tmp_path, env):
+    """claude -p 的輸出是給腳本讀的，退回重寫會讓它拿到另一種內容。"""
+    payload = {"session_id": "s1", "transcript_path": _transcript(tmp_path, "寫提交訊息，只輸出訊息本身"), "last_assistant_message": ENGLISH}
+    assert json.loads(run(payload, env | {"CLAUDE_CODE_SESSION_ATTENDED": "1"}).stdout)["decision"] == "block"
+    res = run(payload, env | {"CLAUDE_CODE_SESSION_ATTENDED": "0"})
+    assert res.returncode == 0 and res.stdout.strip() == ""

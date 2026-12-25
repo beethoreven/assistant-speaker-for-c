@@ -1,5 +1,6 @@
 // 控制台的資料：讀寫這台電腦上的背景服務（只聽 127.0.0.1）。
 import AppKit
+import CryptoKit
 import SwiftUI
 
 struct Feature: Decodable, Identifiable {
@@ -93,6 +94,8 @@ struct ServerState: Decodable {
     let update: Newer?
     /// 專案放在哪個資料夾；背景服務是舊版就是 `nil`。
     let codebase: Folder?
+    /// 正在下載的聲音，跟 `VoiceChoices.job` 一樣；背景服務是舊版就是 `nil`。
+    let voice_job: VoiceChoices.Job?
 
     struct Folder: Decodable { let path: String; let exists: Bool }
     struct Newer: Decodable { let version, url: String }
@@ -185,6 +188,27 @@ struct ServiceError: LocalizedError {
     let errorDescription: String?
 }
 
+/// 連得到，但不能確認是自己的背景服務。
+struct StrangerError: LocalizedError {
+    let errorDescription: String?
+}
+
+/// 同一份資料可能同時問了好幾次。比較早問的晚到了就不用，不然會把新的蓋回舊的樣子。問之前拿號碼，回來時看能不能用。
+struct Latest {
+    private var asked = 0, shown = 0
+
+    mutating func ask() -> Int {
+        asked += 1
+        return asked
+    }
+
+    mutating func take(_ mine: Int) -> Bool {
+        guard mine >= shown else { return false }
+        shown = mine
+        return true
+    }
+}
+
 @MainActor @Observable final class Service {
     static let shared = Service()
     /// 測試時可以換成另外開的服務。
@@ -196,10 +220,23 @@ struct ServiceError: LocalizedError {
     var check: BackupCheck?
     /// 正在編輯的試聽內容；`nil` 代表沒動過，跟著背景服務記住的。
     var sample: String?
+    /// 使用者看過、按掉的聲音下載失敗。
+    private var dismissed = ""
     @ObservationIgnored private var clearing: Task<Void, Never>?
+    @ObservationIgnored private var latest = Latest()
+    /// 確認過是自己的服務：權杖，和記到什麼時候。一直記著的話，服務停掉之後換成別人占著這個埠，會不知道。
+    @ObservationIgnored private var met: (token: String, until: Date)?
 
     /// 這個功能有沒有開。關著的功能，頁面和區塊都不出現；還沒讀到資料時先當作開著。
     func on(_ key: String) -> Bool { state?.features.first { $0.key == key }?.on ?? true }
+
+    /// 聲音沒有下載成功、使用者還沒看過的原因；沒有就是空的。「管理聲音」關掉之後才失敗的，在那裡看不到。
+    var voiceFailure: String {
+        guard let job = state?.voice_job, job.error != dismissed else { return "" }
+        return job.error
+    }
+
+    func dismissVoiceFailure() { dismissed = voiceFailure }
 
     func get<T: Decodable>(_ path: String, _ type: T.Type) async throws -> T {
         try await JSONDecoder().decode(type, from: load(URLRequest(url: URL(string: path, relativeTo: Self.base)!, timeoutInterval: 90)))
@@ -214,9 +251,46 @@ struct ServiceError: LocalizedError {
         return try await load(request)
     }
 
-    private func load(_ request: URLRequest) async throws -> Data {
+    /// 送任何東西之前，先確認占著這個埠的是自己的背景服務：這台電腦的其他帳號也用得到同一個埠。送一串亂數過去，
+    /// 對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_arthur/dashboard.py 的 proof 一樣。
+    private func token() async throws -> String {
+        if let met, met.until > Date.now { return met.token }
+        let challenge = UUID().uuidString + UUID().uuidString
+        var request = URLRequest(url: URL(string: "/hello", relativeTo: Self.base)!, timeoutInterval: 90)
+        request.setValue(challenge, forHTTPHeaderField: "X-Arthur-Challenge")
         let (data, response) = try await URLSession.shared.data(for: request)
+        let port = Self.base.port ?? 0
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw StrangerError(errorDescription: "背景服務是舊版，請重新啟動它。重新啟動之後還是這樣，就是 \(port) 這個埠被另一個帳號或別的程式用了。")
+        }
+        let stranger = StrangerError(errorDescription: "\(port) 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。")
+        // 沒有權杖：自己的服務第一次回答之前就會產生，所以在回答的一定是別人
+        guard let saved = try? String(contentsOf: Setup.stateFolder.appending(path: "service_token"), encoding: .utf8) else { throw stranger }
+        let token = saved.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { throw stranger }
+        let code = HMAC<SHA256>.authenticationCode(for: Data(challenge.utf8), using: SymmetricKey(data: Data(token.utf8)))
+        let proof = code.map { String(format: "%02x", $0) }.joined()
+        guard String(decoding: data, as: UTF8.self).contains("\"\(proof)\"") else { throw stranger }
+        met = (token: token, until: Date.now + 60)
+        return token
+    }
+
+    /// 自己取消的（換頁、關掉視窗、又問了一次）一律是 `CancellationError`：那不是出錯，不用告訴使用者。
+    private func load(_ request: URLRequest) async throws -> Data {
+        var request = request
+        let data: Data, response: URLResponse
+        do {
+            let mine = try await token()
+            request.setValue(mine, forHTTPHeaderField: "X-Arthur-Token")
+            (data, response) = try await URLSession.shared.data(for: request)
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            met = nil
+            throw error
+        }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 403 { met = nil } // 權杖換過了，下一次重新讀
         guard code == 200 else {
             let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
             throw ServiceError(errorDescription: (reply?["error"] ?? reply?["message"]) as? String ?? "背景服務回應 \(code)")
@@ -225,14 +299,21 @@ struct ServiceError: LocalizedError {
     }
 
     func refresh() async {
+        let mine = latest.ask()
         do {
-            state = try await get("/api/state", ServerState.self)
+            let now = try await get("/api/state", ServerState.self)
+            guard latest.take(mine) else { return }
+            state = now
+            if now.voice_job?.error.isEmpty ?? true { dismissed = "" } // 又下載了一次，再失敗要重新說
             offline = nil
         } catch is CancellationError {
-        } catch let error as DecodingError {
-            offline = "背景服務是舊版，請重新啟動它。（\(error.localizedDescription)）"
         } catch {
-            offline = "背景服務沒有回應。（\(error.localizedDescription)）"
+            guard latest.take(mine) else { return }
+            if error is StrangerError {
+                offline = error.localizedDescription
+            } else {
+                offline = error is DecodingError ? "背景服務是舊版，請重新啟動它。（\(error.localizedDescription)）" : "背景服務沒有回應。（\(error.localizedDescription)）"
+            }
         }
     }
 

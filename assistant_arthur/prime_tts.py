@@ -100,7 +100,7 @@ def install() -> None:
             else:
                 _uv("venv", "--quiet", "--no-cache", "--python", "3.13", str(folder() / "venv"))
                 where = []
-            _uv("pip", "install", "--quiet", "--no-cache", "--no-deps", "--only-binary", ":all:", "--python", str(_python()), *where,
+            _uv("pip", "install", "--quiet", "--no-cache", "--no-deps", "--require-hashes", "--only-binary", ":all:", "--python", str(_python()), *where,
                 "-r", str(Path(__file__).with_name("prime_requirements.txt")))
             (folder() / "ready").write_text("", encoding="utf-8")
         except BaseException:

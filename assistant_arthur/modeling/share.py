@@ -14,15 +14,15 @@ from __future__ import annotations
 
 import io
 import json
-import math
 import shutil
+import struct
 import time
 import uuid
 import zipfile
 import zlib
 from pathlib import Path
 
-from assistant_arthur import avatar, state, voices
+from assistant_arthur import avatar, sections, state, voices
 from assistant_arthur.modeling import characters
 
 EXTENSION = ".asfcm"
@@ -31,6 +31,7 @@ KIND = "assistant-speaker-for-c character"
 MODEL, PROFILE, PORTRAIT, MANIFEST = "character.p2lrt", "profile.json", "portrait.jpg", "manifest.json"
 LIMITS = {MODEL: 200_000_000, PORTRAIT: 10_000_000, PROFILE: 1_000_000, MANIFEST: 100_000}
 BROKEN = "這個檔案壞掉了，或不是助教阿蛇匯出的模型，沒有匯入。"
+TOO_BIG = "這個檔案太大了，沒有匯入。"
 
 
 # ---- 匯出 ----
@@ -71,11 +72,17 @@ def bring_in(file: str) -> dict:
                 raise ValueError("這個檔案是比較新的版本匯出的，請先更新助教阿蛇再匯入。")
             model, profile = _read(archive, MODEL), _json(_read(archive, PROFILE))
             portrait = _read(archive, PORTRAIT) if PORTRAIT in archive.namelist() else b""
-    except (zipfile.BadZipFile, KeyError, RuntimeError, NotImplementedError, EOFError, zlib.error) as error:
+    except (zipfile.BadZipFile, KeyError, RuntimeError, NotImplementedError, EOFError, UnicodeDecodeError, zlib.error) as error:
         raise ValueError(BROKEN) from error
     if not model.startswith(b"P2LRT") or (portrait and not portrait.startswith(b"\xff\xd8\xff")):
         raise ValueError(BROKEN)
+    _check_model(model)
     profile = _clean(profile, source.stem)
+    # 表情名稱會寫進給 Claude 的提醒，別人自創的名稱裡可能藏著一句話，所以只收內建的
+    known = set(sections.FACES)
+    own = profile["expressions"].keys() - known
+    profile["expressions"] = {name: face for name, face in profile["expressions"].items() if name in known}
+    profile["replace"] = {name: use for name, use in profile["replace"].items() if {name, use} <= known}
     wanted, profile["name"] = profile["name"], _free_name(profile["name"])
     character = f"{time.strftime('%Y%m%d')}-{uuid.uuid4().hex[:6]}"
     target = characters.folder(character)
@@ -91,6 +98,8 @@ def bring_in(file: str) -> dict:
         shutil.rmtree(fresh, ignore_errors=True)
         raise
     notes = [f"「{wanted}」已經有了，這個改叫「{profile['name']}」。"] if wanted != profile["name"] else []
+    if own:
+        notes.append("這個角色自創的表情沒有收進來，只用內建的。")
     notes += _match_voice(character, manifest.get("voice"))
     avatar.reload()
     return {"id": character, "name": profile["name"], "note": "".join(notes)}
@@ -108,11 +117,46 @@ def _match_voice(character: str, wanted) -> list[str]:
 
 
 def _read(archive: zipfile.ZipFile, name: str) -> bytes:
+    info = archive.getinfo(name)
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED) or info.header_offset < 0:  # 匯出不會用別的壓縮方式；目錄壞掉時位置會變成負的
+        raise ValueError(BROKEN)
     with archive.open(name) as entry:  # 檔頭寫的大小可以造假，所以實際讀的時候也要限制
         data = entry.read(LIMITS[name] + 1)
     if len(data) > LIMITS[name]:
-        raise ValueError("這個檔案太大了，沒有匯入。")
+        raise ValueError(TOO_BIG)
     return data
+
+
+def _check_model(model: bytes) -> None:
+    """桌面人物會把角色本體裡壓縮的區塊整個解開，很小的檔案就能讓它用掉好幾 GB 記憶體，所以先確定解開後的大小合理，而且跟寫的一樣。
+
+    第 2 版的格式：檔頭 32 位元組，第 8、9 個是版本（後面兩個寫什麼都照樣載入，不能一起比），第 16 個開始是區塊數；
+    接著每個區塊 40 位元組，依序是名稱、版本、旗標、位置、長度、解開後的長度、檢查碼。
+    旗標右移兩位再取兩位是壓縮方式：0 沒有壓縮、1 是 zlib、2 是 zstd。第 1 版沒有壓縮。"""
+    if model[8:10] != b"\2\0":
+        return
+    count, stored, unpacked = int.from_bytes(model[16:20], "little"), 0, 0
+    try:
+        for flags, start, length, size in struct.iter_unpack("<6xHQQQ8x", model[32:32 + 40 * count]):
+            stored, unpacked = stored + length, unpacked + size
+            if unpacked > LIMITS[MODEL]:
+                raise ValueError(TOO_BIG)
+            kind = flags >> 2 & 3
+            if stored > len(model) or (kind and not _unpacks(kind, model[start:start + length], size)):
+                raise ValueError(BROKEN)
+    except struct.error as error:
+        raise ValueError(BROKEN) from error
+
+
+def _unpacks(kind: int, data: bytes, size: int) -> bool:
+    """解開後剛好是 size 這麼大。寫的跟實際的不一樣時，最多只多解一個位元組。"""
+    from compression import zstd
+
+    worker = zlib.decompressobj() if kind == 1 else zstd.ZstdDecompressor()
+    try:
+        return len(worker.decompress(data, size + 1)) == size and not worker.unused_data
+    except (zlib.error, zstd.ZstdError):
+        return False
 
 
 def _json(data: bytes) -> dict:
@@ -141,10 +185,6 @@ def _text(value, limit: int) -> str:
     return " ".join("".join(c for c in str(value or "") if c.isprintable() or c.isspace()).split())[:limit]
 
 
-def _number(value) -> float | None:
-    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
-
-
 def _table(value) -> dict:
     return dict(list(value.items())[:200]) if isinstance(value, dict) else {}
 
@@ -156,14 +196,14 @@ def _clean(profile: dict, fallback: str) -> dict:
         "name": _text(profile.get("name"), characters.NAME_LIMIT) or _text(fallback, characters.NAME_LIMIT) or "新角色",
         "front_only": profile.get("front_only") is not False,
         "description": _text(profile.get("description"), 1000),
-        "style": {key: min(high, max(low, default if (n := _number(style.get(key))) is None else n)) for key, (low, high, default) in characters.STYLE.items()},
+        "style": {key: min(high, max(low, default if (n := characters.number(style.get(key))) is None else n)) for key, (low, high, default) in characters.STYLE.items()},
         "replace": {_text(k, 40): _text(v, 40) for k, v in _table(profile.get("replace")).items() if _text(k, 40) and _text(v, 40)},
         "limits": {},
         "expressions": {},
     }
     for name, pair in _table(profile.get("limits")).items():
-        if isinstance(pair, list) and len(pair) == 2 and None not in (found := [_number(n) for n in pair]):
+        if isinstance(pair, list) and len(pair) == 2 and None not in (found := [characters.number(n) for n in pair]):
             result["limits"][_text(name, 80)] = sorted(found)
     for name, face in _table(profile.get("expressions")).items():
-        result["expressions"][_text(name, 40)] = {_text(k, 80): n for k, v in _table(face).items() if (n := _number(v)) is not None}
+        result["expressions"][_text(name, 40)] = {_text(k, 80): n for k, v in _table(face).items() if (n := characters.number(v)) is not None}
     return result

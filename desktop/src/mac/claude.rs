@@ -3,24 +3,58 @@
 use crate::library::Conversation;
 use serde_json::Value;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::channel;
+use std::thread;
+use std::time::Duration;
 
 const ALREADY_OPEN: &str = "這個對話正在 Claude 裡開著，但還沒接上人物。把 Claude 結束再重新打開一次，就能從這裡說話了。";
 
+/// 使用者的設定檔（.zshrc 那些）也可能印字，這一行之後的才是 `claude` 說的。
+const MARK: &str = "--- assistant-arthur-desktop ---";
+/// 常見的安裝位置接在 PATH 後面：不是每個人的設定檔都有加。
+const SCRIPT: &str = r#"export PATH="$PATH:$HOME/.local/bin:$HOME/.claude/local:/opt/homebrew/bin:/usr/local/bin"
+cd -- "$1" && printf '%s\n' "$2" && shift 2 && exec claude "$@""#;
+
 /// 用使用者平常的登入環境執行，才找得到 `claude`。參數分開傳，內容不會被當成指令。
+fn shell(folder: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new("/bin/zsh");
+    command.args(["-lic", SCRIPT, "zsh"]).arg(folder).arg(MARK).args(arguments).stdin(Stdio::null());
+    command
+}
+
 fn run(folder: &Path, arguments: &[&str]) -> Result<String, String> {
-    let output = Command::new("/bin/zsh")
-        .args(["-lic", r#"cd -- "$1" && shift && exec claude "$@""#, "zsh"])
-        .arg(folder)
-        .args(arguments)
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| error.to_string())?;
-    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
-    if output.status.success() {
-        return Ok(text(&output.stdout));
+    read(&shell(folder, arguments).output().map_err(|error| error.to_string())?)
+}
+
+/// 只查資料的可以有時限。送話的不行：時間到了也不知道送到了沒，再送會變成兩次。
+fn ask(folder: &Path, arguments: &[&str]) -> Result<String, String> {
+    let child = shell(folder, arguments).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|error| error.to_string())?;
+    let pid = child.id() as i32;
+    let (done, output) = channel();
+    thread::spawn(move || drop(done.send(child.wait_with_output())));
+    match output.recv_timeout(Duration::from_secs(30)) {
+        Ok(output) => read(&output.map_err(|error| error.to_string())?),
+        Err(_) => {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+            Err("等了 30 秒，Claude 都沒有回應。".into())
+        }
     }
-    let error = format!("{}\n{}", text(&output.stderr), text(&output.stdout));
+}
+
+/// `claude` 說的話。沒有那一行記號，就是根本沒執行到它。
+fn answer(printed: &str) -> Option<&str> {
+    printed.rsplit_once(MARK).map(|(_, said)| said.trim())
+}
+
+fn read(output: &Output) -> Result<String, String> {
+    let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).trim().to_string();
+    let printed = text(&output.stdout);
+    let said = answer(&printed);
+    if output.status.success() {
+        return said.map(str::to_string).ok_or_else(|| "沒有執行到 claude：終端機的設定檔（例如 ~/.zshrc）中途換到別的程式了。".into());
+    }
+    let error = format!("{}\n{}", text(&output.stderr), said.unwrap_or(&printed));
     Err(if error.contains("not trusted") {
         "這個資料夾還沒有被 Claude Code 信任。請先在終端機進到那個資料夾、執行 claude，選擇信任，再回來試一次。".into()
     } else {
@@ -39,8 +73,8 @@ pub fn name(text: &str) -> String {
 
 /// 在背景接著同一個對話說。先確認沒有別的程式開著它：兩邊同時寫同一份紀錄會漏掉訊息。
 pub fn wake(conversation: &Conversation, text: &str) -> Result<(), String> {
-    let running: Value = serde_json::from_str(&run(&conversation.cwd, &["agents", "--json"])?).map_err(|error| format!("查不到正在執行的對話：{error}"))?;
-    if running.as_array().is_some_and(|all| all.iter().any(|one| one["sessionId"] == conversation.id.as_str())) {
+    let running: Vec<Value> = serde_json::from_str(&ask(&conversation.cwd, &["agents", "--json"])?).map_err(|error| format!("查不到正在執行的對話：{error}"))?;
+    if running.iter().any(|one| one["sessionId"] == conversation.id.as_str()) {
         return Err(ALREADY_OPEN.into());
     }
     let mut arguments = vec!["--resume", &conversation.id];
@@ -65,6 +99,14 @@ pub fn reveal(conversation: &Conversation) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_the_shell_prints_on_its_own_is_not_an_answer() {
+        for noise in ["", "歡迎回來\n", "\u{1b}[32m歡迎回來\u{1b}[0m\n", "[oh-my-zsh] 要更新嗎？\n"] {
+            assert_eq!(answer(&format!("{noise}{MARK}\n[]\n")), Some("[]"));
+        }
+        assert_eq!(answer("歡迎回來\n[]"), None); // 沒執行到，不能當成沒有對話在執行
+    }
 
     #[test]
     fn a_name_is_short_and_never_looks_like_an_option() {

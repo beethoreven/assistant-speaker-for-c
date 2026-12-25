@@ -4,6 +4,7 @@ import io
 import json
 import sys
 import wave
+from pathlib import Path
 
 import pytest
 
@@ -28,6 +29,11 @@ def folder(tmp_path, monkeypatch):
     ("12:05、9:00", "十二點零五分、九點"),
     ("98.5%，1,234 個，2 個", "百分之九十八點五，一千二百三十四個，兩個"),
     ("105、110、20000、100000003、007", "一百零五、一百一十、二萬、一億零三、零零七"),
+    ("2026-12-24、2026/01/05 14:00", "二零二六年十二月二十四日、二零二六年一月五日 十四點"),
+    ("第2次、第 2 個，2 次", "第二次、第二個，兩次"),
+    ("16:9 的螢幕、9:16 的比例、9:16 開會", "十六比九的螢幕、九比十六的比例、九點十六分開會"),
+    ("比例 9:16，影片比例：9:16，比例是 16:10。調整比例，9:16 開會", "比例九比十六，影片比例：九比十六，比例是十六比十。調整比例，九點十六分開會"),
+    ("3/4 的人、12/24 的會議", "四分之三的人、十二/二十四的會議"),
 ])
 def test_numbers_are_read_in_chinese(text, spoken):
     assert prime_text.normalize(text) == spoken
@@ -73,3 +79,15 @@ def test_failed_download_leaves_nothing(folder, monkeypatch):
     with pytest.raises(RuntimeError, match="不一樣"):
         prime_tts.install()
     assert not folder.exists() and prime_tts.load_config() is None
+
+
+def test_packages_are_installed_only_with_known_hashes(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(prime_tts, "_download", lambda url, digest, target: None)
+    calls = []
+    monkeypatch.setattr(prime_tts, "_uv", lambda *args: calls.append(args))
+    prime_tts.install()
+    assert "--require-hashes" in calls[-1]
+    text = Path(calls[-1][calls[-1].index("-r") + 1]).read_text(encoding="utf-8")
+    packages = [line for line in text.replace("\\\n", "").splitlines() if "==" in line]
+    assert len(packages) == 3 and all("--hash=sha256:" in line for line in packages)

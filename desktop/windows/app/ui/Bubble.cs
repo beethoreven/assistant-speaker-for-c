@@ -63,7 +63,7 @@ static class AskView
             _ => (Sign.Lock, $"Claude 想用 {ask.Tool}"),
         };
         var head = Kit.Row(9, Kit.Glyph(icon, 16, "Shade").Top().Space(0, 3, 0, 0),
-            Kit.Column(1, Kit.Head(title).One().Tip(title), Kit.Caption(string.Join("　", new[] { ask.Title, ask.Folder }.Where(t => t.Length > 0))).Muted().One()).Fill(),
+            Kit.Column(1, Kit.Head(title), Kit.Caption(string.Join("　", new[] { ask.Title, ask.Folder }.Where(t => t.Length > 0))).Muted().One()).Fill(),
             Kit.Mark(Sign.Close, "收起來", () => App.Dismiss(ask.Id), 11).Top());
 
         // 剛跳出來的瞬間不能按：免得使用者正要點別的地方，剛好按到「允許」
@@ -86,8 +86,10 @@ static class AskView
     {
         var message = Kit.Field("拒絕時想告訴 Claude 的話（可以不填）");
         void Reply(bool allow) => App.Answer(ask.Id, new(allow, [], message.Text));
+        // 說明不會執行，跟指令用一條線隔開
+        var detail = Kit.Column(8, [Kit.Copyable(ask.Detail, 12.5, ask.Kind != "plan"), .. ask.Note.Length > 0 ? new[] { Kit.Line(), Kit.Caption($"說明：{ask.Note}").Muted() } : []]);
         return Kit.Column(10,
-            new Border { CornerRadius = new(10), Padding = new(10, 8, 4, 8), Child = Scroll(Kit.Copyable(ask.Detail, 12.5, ask.Kind != "plan"), 260) }.Use(Border.BackgroundProperty, "FieldBack"),
+            new Border { CornerRadius = new(10), Padding = new(10, 8, 4, 8), Child = Scroll(detail, 260) }.Use(Border.BackgroundProperty, "FieldBack"),
             message,
             Kit.Row(8, Kit.Button("拒絕", () => Reply(false)).Unless(() => !ready()), Kit.Spacer(), Kit.Main(ask.Kind == "plan" ? "同意這個計畫" : "允許這一次", () => Reply(true)).Unless(() => !ready())));
     }

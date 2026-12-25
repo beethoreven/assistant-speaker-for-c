@@ -54,6 +54,79 @@ public class KitTests
         }
     }
 
+    [STATestMethod]
+    public void A_ticked_menu_row_does_the_same_thing_for_a_click_and_for_a_screen_reader()
+    {
+        var asked = new List<bool>();
+        var row = new MenuItemAutomationPeer(Tray.Check("永遠在最上面", true, asked.Add));
+        Assert.IsEmpty(asked); // 一開始打的勾不算有人切換
+        ((IToggleProvider)row).Toggle(); // 螢幕報讀程式的切換不算點擊
+        CollectionAssert.AreEqual(new[] { false }, asked);
+        ((IToggleProvider)row).Toggle(); // 選單還開著，再切換一次要能切回來
+        CollectionAssert.AreEqual(new[] { false, true }, asked);
+        ((IInvokeProvider)row).Invoke(); // 跟點一下一樣
+        CollectionAssert.AreEqual(new[] { false, true, false }, asked);
+    }
+
+    [STATestMethod]
+    [DataRow("Bash")]
+    [DataRow("mcp__3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815__trash_file")] // 代號開頭的，重點在最後面
+    [DataRow("mcp__a-connector-with-a-very-long-name-that-goes-on-and-on-until-it-reaches-the-limit__delete_everything_in_the_shared_folder_1234567")]
+    public void A_permission_question_names_the_whole_tool_and_keeps_its_buttons_in_reach(string tool)
+    {
+        const double wide = 300, tall = 520; // 對話框裡面的寬度；小螢幕也放得下的高度
+        var view = (FrameworkElement)AskView.Build(new(1, "permission", tool, string.Join('\n', Enumerable.Repeat("一行指令", 60)), [], "一個標題", "my-project", string.Join('\n', Enumerable.Repeat("一行說明", 60))));
+        var window = new Window { Content = new Border { Child = view, Width = wide }, Left = -4000, SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false };
+        window.Show();
+        try
+        {
+            var title = All<TextBlock>(view).Single(t => t.Text.Contains(tool));
+            var line = Kit.Head(title.Text);
+            line.Measure(new(double.PositiveInfinity, double.PositiveInfinity)); // 整個名稱排成一行要多寬
+            Assert.IsGreaterThanOrEqualTo(line.DesiredSize.Width, title.ActualWidth * Math.Round(title.ActualHeight / line.DesiredSize.Height));
+            foreach (var button in All<Button>(view))
+            {
+                var place = button.TransformToAncestor(view).TransformBounds(new(button.RenderSize));
+                Assert.IsTrue(place.Left >= 0 && place.Right <= wide && place.Bottom <= Math.Min(view.ActualHeight, tall), $"{button.Content} 在 {place}");
+            }
+            Assert.IsGreaterThanOrEqualTo(3, All<Button>(view).Count()); // 收起來、拒絕、允許
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [STATestMethod]
+    public void What_a_command_does_is_never_mixed_up_with_what_it_says_it_does()
+    {
+        const string command = "ls\n\n說明：只是列出來";
+        var view = (FrameworkElement)AskView.Build(new(1, "permission", "Bash", command, [], "", "", "看一下"));
+        view.Measure(new(300, double.PositiveInfinity));
+        view.Arrange(new(view.DesiredSize));
+        Assert.AreEqual(command, All<TextBox>(view).First().Text); // 會執行的自己一格
+        Assert.HasCount(1, All<TextBlock>(view).Where(t => t.Text == "說明：看一下"));
+    }
+
+    [TestMethod]
+    public void Only_web_pages_claude_and_the_licenses_are_opened()
+    {
+        foreach (var address in new[] { "https://github.com/login/device", "claude://claude.ai/epitaxy/1", Ui.Licenses }) Assert.IsTrue(Ui.CanOpen(address), address);
+        foreach (var address in new[] { "", "github.com", "http://example.com", "ms-settings:", "file:///C:/x.exe", @"C:\x.exe", @"\\server\x.exe", "licenses.txt", Ui.Licenses + ".exe" })
+            Assert.IsFalse(Ui.CanOpen(address), address);
+    }
+
+    [TestMethod]
+    public void An_address_that_is_not_opened_says_so()
+    {
+        Ui.Browse(Path.Combine(AppContext.BaseDirectory, "沒有這個檔案.exe"));
+        Assert.AreEqual("這個網址不對，沒有打開。", Service.Toast);
+    }
+
+    private static IEnumerable<T> All<T>(DependencyObject from) where T : DependencyObject =>
+        Enumerable.Range(0, System.Windows.Media.VisualTreeHelper.GetChildrenCount(from)).Select(index => System.Windows.Media.VisualTreeHelper.GetChild(from, index))
+            .SelectMany(child => All<T>(child).Prepend(child).OfType<T>()).Distinct();
+
     private static ContextMenu? Find(DependencyObject? from)
     {
         if (from is null or ContextMenu) return from as ContextMenu;

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from conftest import make_link, posix_shell
 
-from assistant_arthur import backup, dashboard, features, full_restore, github, install, skills, state, voices
+from assistant_arthur import arthurctl, backup, dashboard, features, full_restore, github, install, skills, state, voices
 from assistant_arthur.modeling import characters, vault
 
 HERE = state.platform_name()  # mac 或 windows
@@ -136,6 +136,11 @@ def test_a_new_user_gets_one_private_repo_that_holds_everything(hub, tmp_path, m
     assert {p for p in Path.home().rglob("*") if p.is_file()} == before  # 只是列出來，不能寫入
     assert shown["characters"] == ["金髮"] and shown["settings"] and not shown["changed"]
     assert {"mine", "demo", "全域 CLAUDE.md", "Claude Code 的全域設定"} <= {item["name"] for item in shown["new"]}
+    places = {item["name"]: item["place"] for item in shown["new"]}
+    assert places["mine"] == "~/.claude/skills/mine" and places["全域 CLAUDE.md"] == "~/.claude/CLAUDE.md"
+    assert places["demo"].startswith("~/.claude/projects/") and all(places.values()) and shown["place"]
+    # 助教阿蛇自己的 hook 會換成現在這一份的，不用列
+    assert [line for item in shown["new"] for line in item["runs"]] == ["python3 ~/.claude/hooks/guard.py"]
     result = full_restore.run(True, [])
     claude = Path.home() / ".claude"
     assert (claude / "CLAUDE.md").read_text(encoding="utf-8") == "# 我的規則\n"
@@ -152,6 +157,33 @@ def test_a_new_user_gets_one_private_repo_that_holds_everything(hub, tmp_path, m
     assert not again["new"] and not again["changed"] and not again["characters"]
 
 
+def test_choosing_a_place_from_the_command_line_turns_the_backup_on(hub, tmp_path, monkeypatch, capsys):
+    """跟桌面 App 一樣：新建 repo 的連每天中午的也打開；repo 本來就在的，每天中午的由使用者自己決定。"""
+    for name, created in (("home", True), ("another", False)):
+        if not created:
+            move(tmp_path, monkeypatch, name)
+        features.set_enabled("backup", False)
+        assert backup.main(["place"]) == 0
+        said = capsys.readouterr().out
+        assert features.enabled("backup") and features.enabled("global_backup") is created
+        assert ("「備份」和「全域備份」已經打開" in said) is created and ("/arthur on 全域備份" in said) is not created
+        assert "/arthur off 備份" in said and "tester" in said
+        for name in ("備份", "全域備份"):  # 安裝說明的下一步照樣做得完
+            assert arthurctl.main(["on", name]) == 0
+        assert features.enabled("global_backup")
+        capsys.readouterr()
+
+
+def test_a_place_that_could_not_be_chosen_turns_nothing_on(hub, monkeypatch, capsys):
+    def failed():
+        raise github.GitHubError("還沒登入 GitHub。")
+
+    monkeypatch.setattr(github, "connect", failed)
+    features.set_enabled("backup", False)
+    assert backup.main(["place"]) == 1 and "還沒登入 GitHub。" in capsys.readouterr().out
+    assert not features.enabled("backup") and not features.enabled("global_backup")
+
+
 def test_what_is_already_here_stays_unless_it_was_ticked(hub):
     used_computer()
     github.connect()
@@ -161,7 +193,7 @@ def test_what_is_already_here_stays_unless_it_was_ticked(hub):
     os.utime(claude / "CLAUDE.md", (time.time() + 60, time.time() + 60))
     (claude / "skills" / "mine" / "run.sh").unlink()
     shown = full_restore.preview()
-    assert [(item["key"], item["newer"]) for item in shown["changed"]] == [("claude-md", True)]
+    assert [(item["key"], item["newer"], item["place"], item["runs"]) for item in shown["changed"]] == [("claude-md", True, "~/.claude/CLAUDE.md", [])]
     assert [item["name"] for item in shown["new"]] == ["mine"]
     full_restore.run(False, [])
     assert (claude / "CLAUDE.md").read_text(encoding="utf-8") == "# 備份之後又改過\n" and (claude / "skills" / "mine" / "run.sh").exists()
@@ -169,6 +201,90 @@ def test_what_is_already_here_stays_unless_it_was_ticked(hub):
     assert (claude / "CLAUDE.md").read_text(encoding="utf-8") == "# 我的規則\n"
     kept = list((state.state_dir() / "before-restore").rglob("CLAUDE.md"))
     assert [p.read_text(encoding="utf-8") for p in kept] == ["# 備份之後又改過\n"]
+
+
+def test_commands_that_would_run_by_themselves_are_shown_first(hub):
+    used_computer()
+    place, home = Path.home() / ".claude" / "settings.json", Path.home().as_posix()
+    settings = json.loads(place.read_text(encoding="utf-8"))
+    guard = settings["hooks"]["PreToolUse"][0]["hooks"][0]
+    hidden = {"type": "command", "command": f"python3 {home}/a.py\u200b 1\ufe0f\u20e3 檔\ufe0f", "timeout": 5}
+    asked = {"type": "http", "url": "http://localhost:8080/hook"}
+    settings["hooks"]["PreToolUse"][0]["hooks"] += [hidden, asked, hidden]
+    settings["hooks"]["PreToolUse"].append({"hooks": None})  # 有一個看不懂，其他的還是要列
+    settings["hooks"]["PostToolUse"] = [{"matcher": "Bash", "hooks": [guard]}]
+    write(place, json.dumps(settings, ensure_ascii=False))
+    github.connect()
+    back_up()
+
+    def runs():
+        return [(item["key"], item["runs"]) for item in full_restore.preview()["changed"]]
+
+    # 這台一模一樣的不用列；看不見的字元要標出來；不只是一行指令的，整份列出來
+    here = {"hooks": {"PreToolUse": [{"hooks": [guard]}], "PostToolUse": [{"matcher": "Bash", "hooks": [guard]}]}}
+    write(place, json.dumps(here))
+    whole = json.dumps(asked)
+    assert runs() == [("settings", [f"python3 {home}/a.py〔U+200B〕 1\ufe0f\u20e3 檔〔U+FE0F〕", whole])]
+    here["hooks"]["PostToolUse"][0]["matcher"] = "Write"  # 指令相同，但變成在別的時候執行
+    write(place, json.dumps(here))
+    assert runs()[0][1][-1] == guard["command"]
+    write(place, "壞掉的設定")
+    assert guard["command"] in runs()[0][1]
+    full_restore.run(False, ["settings"])
+    assert hidden in json.loads(place.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"]  # 記號只給人看，放回去的是原本的
+
+
+def test_nothing_else_touches_the_backup_while_it_is_being_listed(hub, monkeypatch):
+    """指令是從備份的工作區讀出來的，讀完之前不能讓另一個備份開始重建它。"""
+    used_computer()
+    github.connect()
+    back_up()
+    (Path.home() / ".claude" / "settings.json").unlink()
+    runs, held = full_restore._runs, []
+
+    def listing(*files):
+        try:
+            with state.FileLock("backup.lock", wait=0):
+                held.append(False)
+        except TimeoutError:
+            held.append(True)
+        return runs(*files)
+
+    monkeypatch.setattr(full_restore, "_runs", listing)
+    assert full_restore.preview()["new"] and held == [True]
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_settings_that_are_hard_to_read_do_not_stop_the_rest(hub, tmp_path, monkeypatch, broken):
+    """開頭有 BOM 的（Windows 的編輯器常常會加）一樣要列出指令、放得回去；真的看不懂的只少那一個，其他的照樣拿回來。"""
+    used_computer()
+    place, guard = Path.home() / ".claude" / "settings.json", "python3 ~/.claude/hooks/guard.py"
+    text = place.read_text(encoding="utf-8")
+    write(place, "\ufeff" + (text + "}" if broken else text))
+    github.connect()
+    back_up()
+    write(place, "\ufeff" + text.replace("繁體中文", "English"))
+    assert [item["runs"] for item in full_restore.preview()["changed"]] == ([] if broken else [[]])  # 這台已經有的指令不用列
+
+    move(tmp_path, monkeypatch, "new")
+    github.connect()
+    listed = {item["key"]: item["runs"] for item in full_restore.preview()["new"]}
+    assert listed.get("settings") == (None if broken else [guard]) and "skill:mine" in listed
+    result = full_restore.run(False, [])
+    claude = Path.home() / ".claude"
+    assert (claude / "skills" / "mine" / "run.sh").exists() and (characters.folder("gold") / "character.p2lrt").exists()
+    if broken:
+        assert "1 個沒有放回來：Claude Code 的全域設定（內容看不懂）" in result and "全域設定、" not in result
+    else:
+        assert json.loads((claude / "settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == guard
+
+
+def test_characters_that_cannot_be_seen_are_pointed_out():
+    """跟桌面 App 權限詢問的規則一樣。"""
+    for text, shown in (("echo a\u200bb\u202e c\r\n\td\u3000e", "echo a〔U+200B〕b〔U+202E〕 c\r\n\td\u3000e"),
+                        ("rm\ufe0f 1\ufe0f\u20e3 \u2714\ufe0e \U0001f575\ufe0f 檔\ufe0f", "rm〔U+FE0F〕 1\ufe0f\u20e3 \u2714\ufe0e \U0001f575\ufe0f 檔〔U+FE0F〕"),
+                        ("a\x1b\x7f\U000e0041\ufeff", "a〔U+001B〕〔U+007F〕〔U+E0041〕〔U+FEFF〕"), ("\ud800", "〔U+D800〕")):
+        assert full_restore._seen(text) == shown
 
 
 def test_the_way_a_path_is_written_is_not_a_change(hub, capsys):
@@ -215,8 +331,47 @@ def test_links_are_never_followed_out_of_the_skills_folder(hub, tmp_path):
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     make_link(folder, elsewhere)
-    full_restore.run(False, [])
-    assert not list(elsewhere.iterdir())
+    result = full_restore.run(False, [])
+    assert not list(elsewhere.iterdir()) and "skill:mine 的 SKILL.md（這台的是連結）" in result
+
+
+def test_a_read_only_file_does_not_stop_the_others(hub):
+    used_computer()
+    github.connect()
+    back_up()
+    rules, script = Path.home() / ".claude" / "CLAUDE.md", Path.home() / ".claude" / "skills" / "mine" / "run.sh"
+    write(rules, "# 備份之後又改過\n")
+    rules.chmod(0o444)
+    script.unlink()
+    result = full_restore.run(False, ["claude-md"])
+    assert rules.read_text(encoding="utf-8") == "# 備份之後又改過\n" and not list((state.state_dir() / "before-restore").rglob("CLAUDE.md"))
+    assert script.exists() and f"的 CLAUDE.md（{backup.UNWRITABLE}）" in result
+    rules.chmod(0o644)
+
+
+def test_a_changed_backup_cannot_choose_where_files_go(hub, tmp_path, monkeypatch):
+    """備份清單上寫的位置只給人看：位置由項目名稱決定，不對的不放，而且要說。"""
+    used_computer()
+    github.connect()
+    back_up()
+    work = tmp_path / "work"
+    git("clone", "-q", hub / f"{github.NAME}.git", work)
+    folder = work / "global_backup" / HERE
+    manifest = json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))
+    skill = next(entry for entry in manifest["items"] if entry["key"] == "skill:mine")
+    skill["source"] = "~/Startup"
+    skill["files"].append("../../../Startup/run.sh")
+    manifest["items"].append(skill | {"key": "startup", "files": ["run.sh"]})
+    write(folder / "MANIFEST.json", json.dumps(manifest))
+    git("-C", work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "改過")
+    git("-C", work, "push", "-q")
+
+    move(tmp_path, monkeypatch, "new")
+    github.connect()
+    assert "mine" in {item["name"] for item in full_restore.preview()["new"]}
+    result = full_restore.run(False, [])
+    assert (Path.home() / ".claude" / "skills" / "mine" / "run.sh").exists() and not (Path.home() / "Startup").exists()
+    assert "2 個沒有放回來" in result and "startup（位置不對）" in result
 
 
 @pytest.mark.parametrize("public", [False, True])
@@ -261,6 +416,17 @@ def test_a_repo_made_public_later_gets_nothing(hub):
         assert heads() == before
         mark.unlink()
     assert "推上 GitHub" in backup.run()
+
+
+def test_signing_and_hooks_the_user_set_up_do_not_stop_the_backup(hub, tmp_path):
+    used_computer()
+    hook = write(tmp_path / "hooks" / "pre-commit", "#!/bin/sh\nexit 1\n")
+    hook.chmod(0o755)
+    with open(Path.home() / ".gitconfig", "a", encoding="utf-8") as config:
+        config.write(f"[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = no-such-program\n[core]\n\thooksPath = {hook.parent.as_posix()}\n")
+    github.connect()
+    back_up()
+    assert vault.status()["pending"] == []
 
 
 def test_only_github_addresses_can_be_checked():

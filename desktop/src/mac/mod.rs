@@ -2,25 +2,27 @@
 
 mod audio;
 mod claude;
+mod log;
 mod login;
 mod render;
 mod ui;
 
-use crate::chat::{Answer, Chat};
+use crate::chat::{Answer, Chat, NEW};
 use crate::control::{self, Command};
 use crate::face::Faces;
-use crate::library::{self, Conversation, Own};
+use crate::library::{self, Conversation, Held, Own};
 use crate::protocol::{AvatarInfo, Status};
-use crate::store::{self, Avatar, Settings};
+use crate::store::{self, Avatar, Loading, Settings};
 use block2::RcBlock;
+use log::log;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu,
-    NSMenuDelegate, NSMenuItem, NSNormalWindowLevel, NSPanel, NSScreen, NSStatusBar, NSStatusItem, NSStatusWindowLevel, NSView, NSWindow,
-    NSWindowCollectionBehavior, NSWindowDidChangeOcclusionStateNotification, NSWindowDidMoveNotification, NSWindowOcclusionState,
-    NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationWillTerminateNotification, NSBackingStoreType, NSColor, NSControlStateValueOff,
+    NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSNormalWindowLevel, NSPanel, NSScreen, NSStatusBar, NSStatusItem,
+    NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDidChangeOcclusionStateNotification, NSWindowDidMoveNotification,
+    NSWindowOcclusionState, NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::MTLPixelFormat;
@@ -29,8 +31,9 @@ use render::{Message, Notice, Surface};
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -39,13 +42,15 @@ const PIXELS_PER_POINT: f64 = 2.0;
 const HEIGHT_RATIO: f64 = 1.32;
 const EDGE: f64 = 20.0;
 const CAPTION: f64 = 40.0;
-/// 背景裡的對話閒置這麼久就放掉，下次說話再叫醒。
-const HOLD: Duration = Duration::from_secs(600);
 const ICON: &[u8] = include_bytes!("../../assets/menubar.png");
+/// 拖動人物時，停下來這麼久才存位置。
+const SETTLED: Duration = Duration::from_millis(500);
 
 struct State {
     folder: PathBuf,
     settings: Settings,
+    /// 人物最後一次移動的時間；位置還沒存的時候才有。
+    moved: Option<Instant>,
     avatars: Vec<Avatar>,
     render: Sender<Message>,
     /// 螢幕鎖定、被完全擋住時系統會通知，這時不用畫。
@@ -53,8 +58,15 @@ struct State {
     error: Option<String>,
     chat: Chat,
     library: Vec<Conversation>,
-    /// 由這個 App 在背景開著的對話，以及從什麼時候開始沒事做。
-    held: HashMap<String, Option<Instant>>,
+    held: Held,
+    loading: Loading,
+}
+
+impl State {
+    /// 使用中的角色。沒有載入的不算，才有得選。
+    fn current(&self) -> &str {
+        if self.loading.stuck() == Some(self.settings.avatar.as_str()) { "" } else { &self.settings.avatar }
+    }
 }
 
 /// 使用者在介面上做的事。
@@ -62,8 +74,10 @@ struct State {
 #[serde(tag = "do", rename_all = "snake_case")]
 enum Action {
     Say { session: String, text: String },
-    /// 還在排隊的不送了。
+    /// 還在排隊的、不確定有沒有送到的，不送了。
     Cancel { id: u64 },
+    /// 不確定有沒有送到的，再送一次。
+    Again { id: u64 },
     /// 送不進去的再試一次。
     Retry { session: String },
     /// 開一個新對話。
@@ -82,6 +96,8 @@ enum Action {
     Face { name: String },
     /// 角色資料夾變了，重新讀。
     Reload,
+    /// 介面遇到的問題，寫進紀錄檔。
+    Log { text: String },
     Quit,
 }
 
@@ -142,7 +158,7 @@ define_class!(
 
         #[unsafe(method(quit:))]
         fn quit(&self, _sender: Option<&AnyObject>) {
-            NSApplication::sharedApplication(self.mtm()).terminate(None);
+            self.end();
         }
     }
 );
@@ -172,14 +188,45 @@ impl Controller {
     }
 
     fn change(&self, change: impl FnOnce(&mut Settings)) {
-        {
-            let mut state = self.ivars().state.borrow_mut();
-            change(&mut state.settings);
-            if let Err(error) = state.settings.save(&state.folder) {
-                eprintln!("設定存不起來：{error}");
-            }
-        }
+        change(&mut self.ivars().state.borrow_mut().settings);
+        self.save();
         self.show_state();
+    }
+
+    fn save(&self) {
+        let mut state = self.ivars().state.borrow_mut();
+        state.moved = None;
+        if let Err(error) = state.settings.save(&state.folder) {
+            log(format!("設定存不起來：{error}"));
+        }
+    }
+
+    /// 人物移動了。拖動時會一直來，所以先記著，停下來才存。
+    fn moved(&self) {
+        let origin = self.ivars().panel.frame().origin;
+        let waiting = {
+            let mut state = self.ivars().state.borrow_mut();
+            state.settings.position = Some([origin.x, origin.y]);
+            state.moved.replace(Instant::now()).is_some()
+        };
+        if !waiting {
+            save_when_settled();
+        }
+    }
+
+    /// 結束。念到一半和剛念完的，都要等「播完了」送出去：對方沒收到的話，會用系統的聲音把同一段從頭再念一次。正忙著載入角色時不會一直等。
+    fn end(&self) {
+        if self.ivars().state.borrow().moved.is_some() {
+            self.save();
+        }
+        let (told, stopped) = channel();
+        self.send(Message::End(told));
+        thread::spawn(move || {
+            if stopped.recv_timeout(Duration::from_secs(1)).is_ok() {
+                thread::sleep(Duration::from_millis(200)); // 通道把回覆寫出去的時間
+            }
+            on_main(|controller| NSApplication::sharedApplication(controller.mtm()).terminate(None));
+        });
     }
 
     /// 把目前的狀態交給介面。
@@ -193,7 +240,7 @@ impl Controller {
                 .map(|avatar| json!({"id": avatar.id, "name": avatar.name, "faces": Faces::new(&avatar.profile).all_names()}))
                 .collect();
             json!({"state": {
-                "avatars": avatars, "avatar": state.settings.avatar, "visible": state.settings.visible, "on_top": state.settings.on_top,
+                "avatars": avatars, "avatar": state.current(), "visible": state.settings.visible, "on_top": state.settings.on_top,
                 "login": login::enabled(), "version": env!("CARGO_PKG_VERSION"), "error": state.error, "sessions": sessions, "asks": asks,
                 "connected": plugin_installed(), "queue": state.chat.queue(),
             }})
@@ -202,7 +249,7 @@ impl Controller {
     }
 
     fn fail(&self, error: String) {
-        eprintln!("{error}");
+        log(&error);
         self.ivars().state.borrow_mut().error = Some(error);
         self.show_state();
     }
@@ -225,7 +272,7 @@ impl Controller {
             if now != before
                 && let Err(error) = store::save_queue(&state.folder, &now)
             {
-                eprintln!("排隊的話存不起來：{error}");
+                log(format!("排隊的話存不起來：{error}"));
             }
             (result, state.chat.busy())
         };
@@ -236,33 +283,43 @@ impl Controller {
 
     /// 有話要送、對話卻沒在執行：叫醒它。正在 Claude 裡開著的不能叫，等它接上。
     fn flush(&self) {
-        let running = library::running(&library::home());
-        for session in self.ivars().state.borrow().chat.unreachable() {
+        let waiting = self.ivars().state.borrow().chat.unreachable();
+        if waiting.is_empty() {
+            return;
+        }
+        let running = running();
+        for session in waiting {
             let Some(conversation) = self.conversation(&session) else { continue };
-            if running.iter().any(|(id, _)| *id == session) {
+            if running.contains(&session) {
                 continue;
             }
-            on_main(move |controller| controller.wake(conversation));
+            let known = self.known(running.clone());
+            on_main(move |controller| controller.wake(conversation, known));
         }
     }
 
-    fn wake(&self, conversation: Conversation) {
+    /// 現在已經有的對話：清單上的，加上正在執行、不一定在清單上的。
+    fn known(&self, mut running: HashSet<String>) -> HashSet<String> {
+        running.extend(self.ivars().state.borrow().library.iter().map(|conversation| conversation.id.clone()));
+        running
+    }
+
+    fn wake(&self, conversation: Conversation, known: HashSet<String>) {
         let Some(text) = self.chat(|chat| {
             let text = chat.take(&conversation.id)?;
-            chat.starting(&text, &conversation.title, &conversation.cwd);
+            chat.starting(&conversation.id, &text, &conversation.title, &conversation.cwd, known);
             Some(text)
         }) else {
             return;
         };
         thread::spawn(move || {
-            if let Err(error) = claude::wake(&conversation, &text) {
-                on_main(move |controller| {
-                    controller.chat(|chat| {
-                        chat.could_not_start(&text);
-                        chat.put_back(&conversation.id, &error);
-                    });
+            let result = claude::wake(&conversation, &text);
+            on_main(move |controller| {
+                controller.chat(|chat| match result {
+                    Ok(()) => chat.launched(&conversation.id),
+                    Err(error) => chat.could_not_start(&conversation.id, &error),
                 });
-            }
+            });
         });
     }
 
@@ -273,14 +330,15 @@ impl Controller {
                 self.flush();
             }
             Action::Cancel { id } => self.chat(|chat| chat.cancel(id)),
+            Action::Again { id } => {
+                self.chat(|chat| chat.again(id));
+                self.flush();
+            }
             Action::Retry { session } => {
                 self.chat(|chat| chat.retry(&session));
                 self.flush();
             }
-            Action::Start { folder, text } => {
-                self.chat(|chat| chat.starting(&text, &claude::name(&text), &folder));
-                self.begin(text, move |text| claude::start(&folder, text));
-            }
+            Action::Start { folder, text } => self.start(folder, text),
             Action::Browse => {
                 self.show_state();
                 browse();
@@ -294,7 +352,8 @@ impl Controller {
             Action::Login { on } => self.set_login(on),
             Action::Face { name } => self.send(Message::TryFace(name)),
             Action::Reload => self.reload(),
-            Action::Quit => NSApplication::sharedApplication(self.mtm()).terminate(None),
+            Action::Log { text } => log(text),
+            Action::Quit => self.end(),
         }
     }
 
@@ -302,80 +361,105 @@ impl Controller {
         self.ivars().state.borrow().library.iter().find(|conversation| conversation.id == id).cloned()
     }
 
-    /// 在背景送出第一句話；送不出去就告訴使用者，並把那句話還給他。
-    fn begin(&self, text: String, work: impl FnOnce(&str) -> Result<(), String> + Send + 'static) {
+    /// 開一個新對話；送不出去就告訴使用者，並把那句話還給他。
+    fn start(&self, folder: PathBuf, text: String) {
+        let known = self.known(running());
+        let session = self.chat(|chat| chat.start(&text, &claude::name(&text), &folder, known));
         thread::spawn(move || {
-            if let Err(error) = work(&text) {
-                on_main(move |controller| {
-                    controller.chat(|chat| chat.could_not_start(&text));
-                    ui::update(&json!({"note": error, "unsent": text}));
-                });
-            }
+            let result = claude::start(&folder, &text);
+            on_main(move |controller| match result {
+                Ok(()) => controller.chat(|chat| chat.launched(&session)),
+                Err(error) => {
+                    controller.chat(|chat| chat.could_not_start(&session, &error));
+                    controller.give_back(&session, &error);
+                }
+            });
         });
+    }
+
+    /// 新對話沒有開成。輸入框放不回去的，那句話就留在排隊裡，在選分類的那一頁看得到。
+    fn give_back(&self, session: &str, reason: &str) {
+        ui::update(&json!({"note": reason}));
+        let first = self.ivars().state.borrow().chat.queue().iter().find(|item| item.session == session).map(|item| item.text.clone());
+        if let Some(text) = first {
+            ui::update(&json!({"unsent": text}));
+        }
     }
 
     /// 從 App 開始的對話真的動起來了。
     fn began(&self) {
         let Some(started) = self.chat(Chat::take_started) else { return };
+        self.hold(|held, _| held.add(&started.id));
         {
-            let mut state = self.ivars().state.borrow_mut();
-            state.held.insert(started.id.clone(), None);
+            let state = self.ivars().state.borrow();
             if !state.library.iter().any(|conversation| conversation.id == started.id) {
                 let used = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
                 let own = Own { id: started.id.clone(), title: started.title, folder: started.folder, used };
                 if let Err(error) = library::remember(&state.folder, own) {
-                    eprintln!("記不下這個對話：{error}");
+                    log(format!("記不下這個對話：{error}"));
                 }
             }
         }
-        ui::update(&json!({"started": started.id}));
+        if started.first.is_some() {
+            ui::update(&json!({"started": started.id}));
+        }
         browse();
     }
 
-    /// 放掉不需要再佔著的背景對話：閒置太久，或使用者已經在 Claude 裡打開同一個。
+    /// 名單有變就存起來，重開之後才記得要放手。
+    fn hold<T>(&self, work: impl FnOnce(&mut Held, &Chat) -> T) -> T {
+        let mut state = self.ivars().state.borrow_mut();
+        let State { folder, chat, held, .. } = &mut *state;
+        let before = held.ids();
+        let result = work(held, chat);
+        let now = held.ids();
+        if now != before
+            && let Err(error) = store::save_held(folder, &now)
+        {
+            log(format!("背景的對話記不下來：{error}"));
+        }
+        result
+    }
+
+    /// 整理：送到一陣子的不再顯示，太久沒回報的讓使用者決定，不需要再佔著的背景對話就放手。
     fn tidy(&self) {
         if self.ivars().state.borrow_mut().chat.forget_delivered() {
             self.show_state();
         }
+        let late = self.ivars().state.borrow().chat.late();
+        for session in late {
+            self.chat(|chat| chat.give_up(&session));
+            if session.starts_with(NEW) {
+                self.give_back(&session, "新對話等了一陣子還沒有開始，不確定剛才那句話有沒有送到。要不要再送一次，由你決定。");
+            } else {
+                self.hold(|held, _| held.add(&session)); // 沒認出來，但背景那一個可能真的開了，一樣要記得放手
+            }
+        }
         self.flush();
-        let mut state = self.ivars().state.borrow_mut();
-        if state.held.is_empty() {
+        let holding = !self.ivars().state.borrow().held.ids().is_empty();
+        if !holding {
             return;
         }
         let running = library::running(&library::home());
-        let State { held, chat, .. } = &mut *state;
-        held.retain(|id, idle| {
-            if !running.iter().any(|(other, _)| other == id) {
-                return false; // 已經自己結束了
-            }
-            if chat.status(id).is_some_and(|status| status != "idle") {
-                *idle = None;
-                return true;
-            }
-            let since = *idle.get_or_insert_with(Instant::now);
-            let elsewhere = running.iter().any(|(other, desktop)| other == id && *desktop);
-            if elsewhere || since.elapsed() > HOLD {
-                let id = id.clone();
-                thread::spawn(move || {
-                    claude::release(&id);
-                    browse();
-                });
-                return false;
-            }
-            true
-        });
+        for id in self.hold(|held, chat| held.done(&running, |id| chat.working(id), Instant::now())) {
+            thread::spawn(move || {
+                claude::release(&id);
+                browse();
+            });
+        }
     }
 
     fn reveal(&self, id: &str) {
         let Some(conversation) = self.conversation(id) else { return };
-        let held = {
-            let mut state = self.ivars().state.borrow_mut();
-            if state.held.contains_key(id) && state.chat.status(id).is_some_and(|status| status != "idle") {
-                drop(state);
-                return ui::update(&json!({"note": "Claude 還在忙，等它說完再打開。"}));
-            }
-            state.held.remove(id).is_some()
+        let busy = {
+            let state = self.ivars().state.borrow();
+            state.held.has(id) && state.chat.working(id)
         };
+        if busy {
+            return ui::update(&json!({"note": "Claude 還在忙，等它說完再打開。"}));
+        }
+        let running = library::running(&library::home());
+        let held = self.hold(|held, _| held.remove(id, &running));
         thread::spawn(move || {
             if held {
                 claude::release(&conversation.id); // 先放手，再交給 Claude
@@ -416,8 +500,38 @@ impl Controller {
         let avatar = self.ivars().state.borrow().avatars.iter().find(|avatar| avatar.id == id).cloned();
         if let Some(avatar) = avatar {
             self.ivars().state.borrow_mut().error = None;
+            let id = avatar.id.clone();
+            self.mark(|loading| loading.begin(&id));
             self.change(|settings| settings.avatar = avatar.id.clone());
             self.send(Message::Load(Box::new(avatar)));
+            // 照順序做的：輪到它，前面的就載入完了，成功或失敗都算
+            self.send(Message::Report(Box::new(move |_| on_main(move |controller| controller.mark(|loading| loading.done(&id))))));
+        }
+    }
+
+    /// 不是使用者選的，是 App 自己要載入：上次載入到一半就不見了的先不載入。
+    fn wear(&self, id: &str) {
+        let told = {
+            let state = self.ivars().state.borrow();
+            let stuck = state.avatars.iter().find(|avatar| avatar.id == id && state.loading.stuck() == Some(id));
+            stuck.map(|avatar| Loading::told(&avatar.name))
+        };
+        match told {
+            Some(told) => self.fail(told),
+            None => self.set_avatar(id),
+        }
+    }
+
+    /// 正在載入哪一個有變就存起來，載入到一半 App 不見了，下次打開才知道。
+    fn mark(&self, work: impl FnOnce(&mut Loading)) {
+        let mut state = self.ivars().state.borrow_mut();
+        let before = state.loading.id().map(String::from);
+        work(&mut state.loading);
+        let now = state.loading.id();
+        if now != before.as_deref()
+            && let Err(error) = store::save_loading(&state.folder, now)
+        {
+            log(format!("正在載入的角色記不下來：{error}"));
         }
     }
 
@@ -427,6 +541,9 @@ impl Controller {
             let mut state = self.ivars().state.borrow_mut();
             let fresh = store::avatars(&state.folder);
             let before = std::mem::replace(&mut state.avatars, fresh);
+            for problem in store::problems(&state.avatars, &before) {
+                log(problem);
+            }
             let wanted = state.settings.avatar.clone();
             let chosen = state.avatars.iter().find(|avatar| avatar.id == wanted).or_else(|| state.avatars.first()).cloned();
             let same = chosen.as_ref().is_some_and(|new| before.iter().any(|old| old.id == new.id && old.stamp == new.stamp && old.id == wanted));
@@ -439,7 +556,7 @@ impl Controller {
                 self.send(Message::Restyle(Box::new(avatar)));
                 self.show_state();
             }
-            Some(avatar) => self.set_avatar(&avatar.id),
+            Some(avatar) => self.wear(&avatar.id),
             None => self.show_state(),
         }
     }
@@ -451,7 +568,7 @@ impl Controller {
         self.ivars().state.borrow_mut().settings = settings.clone();
         self.ivars().panel.setFrameOrigin(placement(&settings, self.mtm()).origin);
         self.reload();
-        self.set_avatar(&settings.avatar); // 角色本來就在、只是沒在畫面上時，重新讀不會換過去
+        self.wear(&settings.avatar); // 角色本來就在、只是沒在畫面上時，重新讀不會換過去
         self.set_on_top(settings.on_top);
         self.set_visible(settings.visible);
         self.set_login(login);
@@ -484,7 +601,7 @@ impl Controller {
         } else {
             let submenu = NSMenu::new(mtm);
             for (index, avatar) in state.avatars.iter().enumerate() {
-                add(&submenu, &avatar.name, Some(sel!(chooseAvatar:)), avatar.id == state.settings.avatar, index as isize);
+                add(&submenu, &avatar.name, Some(sel!(chooseAvatar:)), avatar.id == state.current(), index as isize);
             }
             add(menu, "角色", None, false, 0).setSubmenu(Some(&submenu));
         }
@@ -523,7 +640,7 @@ impl Controller {
             Command::Reload => self.reload(),
             Command::Restored(login) => self.restored(login),
             Command::Window(window) => ui::update(&json!({"open": window})),
-            Command::Quit => NSApplication::sharedApplication(self.mtm()).terminate(None),
+            Command::Quit => self.end(),
             Command::Status(reply) => {
                 let (visible, on_top, (sessions, asks)) = {
                     let state = self.ivars().state.borrow();
@@ -548,16 +665,56 @@ impl Controller {
     }
 }
 
-/// 讀對話清單要開很多檔案，不放在主執行緒。
+/// 對話清單被要求重讀了幾次，還沒讀完的。
+static BROWSING: AtomicUsize = AtomicUsize::new(0);
+
+/// 讀對話清單要開很多檔案，不放在主執行緒。哪一條執行緒都能叫。同時只有一個在讀，不然舊的可能比新的晚讀完，蓋回去。
 fn browse() {
+    if BROWSING.fetch_add(1, Ordering::SeqCst) > 0 {
+        return; // 正在讀的那一個讀完會再讀一次
+    }
     thread::spawn(|| {
-        let all = library::read(&library::home(), &store::state_dir());
-        on_main(move |controller| {
-            ui::update(&json!({"library": all}));
-            controller.ivars().state.borrow_mut().library = all;
-            controller.flush();
+        catch_up(&BROWSING, || {
+            let (all, archived) = library::read(&library::home(), &store::state_dir());
+            on_main(move |controller| {
+                ui::update(&json!({"library": all}));
+                controller.ivars().state.borrow_mut().library = all;
+                controller.chat(|chat| chat.shelve(&archived));
+                controller.flush();
+            });
         });
     });
+}
+
+/// 做到沒有人再要求為止。做的途中又來的不管幾次，再做一次就夠。
+fn catch_up(asked: &AtomicUsize, mut work: impl FnMut()) {
+    loop {
+        let answering = asked.load(Ordering::SeqCst);
+        work();
+        if asked.fetch_sub(answering, Ordering::SeqCst) == answering {
+            return;
+        }
+    }
+}
+
+/// 等人物停下來，再存它的位置。
+fn save_when_settled() {
+    thread::spawn(|| {
+        thread::sleep(SETTLED);
+        on_main(|controller| {
+            let last = controller.ivars().state.borrow().moved;
+            match last {
+                Some(last) if last.elapsed() < SETTLED => save_when_settled(), // 還在動
+                Some(_) => controller.save(),
+                None => {} // 換了別的設定，一起存過了
+            }
+        });
+    });
+}
+
+/// 正在執行的對話，不管是誰開的。
+fn running() -> HashSet<String> {
+    library::running(&library::home()).into_iter().map(|(id, _)| id).collect()
 }
 
 /// 「跟人物對話」打開了沒：Claude Code 靠這個連結載入外掛。
@@ -612,10 +769,7 @@ fn watch_window(panel: &NSPanel) {
     let center = NSNotificationCenter::defaultCenter();
     let window: &NSWindow = panel;
     let moved = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
-        on_main(|controller| {
-            let origin = controller.ivars().panel.frame().origin;
-            controller.change(|settings| settings.position = Some([origin.x, origin.y]));
-        });
+        on_main(|controller| controller.moved());
     });
     let occlusion = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
         on_main(|controller| {
@@ -630,24 +784,43 @@ fn watch_window(panel: &NSPanel) {
     }
 }
 
+/// 正常結束，包括登出：載入到一半的不算出錯。馬上就要結束了，不能用 `on_main` 排到後面。
+fn watch_ending() {
+    let ending = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
+        let controller = CONTROLLER.with(|slot| slot.borrow().clone());
+        if let Some(controller) = controller {
+            controller.mark(Loading::end);
+        }
+    });
+    let center = NSNotificationCenter::defaultCenter();
+    unsafe {
+        center.addObserverForName_object_queue_usingBlock(Some(NSApplicationWillTerminateNotification), None, None, &ending);
+    }
+}
+
 pub fn run() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        usual(panic);
+        if let Some(place) = panic.location() {
+            log(format!("程式出錯：{place}")); // 不寫錯誤的內容，裡面可能有使用者說的話
+        }
+    }));
     let mtm = MainThreadMarker::new().expect("要從主執行緒啟動");
     let folder = store::state_dir();
     let app = NSApplication::sharedApplication(mtm);
     // 啟動時不能成為前景：直接用 Accessory 啟動會搶走正在打字的視窗，所以等啟動完成再換過去
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
 
-    if let Err(error) = control::listen(&folder, |command| on_main(move |controller| controller.handle(command))) {
-        if error.kind() == std::io::ErrorKind::AddrInUse {
-            eprintln!("已經在執行了。");
-            std::process::exit(0);
-        }
-        eprintln!("其他程式連不進來，不會說話：{error}");
+    let unheard = control::listen(&folder, |command| on_main(move |controller| controller.handle(command))).err();
+    if unheard.as_ref().is_some_and(|error| error.kind() == std::io::ErrorKind::AddrInUse) {
+        eprintln!("已經在執行了。");
+        std::process::exit(0);
     }
 
     let settings = Settings::load(&folder);
     let Some(metal) = render::device() else {
-        eprintln!("這台電腦沒有可用的 Metal 顯示晶片。");
+        log("這台電腦沒有可用的 Metal 顯示晶片。");
         std::process::exit(1);
     };
     let panel = make_panel(&settings, mtm);
@@ -689,7 +862,9 @@ pub fn run() {
     let status = NSStatusBar::systemStatusBar().statusItemWithLength(-2.0); // 跟選單列一樣高的正方形
     let mut chat = Chat::default();
     chat.restore(store::load_queue(&folder));
-    let state = State { folder, settings, avatars: Vec::new(), render, on_screen: true, error: None, chat, library: Vec::new(), held: HashMap::new() };
+    let held = Held::restore(store::load_held(&folder), Instant::now());
+    let loading = Loading::new(store::load_loading(&folder));
+    let state = State { folder, settings, moved: None, avatars: Vec::new(), render, on_screen: true, error: None, chat, library: Vec::new(), held, loading };
     let controller = Controller::new(mtm, Ivars { panel: panel.clone(), status, state: RefCell::new(state) });
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(true);
@@ -706,8 +881,12 @@ pub fn run() {
     CONTROLLER.with(|slot| *slot.borrow_mut() = Some(controller.clone()));
     ui::start(&stage);
     watch_window(&panel);
+    watch_ending();
     controller.reload();
     controller.show_state();
+    if let Some(error) = unheard {
+        controller.fail(format!("其他程式連不進來，不會說話：{error}")); // 等角色載入之後才放，載入時會清掉之前的錯誤
+    }
     browse();
     thread::spawn(|| {
         loop {
@@ -729,3 +908,21 @@ pub fn run() {
 struct SendDevice(Retained<ProtocolObject<dyn objc2_metal::MTLDevice>>);
 // Metal 的裝置物件可以跨執行緒使用
 unsafe impl Send for SendDevice {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn being_asked_again_while_working_means_doing_it_once_more() {
+        let asked = AtomicUsize::new(1);
+        let mut rounds = 0;
+        catch_up(&asked, || {
+            rounds += 1;
+            if rounds == 1 {
+                asked.fetch_add(3, Ordering::SeqCst); // 第一次還沒做完，又來了三次
+            }
+        });
+        assert_eq!((rounds, asked.load(Ordering::SeqCst)), (2, 0));
+    }
+}

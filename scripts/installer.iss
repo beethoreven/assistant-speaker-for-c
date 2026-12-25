@@ -49,6 +49,7 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseTraditional.isl"
 [Messages]
 zh.WizardSelectDir=要裝在哪裡？
 zh.SelectDirDesc=用預設的位置就可以，C 槽快滿再換到別的磁碟。
+zh.SelectDirBrowseLabel=多人共用的電腦請用預設位置，別人才改不到。
 zh.DiskSpaceMBLabel=需要 [mb] MB 的空間。
 zh.WizardReady=更新到 {#Version}
 zh.ReadyLabel1=開著的話會先關掉，更新完再打開。
@@ -63,7 +64,7 @@ zh.ExitSetupMessage=還沒裝好，現在要離開嗎？
 zh.WizardUninstalling=正在移除
 zh.UninstallStatusLabel=大約要半分鐘。
 zh.UninstalledAll=%1移除好了。
-zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定和紀錄會留在這台電腦上，之後重裝可以接著用。
+zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定和紀錄會留在這台電腦上，之後重裝可以接著用。%n%n用 GitHub 登入過的話，登入也會留著。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
 
 [InstallDelete]
 ; 整個換新，新版已經不用的檔案才不會留著。backend 要最後刪：Upgrading 每一行都重新判斷，要看 backend 裡的檔案
@@ -122,6 +123,7 @@ begin
   Result := Ours(ExpandConstant('{app}'));
 end;
 
+{ 建模工具 PSD2Live 也放在預設的位置裡，移除時會留著；不略過它，用過建模的人就裝不回去。 }
 function Occupied(Folder: String): Boolean;
 var
   Item: TFindRec;
@@ -130,7 +132,7 @@ begin
   if not FindFirst(AddBackslash(Folder) + '*', Item) then Exit;
   try
     repeat
-      Result := (Item.Name <> '.') and (Item.Name <> '..');
+      Result := (Item.Name <> '.') and (Item.Name <> '..') and (CompareText(Item.Name, 'psd2live') <> 0);
     until Result or not FindNext(Item);
   finally
     FindClose(Item);
@@ -260,7 +262,6 @@ begin
 
     SelectDirBitmapImage.Hide;
     SelectDirLabel.Hide;
-    SelectDirBrowseLabel.Hide;
     DirEdit.Font.Size := 10;
     DirEdit.SetBounds(0, ScaleY(18), ScaleX(Wide), DirEdit.Height);
     Browse := Pill(SelectDirPage, 'browse', '換位置', 84);
@@ -269,6 +270,8 @@ begin
     Line(DiskSpaceLabel, 0, 0);
     DiskSpaceLabel.Width := Browse.Left;
     DiskSpaceLabel.Top := Browse.Top + (Browse.Height - DiskSpaceLabel.Height) div 2;
+    Line(SelectDirBrowseLabel, 0, 0);
+    SelectDirBrowseLabel.Top := Browse.Top + Browse.Height + ScaleY(12);
 
     Line(ReadyLabel, 0, 0);
     ReadyMemo.Hide;

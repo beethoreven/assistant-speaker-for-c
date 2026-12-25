@@ -135,19 +135,28 @@ static class Setup
     public static void Open(Stage first)
     {
         if (Step is not (Stage.Working or Stage.Connecting or Stage.Restoring)) Turn(first);
-        if (window is null)
-        {
-            window = new();
-            window.Closed += (_, _) => window = null;
-            window.Show();
-        }
-        window.Activate();
+        Raise();
         if (first != Stage.Ask) return;
         Ui.Run(async () =>
         {
             Other = await Task.Run(Elsewhere);
             Ui.Refresh();
         });
+    }
+
+    /// <summary>打開視窗，或把它拿到最前面；做到哪一步、要說的話都不變。</summary>
+    private static void Raise()
+    {
+        if (window is null)
+        {
+            window = new();
+            window.Closed += (_, _) => window = null;
+            window.Show();
+        }
+#if DEBUG
+        if (Screenshots.Hidden(window)) return;
+#endif
+        window.Activate();
     }
 
     /// <summary>還沒選功能的先去選；都好了就關掉。</summary>
@@ -181,16 +190,10 @@ static class Setup
     public static Window Pretend(Stage stage, string said, string locked = "", Restorable? found = null)
     {
         (Lock, Found) = (locked, found);
-        if (window is null)
-        {
-            window = new();
-            Screenshots.Hidden(window);
-            window.Closed += (_, _) => window = null;
-            window.Show();
-        }
+        Raise();
         Other = @"D:\code\assistant-arthur";
         Turn(stage, said);
-        return window;
+        return window!;
     }
 #endif
 
@@ -219,23 +222,23 @@ static class Setup
         }
     }
 
-    /// <summary>執行一起裝的程式，回傳它說的話。</summary>
-    private static async Task<string> Run(string command)
+    /// <summary>執行一起裝的程式，回傳它說的話。測試時換成假的。</summary>
+    internal static Func<string, Task<string>> Run { get; set; } = async command =>
     {
         var done = await Command.Run(Python, ["-m", "assistant_arthur.app_setup", command], Program, new Dictionary<string, string> { ["PYTHONUTF8"] = "1" });
         return done.Code == 0 ? done.Out : throw new ServiceError(done.All);
-    }
+    };
 
     public static Task Install() => Install(false);
 
-    private static async Task Install(bool quietly)
+    internal static async Task Install(bool quietly)
     {
         Turn(Stage.Working);
         try
         {
-            fresh = await Run("fresh") == "yes"; // 要在安裝之前問，裝完就不是第一次了
+            fresh = await Run("fresh") == "yes" || fresh; // 要在安裝之前問，裝完就不是第一次了；沒裝成再試一次的，還是第一次
             await Run("install");
-            if (!await Answers()) throw new ServiceError("背景服務裝好了，但一直沒有回應。請重新開機再試一次。");
+            if (!await Answers()) throw new ServiceError($"背景服務裝好了，但一直連不上。{Service.Offline} 還是不行的話，重新開機再試一次。");
             await BackupPlace.Refresh();
             var chosen = BackupPlace.State?.Place is not null;
             Turn(chosen ? Stage.Ready : Stage.Place);
@@ -244,8 +247,8 @@ static class Setup
         }
         catch (Exception error)
         {
-            Fail(error.Message, Install);
-            if (quietly) Service.Say($"更新後重新設定失敗：{error.Message}");
+            Fail((quietly ? "更新後重新設定失敗：" : "") + error.Message, Install);
+            if (quietly) Raise(); // 自己開始做的，沒有人在看，要跳出來說
         }
     }
 
@@ -341,21 +344,31 @@ static class Setup
     /// <summary>從這台電腦移除：先拿掉掛在 Claude Code 和系統上的，資料照使用者選的處理，最後交給解除安裝程式。</summary>
     public static async Task Remove(bool dataToo)
     {
+        var uninstaller = Path.Combine(AppContext.BaseDirectory, "unins000.exe");
         try
         {
-            var uninstaller = Path.Combine(AppContext.BaseDirectory, "unins000.exe");
             if (!File.Exists(uninstaller)) throw new ServiceError("找不到解除安裝程式，請到 Windows 的「設定 → 應用程式」移除。");
             await Run("uninstall");
-            App.Quiet(true);
-            if (dataToo) FileSystem.DeleteDirectory(Store.Folder, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin);
-            Process.Start(new ProcessStartInfo(uninstaller, "/SILENT") { UseShellExecute = true })?.Dispose();
-            App.Quit();
         }
         catch (Exception error)
         {
-            App.Quiet(false);
             Service.Say($"移除失敗：{error.Message}");
+            return;
         }
+        App.Quiet();
+        if (dataToo) Discard(Store.Folder, () => FileSystem.DeleteDirectory(Store.Folder, UIOption.OnlyErrorDialogs, RecycleOption.SendToRecycleBin), Tell);
+        Discard("App 本身，到 Windows 的「設定 → 應用程式」移除", () => Process.Start(new ProcessStartInfo(uninstaller, "/SILENT") { UseShellExecute = true })?.Dispose(), Tell);
+        App.Quit();
+
+        // App 馬上就要結束，要用會停住等使用者按的視窗
+        static void Tell(string said) => MessageBox.Show(said, "移除助教阿蛇", MessageBoxButton.OK, MessageBoxImage.Warning);
+    }
+
+    /// <summary>已經從 Claude Code 拿掉之後，刪掉剩下的一樣東西。沒刪掉不算移除失敗，請使用者自己刪，後面的照樣做。</summary>
+    internal static void Discard(string what, Action delete, Action<string> tell)
+    {
+        try { delete(); }
+        catch (Exception error) { tell($"已經從 Claude Code 拿掉了，但是下面的沒刪掉，請自己刪：\n\n{what}\n（{error.Message}）"); }
     }
 }
 
@@ -368,6 +381,9 @@ sealed class SetupWindow : Window
         (Width, Height, ResizeMode, Topmost) = (560, 520, ResizeMode.NoResize, true);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Dashboard.Dress(this, 40);
+#if DEBUG
+        Screenshots.Hidden(this);
+#endif
         var body = new DockPanel();
         var head = Kit.Row(12, new Orb { Width = 38, Height = 38 }, Kit.Text("設定助教阿蛇", 22, true)).Space(0, 0, 0, 20);
         var foot = new Live(() => new { Setup.Step, ready = Setup.Step == Setup.Stage.Place && BackupPlace.Ready, BackupPlace.State?.Create, Setup.Found?.Nothing }, () => Kit.Row(10, [Kit.Spacer(), .. Choices()]).Space(0, 16, 14, 0));
@@ -415,7 +431,7 @@ sealed class SetupWindow : Window
             case Setup.Stage.Ready:
                 yield return Kit.Label("設定好了，重新打開 Claude 之後生效。", Sign.Done, "Good");
                 yield return Kit.Text("以前備份過的話，可以一次拿回來：人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，再決定要不要做。");
-                yield return Kit.Callout("備份裡沒有金鑰：微軟語音、Claude API 和 Hugging Face 的金鑰，不在這台的話要重新填。").Muted();
+                yield return Kit.Callout("微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填。看起來有金鑰的檔案也沒有備份。").Muted();
                 break;
             case Setup.Stage.Restoring:
                 yield return Kit.Waiting("正在從 GitHub 拿回來。要重新下載本機聲音的話會久一點…");

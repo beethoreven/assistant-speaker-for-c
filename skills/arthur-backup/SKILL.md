@@ -15,7 +15,7 @@ description: 手動備份：/arthur-backup global 備份全域設定；/arthur-b
 | 「備份這個專案」（沒說名稱） | 用目前專案資料夾的名稱，例如 `backupctl manual my-project` |
 | `/arthur-backup`（沒帶參數） | 不要猜，問使用者要備份 global 還是哪些專案 |
 
-- 專案名稱用 Codebase 資料夾（Mac：`~/Codebase`，Windows：`I:\Codebase`）底下的資料夾全名；使用者講縮寫或對不到時，先問清楚，不要自己猜。
-- 全域備份放在 assistant-arthur repo 的 `global_backup/<平台>/`，專案備份放在 `project_backup/<平台>/<專案名稱>/`（平台是 mac 或 windows，兩台各自存、互不覆蓋），有變更才提交並推上 GitHub。
+- 專案名稱用專案資料夾底下的資料夾全名。專案資料夾是第一次設定時選的（之後可以在 App 的「設定」頁換），沒選過就是 `~/Codebase`（從原始碼執行的，是程式資料夾的上一層）；名稱對不到時，`backupctl` 會印出它找的完整位置。使用者講縮寫或對不到時，先問清楚，不要自己猜。
+- 全域備份放在備份的私人 repo（App「設定」頁的「備份位置」）的 `global_backup/<平台>/`，專案備份放在 `project_backup/<平台>/<專案名稱>/`（平台是 mac 或 windows，兩台各自存、互不覆蓋），有變更才提交並推上 GitHub。
 - 手動備份不受總開關影響；總開關只管每天中午的自動備份。
 - 執行完照輸出逐項回報：成功、沒有變更、找不到專案、推送失敗。有檔案因為疑似祕密或本機資訊沒備份時，把檔名列給使用者。

@@ -79,7 +79,7 @@ static class StatusDot
 /// <summary>角色清單，互動和建模兩頁共用。</summary>
 static class CharacterRows
 {
-    public static UIElement Build() => new Live(() => new { Modeling.State?.Characters, App.State.Avatar, voices = Service.State?.Speech.Voices }, () =>
+    public static UIElement Build() => new Live(() => new { Modeling.State?.Characters, App.State.Avatar, voices = Service.State?.Speech.Voices, tuned = Modeling.State?.Characters.Select(c => CharacterEditor.Tuned(c.Id)) }, () =>
     {
         var characters = Modeling.State?.Characters ?? [];
         if (characters.Length == 0) return Kit.Text(Modeling.State is null ? "讀取中" : "還沒有角色。").Muted();
@@ -87,11 +87,20 @@ static class CharacterRows
         {
             var current = App.State.Avatar == character.Id;
             return Kit.Row(13, Kit.Portrait(character.Portrait, 50),
-                Kit.Column(3, Kit.Row(8, Kit.Text(character.Name, 14, true), current ? Kit.Tag("使用中") : null), Kit.Caption(VoiceOf(character.Voice)).Muted()).Fill(),
+                Kit.Column(3, Kit.Row(8, Kit.Text(character.Name, 14, true), current ? Kit.Tag("使用中") : null), Kit.Caption(VoiceOf(character.Voice)).Muted(), Tuned(character.Id)).Fill(),
                 current ? null : Kit.Button("使用", () => App.SetAvatar(character.Id)),
                 Kit.Button("管理…", () => CharacterEditor.Open(character)));
         })]);
     });
+
+    /// <summary>請 Claude 調個性，等的時候關掉面板的話，做到哪裡、結果是什麼寫在這裡，打開「管理」看過才不見。</summary>
+    private static UIElement? Tuned(string id) => CharacterEditor.Tuned(id) switch
+    {
+        null => null,
+        { Running: true } => Kit.Row(6, Kit.Spinner(12), Kit.Caption("Claude 正在調整個性").Muted().Fill()),
+        { Ok: true } done => Kit.Caption($"Claude 調好個性了：{done.Note}").Ink("Good"),
+        { } failed => Kit.Caption($"個性沒有調成：{failed.Note}").Ink("Warn"),
+    };
 
     private static string VoiceOf(string id) => id.Length == 0 ? "還沒配聲音，用目前選的"
         : $"聲音：{Service.State?.Speech.Voices.FirstOrDefault(v => v.Id == id)?.Name ?? "已經不在選單上"}";
@@ -131,6 +140,7 @@ static class VoiceCard
                     })),
                     Kit.Main("試聽", () => Ui.Run(async () => { await Service.Preview(Now().Voice); Service.Say("開始試聽"); })),
                     Now().Speaking ? Kit.Button("停止", () => Ui.Run(() => Service.Act("/api/speak/stop", new { }, "已停止朗讀"))) : null))),
+            new Live(() => Service.VoiceFailure, () => Service.VoiceFailure.Length == 0 ? null : Kit.Row(12, Kit.Warn(Service.VoiceFailure).Fill(), Kit.Button("知道了", Service.DismissVoiceFailure))),
             Now().Sample is null ? null : Kit.Column(7, Kit.Item("試聽時念的內容", standard), sample),
             Kit.Item("語速", Kit.Say(() => Now().Rate).Muted(), Kit.Stepper("語速", Rate, -50, 100, 10, rate => Service.Act("/api/speak/rate", new { rate = $"{(rate >= 0 ? "+" : "")}{rate}%" }))),
             Kit.Item("句子間停頓", Kit.Say(() => $"{Now().Pause} 毫秒").Muted(), Kit.Stepper("句子間停頓", () => Now().Pause, 0, 2000, 50, pause => Service.Act("/api/speak/pause", new { pause = $"{pause}" }))),

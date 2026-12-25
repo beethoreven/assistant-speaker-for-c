@@ -197,6 +197,14 @@ public class PipeTests
         app.Expect("open s1", "State { Status = busy }", "close", "withdraw");
     }
 
+    /// <summary>Python 送話之前會看管道的擁有者（assistant_arthur/avatar.py 的 _own_pipe）：這裡開的一定要認得出是自己人。</summary>
+    [TestMethod]
+    public void The_pipe_belongs_to_whoever_runs_the_app()
+    {
+        using var line = new Line(Start().State);
+        Assert.AreEqual(System.Security.Principal.WindowsIdentity.GetCurrent().Owner, line.Stream.GetAccessControl().GetOwner(typeof(System.Security.Principal.SecurityIdentifier)));
+    }
+
     [TestMethod]
     public void Recognises_itself_across_a_pipe()
     {

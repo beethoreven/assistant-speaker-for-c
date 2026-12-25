@@ -22,7 +22,7 @@ def main() -> None:
     if not session_id or not features.switched_on("step_announce"):
         return
     # 就算現在不念（朗讀關著）也要更新清單，之後開朗讀時 advance 才算得出是第幾步
-    step = steps.next_step(session_id, str(data.get("tool_name") or ""), tool_input)
+    step = steps.next_step(session_id, str(data.get("tool_name") or ""), tool_input, data.get("tool_response"))
     if step and features.enabled("step_announce") and state.speak_mode(session_id) == "on":
         features.mark_run("step_announce")
         speech.speak_async(steps.announcement(step), session_id)

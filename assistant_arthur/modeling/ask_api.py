@@ -9,7 +9,7 @@ from assistant_arthur import state
 from assistant_arthur.modeling import secret
 from assistant_arthur.modeling.ask import AskError
 
-# 2026-12-23 用同樣的圖比過：Haiku 5.5 漏看背景雜亂和身體側轉，Sonnet 5.6 把沒問題的圖說成有問題，Opus 5.6 都對。
+# 用同樣的圖比過：Haiku 5.5 漏看背景雜亂和身體側轉，Sonnet 5.6 把沒問題的圖說成有問題，Opus 5.6 都對。
 # 一個角色只問兩三次，差價可以不管。
 MODEL = "claude-opus-5-6"
 EFFORT = "medium"

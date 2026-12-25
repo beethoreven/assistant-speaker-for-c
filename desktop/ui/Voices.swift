@@ -16,8 +16,8 @@ struct VoiceManager: View {
     @State private var working: String?
     /// 加一就重新讀清單。
     @State private var round = 0
-
-    private var downloading: Bool { choices?.job?.running == true }
+    /// 正在下載的聲音，沒有就是空的。
+    @State private var fetching = ""
 
     var body: some View {
         VStack(spacing: 0) {
@@ -43,8 +43,8 @@ struct VoiceManager: View {
                         if choices.offered.isEmpty { Text("全部都在選單上了。").foregroundStyle(Look.shared.theme.muted) }
                         ForEach(matching(choices.offered)) { voice in
                             row(voice) {
-                                if downloading, choices.job?.name == voice.name { ProgressView().controlSize(.small) }
-                                Button(voice.waits ? "下載並加入" : "加入") { change(voice, adding: true) }.disabled(working != nil || (downloading && voice.waits))
+                                if fetching == voice.name { ProgressView().controlSize(.small) }
+                                Button(voice.waits ? "下載並加入" : "加入") { change(voice, adding: true) }.disabled(working != nil || (!fetching.isEmpty && voice.waits))
                             }
                         }
                     }
@@ -65,23 +65,44 @@ struct VoiceManager: View {
         }
         .frame(width: 600, height: 560)
         .themed()
-        .task(id: round) {
+        .task(id: round) { await load() }
+    }
+
+    private func load() async {
+        var missed = 0
+        repeat { // 下載中才一直看，下載完就停
             do {
-                repeat { // 下載中才一直看，下載完就停
-                    choices = try await service.get("/api/voices", VoiceChoices.self)
-                    guard downloading else { break }
-                    try await Task.sleep(for: .seconds(2))
-                } while !Task.isCancelled
-                if let failed = choices?.job?.error, !failed.isEmpty { problem = failed }
-                await service.refresh()
+                show(try await service.get("/api/voices", VoiceChoices.self))
+                missed = 0
             } catch is CancellationError {
-            } catch { problem = error.localizedDescription }
+                return
+            } catch {
+                if fetching.isEmpty { problem = error.localizedDescription } else { missed += 1 }
+                if missed == 5 { // 偶爾一次沒讀到，下載還在做。一直讀不到才停
+                    problem = "看不到「\(fetching)」下載到哪裡了，過一會兒再打開這個視窗看看。（\(error.localizedDescription)）"
+                    fetching = ""
+                }
+            }
+            if fetching.isEmpty { break }
+            try? await Task.sleep(for: .seconds(2))
+        } while !Task.isCancelled
+        await service.refresh()
+    }
+
+    private func show(_ now: VoiceChoices) {
+        let was = fetching
+        choices = now
+        fetching = now.job?.running == true ? now.job?.name ?? "" : ""
+        if let failed = now.job?.error, !failed.isEmpty {
+            problem = failed
+        } else if !was.isEmpty, fetching.isEmpty, !now.voices.contains(where: { $0.name == was }) {
+            problem = "「\(was)」下載中斷了，請再按一次。" // 背景服務重新啟動過
         }
     }
 
     /// 先講剛才做的事有沒有成功，再來是試聽失敗的原因，最後才是清單本身的說明。
     private var message: String {
-        if let job = choices?.job, job.running { return "正在下載「\(job.name)」，完成後會自動出現在選單上，可以先關掉這個視窗。" }
+        if !fetching.isEmpty { return "正在下載「\(fetching)」，完成後會自動出現在選單上，可以先關掉這個視窗。" }
         if choices != nil, !problem.isEmpty { return problem }
         if let failed = service.state?.speech.problem, !failed.isEmpty { return failed }
         return choices?.note ?? ""
@@ -124,6 +145,7 @@ struct VoiceManager: View {
                 struct Answer: Decodable { let installing: Bool? }
                 let data = try await service.post(adding ? "/api/speak/voice/add" : "/api/speak/voice/remove", ["voice": voice.id])
                 if (try? JSONDecoder().decode(Answer.self, from: data))?.installing == true { // 在背景下載，還沒真的加進去
+                    fetching = voice.name
                     working = nil
                     round += 1
                     return

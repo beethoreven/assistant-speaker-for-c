@@ -4,17 +4,21 @@
 - 新使用者只有一個 repo，全域、專案、人物和設定都放在裡面。帳號裡已經有分成兩個的舊備份就沿用。
 - 只用私人的 repo：備份裡有使用者的設定、記憶和角色圖。選的時候檢查一次，每次推送之前再檢查一次，免得後來被改成公開。
 - 登入交給 GitHub 官方的 gh，憑證由它存進系統的鑰匙圈，這裡不讀也不存。安裝檔裡附了一份。
+- 各種備份共用的 git 也在這裡：時限、檢查有沒有失敗、清掉當機留下的鎖定檔。
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
+import math
 import os
 import re
 import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from assistant_arthur import state
@@ -28,7 +32,7 @@ _login_lock = threading.Lock()
 
 README = """# 助教阿蛇的備份
 
-由助教阿蛇自動建立和更新，不要手改。這個 repo 要保持私人：裡面有你的設定、Claude 的記憶和角色圖。沒有任何金鑰。
+由助教阿蛇自動建立和更新，不要手改。這個 repo 要保持私人：裡面有你的設定、Claude 的記憶和角色圖。Claude Code 的設定、記憶、專案的 CLAUDE.md、交接與用量紀錄備份前會掃描，看起來有金鑰的檔案會跳過。
 
 - `global_backup/<平台>/`：Claude Code 的全域設定、自己寫的 skill、記憶
 - `project_backup/<平台>/`：各專案的 CLAUDE.md 和專案 skill
@@ -53,14 +57,15 @@ def _record() -> Path:
 def place() -> dict | None:
     """這台的備份放在哪裡：owner，以及 global、characters 兩個網址。還沒選就是 None。"""
     try:
-        data = json.loads(_record().read_text(encoding="utf-8"))
+        data = json.loads(state.read_text(_record()))
     except (FileNotFoundError, ValueError):
         return None
     return data if isinstance(data, dict) and data.get("global") and data.get("characters") else None
 
 
 def git_options() -> list[str]:
-    """給 git 的額外設定：用 gh 登入的帳號連線，沒設定過名字的電腦也能提交。只影響備份，不改使用者的全域設定。"""
+    """給 git 的額外設定：用 gh 登入的帳號連線，沒設定過名字的電腦也能提交；使用者自己設定的提交簽章和檢查程式不套用，
+    背景執行時簽不成或被擋下，備份就會全部失敗。只影響備份，不改使用者的全域設定。"""
     chosen = place()
     if not chosen:
         return []
@@ -70,7 +75,7 @@ def git_options() -> list[str]:
         options += ["-c", f"{helper}=", "-c", f'{helper}=!"{Path(program).as_posix()}" auth git-credential']
     if chosen.get("email"):
         options += ["-c", f"user.name={chosen['name']}", "-c", f"user.email={chosen['email']}"]
-    return options
+    return [*options, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"]
 
 
 # ---- gh 與 git ----
@@ -105,6 +110,88 @@ def _run(*args: str) -> subprocess.CompletedProcess:
     except subprocess.TimeoutExpired:
         raise GitHubError("GitHub 一直沒有回應，請確認網路後再試一次。") from None
 
+
+# ---- 備份用的 git：全域備份（backup.py）和人物備份（modeling/vault.py）共用 ----
+
+GIT_TIMEOUT = 120  # 秒，本機的指令
+TRANSFER_TIMEOUT = 600  # 秒，clone、fetch、push。被中斷不會續傳，給得太短，內容一大就每次都從頭來、每次都失敗
+TRANSFER_TOTAL = 1500  # 秒，一次備份的傳輸連重試加起來。Windows 的排程工作整個只有 1 小時，裡面要做全域和設定兩次備份
+TRANSFERS = ("clone", "fetch", "push")
+# 只抓主分支：每台電腦的 records-* 分支可能很大，別台用不到。寫成萬用字元，GitHub 上還是空的時候 fetch 才不會失敗
+MAIN = "+refs/heads/main*:refs/remotes/origin/main*"
+_budget = threading.local()
+
+
+@contextlib.contextmanager
+def transfer_budget():
+    """這裡面的傳輸加起來最多 TRANSFER_TOTAL 秒。拿著備份的鎖時用，才不會一直重試、一直握著。"""
+    _budget.until = time.monotonic() + TRANSFER_TOTAL
+    try:
+        yield
+    finally:
+        _budget.until = math.inf
+
+
+def git(*args: str, cwd: Path, check: bool = False) -> subprocess.CompletedProcess:
+    """check：一定要成功的指令，失敗就拋 GitHubError。不檢查的話，git 自己出錯會被當成「已經對齊」或「沒有變更」。"""
+    timeout = GIT_TIMEOUT
+    if args[0] in TRANSFERS:
+        timeout = max(0, min(TRANSFER_TIMEOUT, getattr(_budget, "until", math.inf) - time.monotonic()))
+    try:
+        done = state.run_limited(
+            # 備份要原封不動：Windows 的 git 預設會改寫換行，拿回來的檔案就跟原本的不一樣；路徑太長的檔案則是略過不說
+            ["git", "-C", str(cwd), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *git_options(), *args], timeout=timeout,
+            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},  # 背景執行時沒有人能輸入帳號密碼，直接失敗
+        )
+    except subprocess.TimeoutExpired:
+        raise GitHubError(f"git {args[0]} 等太久還沒做完，先停下來了。可能是 GitHub 沒有回應，或網路太慢。") from None
+    if check and done.returncode != 0:
+        raise _git_error(args[0], done)
+    return done
+
+
+def _git_error(command: str, done: subprocess.CompletedProcess) -> GitHubError:
+    if ".lock" in done.stderr and "File exists" in done.stderr:
+        return GitHubError("前一次的 git 沒有正常結束，留下了鎖定檔。過十幾分鐘再試一次，會自動清掉。")
+    if "unable to unlink" in done.stderr or "failed to remove" in done.stderr:  # Windows：檔案開著就換不掉
+        return GitHubError("有檔案正被別的程式使用，沒有做完。等一下再試一次。")
+    return GitHubError(f"git {command} 失敗：{done.stderr.strip()[-160:]}")
+
+
+def staged(tree: Path, *paths: str) -> bool:
+    """add 之後有沒有要提交的。只有 0 和 1 是答案，其他的是 git 自己出錯，不能當成沒有變更。"""
+    done = git("diff", "--cached", "--quiet", "--", *paths, cwd=tree)
+    if done.returncode not in (0, 1):
+        raise _git_error("diff", done)
+    return done.returncode == 1
+
+
+def start_clone(tree: Path, url: str) -> None:
+    """準備一份還沒抓內容的 clone，接著用 MAIN 去 fetch。直接用 git clone 會連 records-* 分支一起抓。"""
+    tree.mkdir(parents=True, exist_ok=True)
+    git("init", "-q", "-b", "main", cwd=tree, check=True)
+    git("remote", "add", "origin", url, cwd=tree, check=True)
+
+
+def clear_stale_locks(tree: Path) -> bool:
+    """git 寫到一半當機或被強制結束會留下鎖定檔（例如 index.lock），之後每個指令都失敗，所以動手之前先清。回傳有沒有清掉。
+
+    要拿著備份的鎖才能叫。比所有時限都舊的才清：上一個程式死掉後，它開的 git 可能還在寫。"""
+    folder = tree / ".git"
+    if folder.is_file():  # worktree：這裡只有一行字，真正的在它指到的地方
+        folder = tree / folder.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    cleared = False
+    for path in folder.rglob("*.lock"):
+        try:
+            if path.stat().st_mtime < time.time() - max(GIT_TIMEOUT, TRANSFER_TIMEOUT):
+                path.unlink()
+                cleared = True
+        except OSError:  # 剛好不見了，或還有 git 開著它
+            pass
+    return cleared
+
+
+# ---- 帳號與私人 repo ----
 
 def account() -> dict | None:
     """目前登入的帳號；沒登入就是 None。連不上 GitHub 時拋 GitHubError，不能當成沒登入。"""

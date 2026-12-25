@@ -22,7 +22,8 @@ static class Talk
     public static AskItem? Ask;
     public static string Text = "", Note = "";
     private static Place place = new Place.Categories();
-    private static string? sent;
+    /// <summary>剛才開新對話送出的那句話。離開那個畫面就清掉：之後才開始或沒開成，都不能動到使用者現在的畫面。</summary>
+    internal static string? Sent { get; set; }
     /// <summary>Claude Code 已經信任的資料夾；新對話只能開在這些地方。</summary>
     public static HashSet<string> Trusted { get; private set; } = [];
 
@@ -31,7 +32,7 @@ static class Talk
         get => place;
         set
         {
-            (place, Note) = (value, "");
+            (place, Note, Sent) = (value, "", null);
             Ui.Refresh();
         }
     }
@@ -61,6 +62,10 @@ static class Talk
 
     public static Category? Find(string id) => Categories().Find(c => c.Id == id);
 
+    /// <summary>沒有地方送的話：對話封存或刪掉了，或新對話沒有開成。清單還沒讀完之前不判斷。</summary>
+    public static Queued[] Stranded() => !App.Browsed ? [] : [.. App.State.Queue.Where(q => q.State is Delivery.Waiting or Delivery.Unsure
+        && App.Library.All(c => c.Id != q.Session) && App.State.Sessions.All(s => s.Id != q.Session))];
+
     // ---- 送出 ----
 
     /// <summary>朗讀關著時不會有聲音，不能說成會用說的。</summary>
@@ -72,7 +77,7 @@ static class Talk
         switch (place)
         {
             case Place.Fresh(var folder, _):
-                (sent, Text, Note) = (words, "", $"正在開新對話，{How}");
+                (Sent, Text, Note) = (words, "", $"正在開新對話，{How}");
                 App.Start(folder, words);
                 break;
             case Place.Existing(var session, _): // 先排進去，由主程式保管到確定送到為止
@@ -83,21 +88,23 @@ static class Talk
         Ui.Refresh();
     }
 
-    /// <summary>剛才送出的那句話真的開始了：之後就對著這個對話說。</summary>
-    public static void Began(string session)
+    /// <summary>新對話開始了。是剛才送出的那一個，之後就對著它說。</summary>
+    public static void Began(string session, string words)
     {
-        if (sent is null || place is not Place.Fresh(_, var from)) return;
-        sent = null;
+        if (Sent != words || place is not Place.Fresh(_, var from)) return;
         Where = new Place.Existing(session, from);
         Note = $"新對話開始了，{How}";
     }
 
-    /// <summary>沒送出去的話，還給使用者。</summary>
-    public static void GiveBack(string words)
+    /// <summary>沒送出去的話，還給使用者。已經離開那個畫面，或正在打別的，就不放回去；回傳有沒有放回去。</summary>
+    public static bool GiveBack(string words)
     {
-        sent = null;
-        if (Text.Length == 0) Text = words;
+        var back = Sent == words && Text.Length == 0;
+        if (back) Text = words;
+        else Note += "\n那句話留在選分類的那一頁。";
+        if (Sent == words) Sent = null;
         Ui.Refresh();
+        return back;
     }
 }
 
@@ -139,8 +146,27 @@ static class ChatView
         static string? Busiest(Category category) => category.Conversations.Select(c => App.Status(c.Id)).Where(s => s is "waiting" or "busy").Max(); // waiting 排在 busy 後面
         return Kit.Column(8, Bar(() => "要去哪個分類？"), new Live(() => Talk.Categories().Select(c => new { c.Id, c.Conversations.Length, status = Busiest(c) }), () => Scroll(Talk.Categories().Select(category =>
             Row(category.Icon, category.Name, "", () => Talk.Where = new Place.Inside(category.Id),
-                Busiest(category) is { } status ? StatusDot.Build(status) : null, Kit.Caption($"{category.Conversations.Length}").Muted(), Kit.Glyph(Sign.Right, 9, "Muted"))))));
+                Busiest(category) is { } status ? StatusDot.Build(status) : null, Kit.Caption($"{category.Conversations.Length}").Muted(), Kit.Glyph(Sign.Right, 9, "Muted"))))),
+            new Live(Talk.Stranded, () => Stranded(Talk.Stranded())));
     }
+
+    /// <summary>沒有地方送的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。</summary>
+    private static UIElement? Stranded(Queued[] items) => items.Length == 0 ? null : Kit.Column(6, Kit.Line(),
+        Kit.Column(1, Kit.Callout("沒有地方送的話"), Kit.Caption("對話封存或刪掉了，或新對話沒有開成。").Muted()),
+        Scroll(items.Select(item => (UIElement)Kit.Row(10,
+            Kit.Column(1, Kit.Caption(item.Text.ReplaceLineEndings(" ")).One(), Reason(item) is { Length: > 0 } reason ? Kit.Small(reason).Ink("Warn").One() : null).Fill().Tip($"{item.Text}\n\n{Reason(item)}".Trim()),
+            Small("複製", () =>
+            {
+                if (!Ui.Copy(item.Text)) return;
+                Talk.Note = "已複製，貼到要說的對話裡。";
+                Ui.Refresh();
+            }),
+            Small("不送了", () => App.Cancel(item.Id))))).With(s => s.MaxHeight = 150));
+
+    private static Button Small(string label, Action act) => Kit.Words(label, act).With(b => b.FontSize = 12);
+
+    /// <summary>沒有送到的原因。</summary>
+    private static string Reason(Queued item) => item.Problem.Length > 0 ? item.Problem : item.State == Delivery.Unsure ? "不確定有沒有送到" : "";
 
     // MARK: - 第二步：開新對話或既有的對話
 
@@ -171,8 +197,13 @@ static class ChatView
             return Kit.Column(6, [.. rows]);
         }));
 
-    /// <summary>這個對話還有幾句在排隊。</summary>
-    private static string Waiting(string session) => App.State.Queue.Count(q => q.Session == session && q.State != Delivery.Delivered) is > 0 and var count ? $"{count} 句排隊中" : "";
+    /// <summary>這個對話還有幾句在排隊，幾句要使用者決定。</summary>
+    private static string Waiting(string session)
+    {
+        var items = App.State.Queue.Where(q => q.Session == session && q.State != Delivery.Delivered).ToArray();
+        var unsure = items.Count(q => q.State == Delivery.Unsure);
+        return string.Join("　", new[] { items.Length > unsure ? $"{items.Length - unsure} 句排隊中" : "", unsure > 0 ? $"{unsure} 句等你決定" : "" }.Where(t => t.Length > 0));
+    }
 
     // MARK: - 第三步：說話
 
@@ -208,21 +239,25 @@ static class ChatView
         {
             var items = Items();
             if (items.Length == 0) return null;
-            var rows = items.TakeLast(6).Select(item =>
+            var shown = items.Where((item, at) => at >= items.Length - 6 || item.State == Delivery.Unsure).ToArray(); // 等使用者決定的一定要看得到
+            var rows = shown.Select(item =>
             {
                 var (icon, color, label) = item.State switch
                 {
                     Delivery.Delivered => (Sign.Done, "Good", "已送達"),
                     Delivery.Sending => (Sign.Send, "Shade", "正在送"),
                     _ when item.Problem.Length > 0 => (Sign.Warning, "Warn", "還沒送到"),
+                    Delivery.Unsure => (Sign.Question, "Warn", "不確定有沒有送到"),
                     _ => (Sign.Clock, "Muted", "排隊中"),
                 };
-                return (UIElement)Kit.Row(7, Kit.Glyph(icon, 12, color).Wide(14), Kit.Caption(item.Text.ReplaceLineEndings(" ")).One().Fill(), Kit.Caption(label).Ink(color),
+                var line = Kit.Row(7, Kit.Glyph(icon, 12, color).Wide(14), Kit.Caption(item.Text.ReplaceLineEndings(" ")).One().Fill(), Kit.Caption(label).Ink(color),
                     item.State == Delivery.Waiting ? Kit.Mark(Sign.Close, "不送了", () => App.Cancel(item.Id), 9) : null).Tip(item.Text);
+                return item.State != Delivery.Unsure ? (UIElement)line : Kit.Column(3, line,
+                    Kit.Row(10, Kit.Caption(item.Problem).Ink("Warn").Fill(), Small("再送一次", () => App.Again(item.Id)), Small("不送了", () => App.Cancel(item.Id))));
             }).ToList();
-            if (items.Length > 6) rows.Add(Kit.Small($"前面還有 {items.Length - 6} 句").Muted());
-            if (items.FirstOrDefault(i => i.Problem.Length > 0) is { } stuck)
-                rows.Add(Kit.Row(8, Kit.Caption(stuck.Problem).Ink("Warn").Fill(), Kit.Words("再試一次", () => App.Retry(session)).With(b => b.FontSize = 12)));
+            if (items.Length > shown.Length) rows.Add(Kit.Small($"前面還有 {items.Length - shown.Length} 句").Muted());
+            if (items.FirstOrDefault(i => i.State == Delivery.Waiting && i.Problem.Length > 0) is { } stuck)
+                rows.Add(Kit.Row(8, Kit.Caption(stuck.Problem).Ink("Warn").Fill(), Small("再試一次", () => App.Retry(session))));
             return new Border { CornerRadius = new(10), Padding = new(9), Child = Kit.Column(5, [.. rows]) }.Use(Border.BackgroundProperty, "FieldBack");
         });
     }

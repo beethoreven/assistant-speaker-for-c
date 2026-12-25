@@ -41,5 +41,9 @@ fi
 
 echo
 echo "完成。重新開啟 Claude Code 讓 hook 與 skill 生效。"
-echo "要打開每天中午的全域備份：在 Claude Code 說「/arthur on 全域備份」。"
+echo "要打開每天中午的全域備份："
+echo "  1. 登入 GitHub：gh auth login"
+echo "  2. 選備份位置：cd \"$PWD\" && ./skills/arthur/backupctl place"
+echo "     選好會自動打開「備份」；這次才新建備份 repo 的話，「全域備份」也一起打開"
+echo "  3. 還沒打開的，在 Claude Code 說「/arthur on 備份」，再說「/arthur on 全域備份」"
 echo "還原舊電腦的設定：見 README 的 Part C。"

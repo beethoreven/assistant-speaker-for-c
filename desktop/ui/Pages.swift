@@ -311,6 +311,7 @@ struct SkillsPage: View {
             problem = ""
             if !group.isEmpty, !groups.contains(where: { $0.name == group }) { group = "" } // 正在看的分類被改名或刪掉
             if !sub.isEmpty, groups.first(where: { $0.name == group })?.subs.contains(sub) != true { sub = "" }
+        } catch is CancellationError {
         } catch { problem = error.localizedDescription }
     }
 

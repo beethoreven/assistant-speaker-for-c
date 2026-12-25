@@ -12,12 +12,21 @@ static class Claude
     private static string? Find() => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
         .Append(Path.Combine(Store.Home, ".local", "bin")).Select(folder => Path.Combine(folder.Trim('"'), "claude.exe")).FirstOrDefault(File.Exists);
 
+    private static Task<string> Run(string folder, params string[] arguments) => Call(folder, arguments, null);
+
+    /// <summary>只查資料的可以有時限。送話的不行：時間到了也不知道送到了沒，再送會變成兩次。</summary>
+    private static async Task<string> Query(string folder, params string[] arguments)
+    {
+        try { return await Call(folder, arguments, TimeSpan.FromSeconds(30)); }
+        catch (TimeoutException) { throw new ServiceError("等了 30 秒，Claude 都沒有回應。"); }
+    }
+
     /// <summary>參數分開傳，內容不會被當成指令。</summary>
-    private static async Task<string> Run(string folder, params string[] arguments)
+    private static async Task<string> Call(string folder, string[] arguments, TimeSpan? limit)
     {
         if (Find() is not { } program) throw new ServiceError("找不到 claude.exe。請先安裝 Claude Code 的 Windows 版（原生安裝程式），再回來試一次。");
         if (!Directory.Exists(folder)) throw new ServiceError($"找不到資料夾：{folder}");
-        var done = await Command.Run(program, arguments, folder);
+        var done = await Command.Run(program, arguments, folder, limit: limit);
         if (done.Code == 0) return done.Out;
         throw new ServiceError(done.All.Contains("not trusted")
             ? "這個資料夾還沒有被 Claude Code 信任。請先在終端機進到那個資料夾、執行 claude，選擇信任，再回來試一次。"
@@ -36,11 +45,15 @@ static class Claude
     /// <summary>在背景接著同一個對話說。先確認沒有別的程式開著它：兩邊同時寫同一份紀錄會漏掉訊息。</summary>
     public static async Task Wake(Conversation conversation, string text)
     {
-        JsonNode? running;
-        try { running = JsonNode.Parse(await Run(conversation.Cwd, "agents", "--json")); }
-        catch (JsonException error) { throw new ServiceError($"查不到正在執行的對話：{error.Message}"); }
-        if (running is JsonArray all && all.Any(one => one?["sessionId"]?.ToString() == conversation.Id)) throw new ServiceError(AlreadyOpen);
+        if (Lists(await Query(conversation.Cwd, "agents", "--json"), conversation.Id)) throw new ServiceError(AlreadyOpen);
         await Run(conversation.Cwd, ["--resume", conversation.Id, .. conversation.Options, "--bg", "--", text]);
+    }
+
+    /// <summary>這個對話在不在執行中的清單上。回答不是清單就是沒查到，不能當成沒有人開著它。</summary>
+    internal static bool Lists(string agents, string id)
+    {
+        try { return (JsonNode.Parse(agents) as JsonArray ?? throw new JsonException("回答不是清單")).Any(one => (one as JsonObject)?["sessionId"]?.ToString() == id); }
+        catch (JsonException error) { throw new ServiceError($"查不到正在執行的對話：{error.Message}"); }
     }
 
     /// <summary>放掉背景裡的對話。內容都留著，之後在哪裡都能接著說。</summary>

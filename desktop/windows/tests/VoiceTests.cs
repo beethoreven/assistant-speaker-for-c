@@ -60,6 +60,46 @@ public class VoiceTests
             Assert.ThrowsExactly<InvalidDataException>(() => Playback.Open(file, out _));
     }
 
+    [STATestMethod]
+    public void Quitting_answers_for_what_was_playing_and_refuses_the_rest()
+    {
+        var file = Path.GetTempFileName();
+        File.WriteAllBytes(file, Wav(1, 1, 16, Chunk("data", new byte[Rate * 2 * 5]))); // 五秒的安靜
+        var figure = new Figure(new(0, 0, 10, 10), false); // 沒有叫它出現，畫面上看不到
+        var performer = new Performer(figure) { Failed = _ => { }, Saying = (_, _) => { }, Silent = () => { } };
+        performer.Start();
+        try
+        {
+            var playing = performer.Play(file, null, null);
+            if (playing.Wait(500)) Assert.Inconclusive($"這裡沒辦法播聲音：{playing.Result}");
+            Assert.IsTrue(performer.End().Wait(3000));
+            Assert.IsTrue(playing.Wait(1000));
+            Assert.IsNull(playing.Result); // 不是失敗，對方不用再念一次
+            var next = performer.Play(file, null, null);
+            Assert.IsTrue(next.Wait(1000), "要結束了還開始播下一段"); // 播到一半就結束的話，對方會再念一次
+            Assert.IsNotNull(next.Result);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+        GC.KeepAlive(figure);
+    }
+
+    /// <summary>App 靠這個知道角色載入做完了，不管有沒有成功。</summary>
+    [STATestMethod]
+    public void A_report_asked_for_after_loading_comes_back_when_loading_is_over()
+    {
+        var said = "";
+        var figure = new Figure(new(0, 0, 10, 10), false); // 沒有叫它出現，畫面上看不到
+        var performer = new Performer(figure) { Failed = message => { Thread.Sleep(200); said = message; }, Saying = (_, _) => { }, Silent = () => { } };
+        performer.Start();
+        performer.Load(new("a", "小青", Path.Combine(Path.GetTempPath(), "沒有這個角色.p2lrt"), new(), default));
+        Assert.IsTrue(performer.Report().Wait(TimeSpan.FromSeconds(20)));
+        Assert.AreNotEqual("", said);
+        GC.KeepAlive(figure);
+    }
+
     // ---- 取景與貼圖 ----
 
     [TestMethod]

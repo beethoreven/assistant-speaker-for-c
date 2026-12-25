@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import app_setup, avatar, dashboard, features, sections, speech, state, voices
+from assistant_arthur import app_setup, avatar, dashboard, features, install, sections, speech, state, voices
 
 ROOT = Path(__file__).resolve().parent.parent
 only_windows = pytest.mark.skipif(not state.IS_WINDOWS, reason="Windows 的做法")
@@ -100,7 +100,7 @@ def test_missing_or_stuck_app_never_holds_up_a_hook(home):
 def test_claude_is_asked_for_a_face_only_when_someone_can_make_it(home):
     assert "表情" not in sections.instruction([])
     text = sections.instruction(["平常", "認可"])
-    assert "<!-- 表情：名稱 -->" in text and "平常、認可" in text
+    assert "<!-- 表情：名稱 -->" in text and "「平常」、「認可」" in text
 
 
 REPLY = """## 我做了什麼
@@ -151,6 +151,22 @@ def test_switching_character_switches_to_its_last_voice(home):
     assert voices.saved() == male
 
 
+def test_the_character_is_known_even_while_its_file_is_being_replaced(home, monkeypatch):
+    """Windows 上剛好在換檔的那一瞬間讀會失敗；當成沒有人物的話，這一則就用錯聲音。"""
+    FakeApp(home)
+    (home / "desktop.json").write_text('{"avatar": "gold"}', encoding="utf-8")
+    real, failed = Path.read_text, []
+
+    def busy(self, *args, **more):
+        if not failed:
+            failed.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **more)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    assert avatar.current() == "gold" and failed
+
+
 def test_hooks_report_the_state_and_ask_for_faces(home):
     app = FakeApp(home, _status)
     env = {**os.environ, "XDG_STATE_HOME": str(home.parent)}
@@ -162,7 +178,7 @@ def test_hooks_report_the_state_and_ask_for_faces(home):
         assert done.returncode == 0
         return done.stdout
 
-    assert "平常、認可" in json.loads(run("prompt_hook.py", prompt="hi"))["hookSpecificOutput"]["additionalContext"]
+    assert "「平常」、「認可」" in json.loads(run("prompt_hook.py", prompt="hi"))["hookSpecificOutput"]["additionalContext"]
     state.set_speak_mode("s1", "off")
     run("stop_hook.py", last_assistant_message="完成了。\n\n要我提交嗎？")
     assert [r["state"] for r in app.seen if r["cmd"] == "work"] == ["thinking", "asking"]
@@ -183,12 +199,48 @@ def test_both_sides_agree_on_the_name_of_the_pipe(monkeypatch):
 
 
 @only_windows
+def test_a_pipe_opened_by_someone_else_gets_nothing(home, monkeypatch):
+    """名稱算得出來：App 沒開時，別的帳號可以先用同樣的名稱開一個，收下每句話，還能把自己的文字塞進提示。"""
+    app = FakeApp(home, lambda r: _status(r) | {"from_app": True})
+    assert avatar.running() and avatar.faces()
+    app.seen.clear()
+    monkeypatch.setattr(avatar, "_own_pipe", lambda handle: False)
+    assert not avatar.running() and not features.enabled("avatar")
+    assert not avatar.work("s1", "thinking", "只有 Claude 該看到的話") and avatar.faces() == [] and not avatar.play("/a.mp3")
+    time.sleep(0.2)
+    assert app.seen == []
+
+
+@only_windows
+def test_the_owner_is_what_tells_them_apart(tmp_path):
+    """管道和檔案問擁有者的方法一樣，用系統的檔案代替別人開的管道。"""
+    import msvcrt
+
+    (tmp_path / "mine").touch()
+    with open(tmp_path / "mine", "rb") as mine, open(Path(os.environ["SYSTEMROOT"]) / "System32" / "kernel32.dll", "rb") as system:
+        assert avatar._own_pipe(msvcrt.get_osfhandle(mine.fileno()))
+        assert not avatar._own_pipe(msvcrt.get_osfhandle(system.fileno()))
+    assert not avatar._own_pipe(0)
+
+
+@only_windows
+def test_asking_whether_the_app_is_open_takes_no_time(home):
+    """每次 hook 都會問。"""
+    FakeApp(home)
+    avatar.running()  # 第一次要載入模組
+    started = time.perf_counter()
+    assert all(avatar.running() for _ in range(20))
+    assert (time.perf_counter() - started) / 20 < 0.03
+
+
+@only_windows
 def test_the_app_sits_next_to_the_program_that_came_with_it(monkeypatch, tmp_path):
     monkeypatch.delenv("ASSISTANT_ARTHUR_APP", raising=False)
     monkeypatch.setattr(state, "REPO", tmp_path / "助教 阿蛇" / "backend")
     monkeypatch.setattr(state, "packaged", lambda: {"version": "1"})
     assert avatar.app_path() == tmp_path / "助教 阿蛇" / "assistant-arthur-desktop.exe"
     assert avatar._plugin() == tmp_path / "助教 阿蛇" / "mod"
+    monkeypatch.setattr(install, "_git_bash", lambda: True)
     command = avatar._ask_command()  # 由 Git Bash 執行：不能有反斜線，路徑有空白也要能用
     assert "\\" not in command and command.startswith('"') and command.endswith('assistant-arthur-desktop.exe" --ask || true')
 
@@ -248,7 +300,8 @@ def test_other_conversations_stay_quiet(home):
     assert [r["cmd"] for r in app.seen] == ["work", "work"]
 
 
-def test_the_question_hook_is_added_once_and_leaves_others_alone():
+def test_the_question_hook_is_added_once_and_leaves_others_alone(monkeypatch):
+    monkeypatch.setattr(install, "_git_bash", lambda: True)
     other = {"matcher": "Bash", "hooks": [{"type": "command", "command": "other.sh"}]}
     settings = {"hooks": {"PermissionRequest": [other], "Stop": []}}
     assert avatar.hook_settings(settings, True)
@@ -261,3 +314,17 @@ def test_the_question_hook_is_added_once_and_leaves_others_alone():
     avatar.hook_settings(empty, True)
     avatar.hook_settings(empty, False)
     assert "PermissionRequest" not in empty["hooks"]
+
+
+def test_the_question_hook_also_works_without_git_bash(monkeypatch):
+    monkeypatch.setattr(state, "IS_WINDOWS", True)
+    monkeypatch.setenv("ASSISTANT_ARTHUR_APP", "C:/Program Files/O'Brien/assistant-arthur-desktop.exe")
+    settings: dict = {"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": None}]}}  # 看不懂的別人的設定要留著
+    for bash in (True, False, True):  # 之後才裝、或移除了 Git：同一條換成另一種寫法
+        monkeypatch.setattr(install, "_git_bash", lambda: bash)
+        assert avatar.hook_settings(settings, True) and not avatar.hook_settings(settings, True)
+        other, ours = settings["hooks"]["PermissionRequest"]
+        hook = ours["hooks"][0]
+        assert other == {"matcher": "Bash", "hooks": None} and ("O'Brien" if bash else "O''Brien") in hook["command"]
+        assert hook.get("shell") == (None if bash else "powershell") and hook["command"].endswith("--ask || true" if bash else "exit 0")
+    assert avatar.hook_settings(settings, False) and settings["hooks"]["PermissionRequest"] == [{"matcher": "Bash", "hooks": None}]

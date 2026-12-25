@@ -6,7 +6,7 @@
 美元只是比較用的單位，不是使用者要付的錢（訂閱方案不照這個收費）。
 
 看不到的用量：Claude Code 有些背景呼叫（重讀整個對話的那種）不寫進對話紀錄，只在對話結束時
-記一筆總帳（cost-state），進行中的對話補不回來。2026-12 對帳 67 個對話，中位數是總帳的 98%，個別可能少算兩成左右。
+記一筆總帳（cost-state），進行中的對話補不回來。跟總帳比，大多只差幾個百分點，個別對話可能少算兩成左右。
 校正用的是同一把尺，所以換算成「占上限幾 %」時大部分會抵銷。
 """
 
@@ -136,7 +136,7 @@ def parse_time(text: str) -> datetime:
     return moment if moment.tzinfo else moment.astimezone()
 
 
-# 底線的是 2026-12-22 改名前的舊名稱：改名前的對話紀錄裡還是舊名稱，要留著才認得出來
+# 底線的是改名前的舊名稱：以前的對話紀錄裡還是舊名稱，要留著才認得出來
 RECORD_SKILLS = ("start-record-token", "stop-record-token", "start_record_token", "stop_record_token")
 
 

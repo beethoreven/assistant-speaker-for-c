@@ -18,4 +18,4 @@ rm -rf "$TARGET"
 mv "$TARGET.new" "$TARGET"
 rm -rf "/Applications/assistant-arthur-desktop.app" # 0.1.0 用的名稱，留著會同時有兩個版本
 codesign --verify --strict "$TARGET"
-echo "已安裝 $VERSION：$TARGET"
+echo "已安裝 ${VERSION}：${TARGET}"

@@ -2,6 +2,7 @@
 using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.Json;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using ComTypes = System.Runtime.InteropServices.ComTypes;
@@ -49,19 +50,24 @@ static class Modeling
 {
     public static ModelingState? State { get; private set; }
     public static string Problem { get; private set; } = "";
+    /// <summary>讀不到是因為背景服務太舊，少了欄位。</summary>
+    public static bool Outdated { get; private set; }
     private static int asked, shown;
     private static bool following;
     private static bool Busy => State is { } s && (s.Installing || s.Backup.Running || s.Projects.Any(p => p.Working));
 
+    /// <summary>多久更新一次（秒）。有事情在做就看得更勤，沒在看就放慢。</summary>
+    internal static int Pace(bool busy, bool seen) => !seen ? 60 : busy ? 2 : 8;
+
     public static async Task Refresh()
     {
         var mine = ++asked;
-        var (now, problem) = ((ModelingState?)null, "");
+        var (now, problem, old) = ((ModelingState?)null, "", false);
         try { now = await Service.Get<ModelingState>("/api/modeling"); }
-        catch (Exception error) { problem = error.Message; }
+        catch (Exception error) { (problem, old) = (error.Message, error is JsonException); }
         if (mine < shown) return; // 比較早問的晚到了
         shown = mine;
-        (State, Problem) = (now ?? State, problem);
+        (State, Problem, Outdated) = (now ?? State, problem, old);
         Ui.Refresh();
         Follow();
     }
@@ -73,17 +79,27 @@ static class Modeling
         following = true;
         while (Busy && Dashboard.Shown is not null)
         {
-            await Task.Delay(2000);
+            await Dashboard.Rest(Pace(true, Dashboard.Seen));
             await Refresh();
         }
         following = false;
     }
 
-    public static async Task Act(string action, object body)
+    /// <summary>做一件事，然後更新畫面。回傳有沒有做成，沒做成的原因會跳出來。</summary>
+    public static async Task<bool> Act(string action, object body)
     {
-        try { await Service.Post($"/api/modeling/{action}", body); }
-        catch (Exception error) { Service.Say(error.Message); }
+        var done = true;
+        try
+        {
+            await Service.Post($"/api/modeling/{action}", body);
+        }
+        catch (Exception error)
+        {
+            done = false;
+            Service.Say(error.Message);
+        }
         await Refresh();
+        return done;
     }
 
     // ---- 傳給別人、從別人那裡拿來 ----
@@ -218,18 +234,13 @@ static class ModelingPage
         var name = Kit.Field("名字，不填就由 Claude 取一個");
         var details = Kit.Field("這個角色自己的資料，例如身高、個性、服裝細節（畫風不用寫，會照你的畫風 DNA）", "", 10);
         var begin = Kit.Card("做一個新角色", "", null,
-            new Well("把角色的參考圖拖進來", Well.Pictures, async file =>
-            {
-                var body = new { picture = file, name = name.Text, details = details.Text };
-                (name.Text, details.Text) = ("", "");
-                await Modeling.Act("new", body);
-            }),
+            new Well("把角色的參考圖拖進來", Well.Pictures, file => Begin(name, details, file)),
             Kit.Fold("modeling-more", "名字和角色資料（可以不填，要填請先填再拖圖）", () => Kit.Column(9, name, details)));
 
         var page = new Live(() => new { ready = Modeling.State is not null, problem = Modeling.State is null ? Modeling.Problem : "" }, () =>
         {
             if (Modeling.State is null)
-                return Modeling.Problem.Length == 0 ? Kit.Waiting("讀取中") : Kit.Card(Kit.Warn($"讀不到建模的資料，背景服務可能還是舊版。（{Modeling.Problem}）"),
+                return Modeling.Problem.Length == 0 ? Kit.Waiting("讀取中") : Kit.Card(Kit.Warn($"讀不到建模的資料{(Modeling.Outdated ? "，背景服務可能還是舊版" : "")}。（{Modeling.Problem}）"),
                     Kit.Button("重新啟動背景服務", () => Ui.Run(async () => { await Service.Restart(); await Modeling.Refresh(); })).Left());
             return Kit.Column(16,
                 Part(() => !Now.Supported, () => null, () => Kit.Card(Kit.Warn("這台電腦不能建模，只能選用做好的角色。"))),
@@ -240,7 +251,7 @@ static class ModelingPage
                 Import(),
                 Part(() => Now.Supported && Listed.Any(), () => Listed.Select(p => p.Id), () => Kit.Column(16, [.. Listed.Select(p => Project(p.Id))])),
                 Kit.Card("我的角色", "要傳給別人，按「管理」再按「匯出模型」。", null, CharacterRows.Build()),
-                Part(() => Service.On("backup"), () => new { Now.Backup, ago = Show.Ago(Now.Backup.Time) }, Copies),
+                Part(() => Service.On("backup"), () => new { Now.Backup, ago = Show.Ago(Now.Backup.Time), daily = Service.On("global_backup") }, Copies),
                 Part(() => Now.Supported && Now.Style.Name.Length > 0, () => Now.Style, StyleCard),
                 Part(() => Now.Supported && Now.Key, () => null, () => KeyCard.Build(true)),
                 Part(() => Now.Supported, () => Now.Token, () => KeyCard.Token(Now.Token)));
@@ -250,13 +261,22 @@ static class ModelingPage
         return board;
     }
 
+    /// <summary>送出新角色。送成了才清空，沒送成不用重打。</summary>
+    internal static async Task Begin(TextBox name, TextBox details, string file)
+    {
+        var sent = new { picture = file, name = name.Text, details = details.Text };
+        if (!await Modeling.Act("new", sent)) return;
+        if (name.Text == sent.name) name.Text = ""; // 不一樣就是已經在打下一個了
+        if (details.Text == sent.details) details.Text = "";
+    }
+
     /// <summary>在這一頁時定期更新；有事情在做的時候 Modeling 自己會看得更勤。</summary>
     private static async void Watch(FrameworkElement page)
     {
         await Modeling.Refresh();
         do // 第一次問到的時候，這一頁可能還沒排好，所以先等過一輪才看還在不在
         {
-            await Task.Delay(8000);
+            await Dashboard.Rest(Modeling.Pace(false, Dashboard.Seen));
             if (page.IsLoaded) await Modeling.Refresh();
         } while (page.IsLoaded);
     }
@@ -311,12 +331,12 @@ static class ModelingPage
     private static Button CopySecond(ModelingState.Shut second) =>
         Kit.Button("複製第二張的提示詞", () => { if (Ui.Copy(second.Prompt)) Service.Say("已複製，貼到畫第一張的那個 ChatGPT 對話。"); });
 
-    private static UIElement ProjectCard(ModelingState.Project project)
+    internal static UIElement ProjectCard(ModelingState.Project project)
     {
         Task Act(string action, object body) => Modeling.Act(action, body);
         Well Redraw(string title) => new(title, Well.Pictures, file => Act("draw", new { id = project.Id, picture = file }));
-        Button Retry(string label, bool main = false) => (main ? Kit.Main(label, Go) : Kit.Button(label, Go)).Left();
-        void Go() => Ui.Run(() => Act("retry", new { id = project.Id }));
+        // 畫面更新之前不能再按：會再切一次圖、再問一次 Claude
+        Button Retry(string label, bool main = false) => (main ? Kit.Main(label, () => { }) : Kit.Button(label, () => { })).Busy(() => Act("retry", new { id = project.Id })).Left();
 
         IEnumerable<UIElement?> Body()
         {
@@ -329,7 +349,7 @@ static class ModelingPage
                     yield return Kit.Fold($"prompt-{project.Id}", project.Custom ? "看提示詞（Claude 依這張圖寫的）" : "看提示詞（固定的版本）", () =>
                     {
                         var wish = Kit.Field("想改什麼，例如：不要披風、換成短髮");
-                        return Kit.Column(10, Kit.Copyable(project.Prompt), Kit.Row(8, wish.Fill(), Kit.Button("請 Claude 重寫", () => Ui.Run(() => Act("rewrite", new { id = project.Id, wish = wish.Text })))));
+                        return Kit.Column(10, Kit.Copyable(project.Prompt), Kit.Row(8, wish.Fill(), Kit.Button("請 Claude 重寫", () => { }).Busy(() => Act("rewrite", new { id = project.Id, wish = wish.Text }))));
                     });
                     yield return Kit.Item("第二步：在同一個對話再要一張閉眼、閉嘴的", CopySecond(project.Second));
                     yield return Kit.Callout("第一張畫好之後，貼上這段提示詞再送出一次。有這一張，眨眼和閉嘴就是角色自己的樣子；沒有也能做，由程式推算。").Muted();
@@ -338,7 +358,7 @@ static class ModelingPage
                 case "rejected":
                     yield return Kit.Column(5, [Kit.Warn(project.Message), .. project.Problems.Select(p => Kit.Text($"• {p}"))]);
                     yield return Kit.Row(8, Kit.Main("複製修正指示", () => { if (Ui.Copy(project.Fix)) Service.Say("修正指示已複製，貼給 ChatGPT 請它改。"); }).With(b => b.IsEnabled = project.Fix.Length > 0),
-                        project.Insist ? Kit.Button("還是用這張", () => Ui.Run(() => Act("draw", new { id = project.Id, anyway = true }))) : null);
+                        project.Insist ? Kit.Button("還是用這張", () => { }).Busy(() => Act("draw", new { id = project.Id, anyway = true })) : null);
                     yield return Redraw("把改好的圖拖進來");
                     break;
                 case "waiting":
@@ -400,7 +420,7 @@ static class ModelingPage
     {
         var backup = Now.Backup;
         void Act(string action) => Ui.Run(() => Modeling.Act(action, new { }));
-        return Kit.Card("人物備份", "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。設定每天中午也會自動備份。", null,
+        return Kit.Card("人物備份", "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。" + (Service.On("global_backup") ? "設定每天中午也會自動備份。" : "設定要每天中午自動備份的話，到「總覽」打開「全域備份」。"), null,
             backup.Pending.Length > 0 ? Kit.Warn($"還沒備份：{string.Join("、", backup.Pending)}")
                 : backup.Time is not { } time ? Kit.Text("這台還沒有做好的角色。").Muted()
                 : backup.Newer.Length + backup.Apart.Length == 0 ? Kit.Label($"都備份好了，上次備份是{Show.Ago(time)}", Sign.Done, "Good") : null,

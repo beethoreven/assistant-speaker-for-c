@@ -11,7 +11,7 @@ from pathlib import Path
 
 from assistant_arthur import state, token_usage as tu
 
-INDEX_VERSION = 2  # 價目或解析方式改了就加一，讓快取重建
+INDEX_VERSION = 3  # 價目或解析方式改了就加一，讓快取重建
 KEEP_DAYS = 31
 # 每個人的額度重設時間不同，查到過官方重設時間就以官方的為準，再來是使用者自己寫在 WEEK_RESET_FILE 的，都沒有才從每週一開始算。
 DEFAULT_WEEK_RESET = datetime(2026, 1, 5).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -27,7 +27,7 @@ class Index:
         self.changed = False
         self.memory: dict[str, tu.Transcript] = {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(state.read_text(path))
             self.files = data["files"] if data.get("key") == self._key() else {}
         except (OSError, ValueError, KeyError, AttributeError):
             self.files = {}
@@ -116,7 +116,7 @@ class Ledger:
     def _five_starts(self) -> list[float]:
         """模擬官方 5 小時窗口的起點：第一次呼叫起算（往前取整到 10 分鐘），滿 5 小時後的下一次呼叫開新窗口。
 
-        2026-12 拿三次官方重設時間比對，全部吻合。別台電腦先開了窗口時會有出入。"""
+        跟官方的重設時間比對過，是吻合的。別台電腦先開了窗口時會有出入。"""
         span, starts = tu.KINDS["five"].total_seconds(), []
         for moment in self._times:
             if not starts or moment >= starts[-1] + span:
@@ -198,7 +198,7 @@ def set_week_reset(weekday: int, clock: str, at: datetime) -> None:
 
 def _own_week_reset() -> str:
     try:
-        text = (state.state_dir() / WEEK_RESET_FILE).read_text(encoding="utf-8").strip()
+        text = state.read_text(state.state_dir() / WEEK_RESET_FILE).strip()
         tu.parse_time(text)
         return text
     except FileNotFoundError:
@@ -313,7 +313,7 @@ def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = N
 def read_weeks(path: Path) -> list[dict]:
     """新的在前。檔案壞掉就拋出錯誤，不要當成空的而把舊紀錄蓋掉。"""
     try:
-        return sorted(json.loads(path.read_text(encoding="utf-8")), key=lambda w: w["start"], reverse=True)
+        return sorted(json.loads(state.read_text(path)), key=lambda w: w["start"], reverse=True)
     except FileNotFoundError:
         return []
 

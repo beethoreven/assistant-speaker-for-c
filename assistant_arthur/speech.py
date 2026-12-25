@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 import signal
@@ -17,11 +18,37 @@ DEFAULT_VOICE = "Meijia"  # macOS 內建的台灣中文聲音（美佳），只�
 # Windows 沒指定 ASSISTANT_ARTHUR_VOICE 時，挑第一個台灣中文（zh-TW）的 SAPI 聲音，沒有就用系統預設聲音
 
 _FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.S | re.M)
-_SOURCES = re.compile(r"^\s*(?:Sources|資料來源|參考資料)\s*[:：].*\Z", re.S | re.M)
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
-_URL = re.compile(r"https?://\S+|www\.\S+")
-_PATH = re.compile(r"(?:~|\.{1,2})?(?:/[\w.@~+-]+){2,}/?")
-_HTML_TAG = re.compile(r"<[^>\n]+>")
+# 網址停在第一個不能放在網址裡的字（中文、全形標點、引號）；結尾的標點是句子的，不是網址的。
+# 網址中間的 <帳號> 這種要使用者代換的部分也算網址
+_URL_PART = r"(?:[A-Za-z0-9\-._~:/?#\[\]@!$&()*+,;=%{}]|(?<=[/=])<[^<>\s]+>)+(?<![.,;:!?()\[\]*])"
+_URL = re.compile(rf"<?(?:https?://|www\.){_URL_PART}>?")
+# 同一行寫完的只拿掉那一行；標題自己一行的，連下面的來源清單一起拿掉，到空行或別的內容為止。
+# 開頭或結尾是連結的項目才算來源：「- 打開（網址），按允許」是接在後面的步驟，要念
+_LINK = rf"(?:\[[^\]\n]*\]\([^)\n]*\)|<?https?://{_URL_PART}>?)"
+_BULLET = r"(?:[-*+]|\d+[.)]|\[\d+\])"
+_SOURCES = re.compile(
+    r"^[ \t]*(?:Sources|資料來源|參考資料)[ \t]*[:：]"
+    rf"(?:[ \t]*\n(?:[ \t]*\n)?(?:[ \t]*(?:(?:{_BULLET}[ \t]*)?{_LINK}.*|{_BULLET}.*{_LINK}[ \t)）。.]*)(?:\n|\Z))+|.*)", re.M)
+_BARE_URL = re.compile(  # 沒寫 https 的，留下網站名稱
+    rf"(?<![A-Za-z0-9.-])((?:(?:[A-Za-z0-9-]+\.)+(?:com|org|net|io|dev|app|ai|tw)|localhost|\d+(?:\.\d+){{3}})(?::\d+)?)/[\w.~-]+/{_URL_PART}", re.A)
+_NAME = r"[A-Za-z0-9_.@~+-]"
+_PATH = re.compile(rf"""
+    # 斜線、~/、./ 開頭。前面緊接著字的是「早/中/晚」和日期，不是路徑（「C++/Java」、「**Mac**/Windows」也算）；只有常見的根目錄例外。
+    # 中文資料夾、檔名要後面還有斜線或副檔名才算，不然會吃掉接在路徑後面的句子
+    (?: (?<![\w+\#%)\]）」』])(?<![A-Za-z0-9][`*])(?<![A-Za-z0-9]\*\*)(?:~|\.{{1,2}})? | (?<![A-Za-z0-9_])(?=/(?:Users|home|usr|etc|var|opt|tmp)/) )
+    /{_NAME}+ (?: /(?: Application\ Support | {_NAME}+ | [\w.@~+-]+(?=/) | [\w@~+-]+\.[A-Za-z0-9]+ ) )+ /?
+    # 開頭沒有斜線的：要包在反引號裡，或小寫開頭而且結尾有副檔名（「v3.x」不是），才看得出來不是「Mac/Windows/Linux」
+  | (?<=`)\.?[A-Za-z_]{_NAME}*(?:/{_NAME}+){{2,}}/?(?=`)
+  | (?<![A-Za-z0-9_.~/-])\.?[a-z_][A-Za-z0-9_@~+-]*(?:/{_NAME}+)+/{_NAME}*\.(?!x(?![A-Za-z0-9]))[A-Za-z][A-Za-z0-9]{{0,4}}(?![A-Za-z0-9])
+""", re.X)
+# 只認真的 HTML 標籤和註解：<檔名>、「A < 3 而且 B > 5」都是要念的內容
+_HTML_TAG = re.compile(
+    r"<!(?:--.*?--|doctype[^<>\n]*)>|</?(?:a|abbr|article|aside|audio|b|blockquote|body|br|button|canvas|caption|center|cite|code|col|colgroup|"
+    r"dd|del|details|dfn|dialog|div|dl|dt|em|fieldset|figcaption|figure|font|footer|form|h[1-6]|head|header|hr|html|i|iframe|img|input|ins|"
+    r"kbd|label|legend|li|link|main|mark|meta|nav|ol|optgroup|option|p|picture|pre|progress|q|s|samp|script|section|select|small|source|span|"
+    r"strike|strong|style|sub|summary|sup|svg|table|tbody|td|template|textarea|tfoot|th|thead|title|tr|u|ul|var|video|wbr)"
+    r"""(?:\s+[a-z_:@][\w:.-]*(?:\s*=\s*(?:"[^"\n]*"|'[^'\n]*'|[^\s"'<>]+))?)*\s*/?>""", re.I | re.A)
 _FACE_MARK = re.compile(r"\x02([^\x03]*)\x03")  # 文字檔裡用控制字元記住表情，不會被當成要念的內容
 
 
@@ -40,14 +67,15 @@ def _drop_tables(text: str) -> str:
 
 
 def to_speech_text(reply: str) -> str:
-    text = sections.FACE.sub("\x02\\1\x03", reply)
+    text = sections.FACE.sub("\x02\\1\x03\n", reply)  # 記號自己一行，下一行開頭的項目符號、表格才認得出來
     text = _SOURCES.sub("", text)
     text = _FENCE.sub("（程式碼略過。）", text)
     text = _drop_tables(text)
     text = _MD_LINK.sub(r"\1", text)
-    text = _URL.sub("", text)
-    text = _PATH.sub("", text)
     text = _HTML_TAG.sub("", text)
+    text = _URL.sub("", text)
+    text = _BARE_URL.sub(r"\1", text)
+    text = _PATH.sub("", text)
     text = text.replace("`", "")
     text = re.sub(r"^\s{0,3}#{1,6}\s*", "", text, flags=re.M)  # 標題記號
     text = re.sub(r"^\s*>\s?", "", text, flags=re.M)  # 引用記號
@@ -62,7 +90,7 @@ def segments(text: str) -> list[tuple[str | None, str]]:
     """依表情記號切開：[(表情, 要念的文字)]。沒有記號就是整段、沒有表情。"""
     parts = _FACE_MARK.split(text)
     pairs = [(None, parts[0]), *zip(parts[1::2], parts[2::2])]
-    return [(face or None, body.strip()) for face, body in pairs if body.strip()]
+    return [(face or None, body.strip()) for face, body in pairs if re.search(r"\w", body)]  # 只剩標點的（例如只有一個網址）不念
 
 
 def plain(text: str) -> str:
@@ -85,24 +113,31 @@ def _Lock():
     return state.FileLock(LOCK, wait=5)
 
 
-def _command_line(pid: int) -> str:
-    try:
-        if state.IS_WINDOWS:
-            result = state.run_hidden(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                 f"(Get-CimInstance Win32_Process -Filter 'ProcessId={int(pid)}').CommandLine"],
-                capture_output=True, text=True, timeout=8,
-            )
-        else:
-            result = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
-    except subprocess.TimeoutExpired:
-        return ""
-    return result.stdout
+def _created(pid: int) -> float:
+    """程序的建立時間（Windows）；沒有這個程序就是無限大。直接問系統：開 PowerShell 查要一秒以上，電腦忙的時候還會查不到。"""
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    kernel32.OpenProcess.restype = ctypes.c_void_p
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return math.inf
+    times = [ctypes.c_ulonglong() for _ in range(4)]  # 建立、結束、核心、使用者時間
+    found = kernel32.GetProcessTimes(ctypes.c_void_p(handle), *map(ctypes.byref, times))
+    kernel32.CloseHandle(ctypes.c_void_p(handle))
+    return times[0].value / 1e7 - 11644473600 if found else math.inf  # 從 1601 年起算、單位 100 奈秒，換成 time.time() 的算法
 
 
 def _is_our_worker(pid: int) -> bool:
-    """pid 可能已被系統重用，確認它真的是我們的朗讀程序才動它。"""
-    return "assistant_arthur.speech --worker" in _command_line(pid)
+    """pid 可能已被系統重用，確認它真的是我們的朗讀程序才動它。查不出來就拋 TimeoutError。"""
+    if state.IS_WINDOWS:
+        # pid 檔是朗讀程序一啟動就寫的：重用同一個編號的程序，建立時間一定比 pid 檔晚（留 1 秒給時鐘的誤差）
+        return _created(pid) <= _pidfile().stat().st_mtime + 1
+    try:
+        result = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        raise TimeoutError("查不出正在念的是不是這個程式，這次先不念")
+    return "assistant_arthur.speech --worker" in result.stdout
 
 
 def _kill(pid: int) -> bool:
@@ -110,12 +145,14 @@ def _kill(pid: int) -> bool:
         # /T 連同正在播放的子程序（PowerShell 的 SAPI）一起停。強制結束時 worker 的 finally 不會跑，
         # 所以 speak_end 事件由這裡補記；暫存檔由 state.cleanup() 清。
         try:
-            result = state.run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=8)
+            state.run_hidden([state.system_tool("taskkill"), "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=8)
         except subprocess.TimeoutExpired:
-            return False
-        if result.returncode == 0:
-            state.emit("speak_end", returncode="stopped")
-        return result.returncode == 0
+            pass
+        # 不看 taskkill 的回傳碼：子程序先停掉時，上層的啟動器會自己跟著結束，taskkill 就回報它停不掉
+        if state.pid_alive(pid):
+            raise TimeoutError("停不掉正在念的聲音，這次先不念新的")
+        state.emit("speak_end", returncode="stopped")
+        return True
     try:
         os.killpg(pid, signal.SIGTERM)
     except (ProcessLookupError, PermissionError):
@@ -132,14 +169,14 @@ def is_speaking() -> bool:
 
 
 def _stop_unlocked() -> bool:
+    # 查不出來或停不掉時會拋 TimeoutError，這次就不念新的：pid 檔要留著，之後按停止才找得到還在念的
     try:
         pid = int(_pidfile().read_text(encoding="utf-8").strip())
+        stopped = _is_our_worker(pid) and _kill(pid)
     except (FileNotFoundError, ValueError):
         return False
     _pidfile().unlink(missing_ok=True)
-    if not _is_our_worker(pid):
-        return False
-    return _kill(pid)
+    return stopped
 
 
 def stop() -> bool:
@@ -217,7 +254,7 @@ def _builtin(text: str, save_to: str = "") -> int:
             fh.write(text)
         try:
             result = state.run_hidden(
-                ["powershell", "-NoProfile", "-NonInteractive", "-Command", _SAPI],
+                [state.system_tool("powershell"), "-NoProfile", "-NonInteractive", "-Command", _SAPI],
                 capture_output=True, text=True,
                 env={**os.environ, "AA_TEXT": path, "AA_SAVE": save_to, "AA_VOICE": os.environ.get("ASSISTANT_ARTHUR_VOICE", "")},
             )
@@ -225,7 +262,8 @@ def _builtin(text: str, save_to: str = "") -> int:
             Path(path).unlink(missing_ok=True)
     else:
         voice = os.environ.get("ASSISTANT_ARTHUR_VOICE", DEFAULT_VOICE)
-        result = subprocess.run(["say", "-v", voice, *(["-o", save_to] if save_to else []), text], capture_output=True, text=True)
+        # 前面加一個空白：文字開頭是「-」時（例如「--port 改好了」）才不會被當成 say 的選項
+        result = subprocess.run(["say", "-v", voice, *(["-o", save_to] if save_to else []), " " + text], capture_output=True, text=True)
     if result.returncode != 0:
         state.log_error("say", RuntimeError(result.stderr.strip() or result.returncode))
     return result.returncode

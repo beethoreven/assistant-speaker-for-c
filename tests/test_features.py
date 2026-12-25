@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import arthurctl, backup, features, install, state
+from assistant_arthur import arthurctl, avatar, dashboard, features, install, state
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGLISH = (
@@ -21,6 +21,11 @@ ENGLISH = (
 @pytest.fixture(autouse=True)
 def isolated(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+
+def choose_a_place():
+    place = {"owner": "t", "global": "https://example.com/x.git", "characters": "https://example.com/x.git"}
+    (state.state_dir() / "backup-place.json").write_text(json.dumps(place), encoding="utf-8")
 
 
 def test_defaults_existing_on_new_off():
@@ -46,11 +51,24 @@ def test_child_needs_parent(capsys):
     assert "「朗讀」關著，鎖定為關" in capsys.readouterr().out
 
 
-def test_all_off_and_on():
+def test_all_off_and_on(capsys):
+    choose_a_place()
     features.set_all(False)
     assert not any(features.enabled(f.key) for f in features.FEATURES)
-    features.set_all(True)
+    assert arthurctl.main(["all-on"]) == 0 and capsys.readouterr().out == "所有外掛功能都已開啟。\n"
     assert all(features.enabled(f.key) for f in features.FEATURES if "avatar" not in (f.key, f.parent))  # 人物看 App 有沒有開著
+
+
+def test_all_on_skips_what_cannot_be_on_yet(capsys):
+    features.set_all(False)
+    assert arthurctl.main(["all-on"]) == 0
+    said = capsys.readouterr().out
+    backups = {"backup", "global_backup", "records_backup"}
+    assert {f.key for f in features.FEATURES if f"- {f.name}：" in said} == backups and "GitHub" in said and "要先打開「備份」" in said
+    assert not any(features.switched_on(key) for key in backups)
+    assert all(features.enabled(f.key) for f in features.FEATURES if f.key not in backups and "avatar" not in (f.key, f.parent))
+    choose_a_place()
+    assert features.set_all(True) == {} and all(features.enabled(key) for key in backups)
 
 
 @pytest.fixture
@@ -64,6 +82,7 @@ def linked(tmp_path, monkeypatch):
 
 
 def test_skills_come_and_go_with_their_switch(linked):
+    choose_a_place()
     everything = linked()
     assert everything == {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
     features.set_enabled("handoff", False)
@@ -84,13 +103,26 @@ def test_another_copy_of_the_program_leaves_the_skills_alone(linked):
     assert linked() == before
 
 
-def test_backup_needs_a_place_first(monkeypatch, capsys):
-    monkeypatch.setattr(backup, "origin", lambda: "")
+def test_backup_needs_a_place_first(capsys):
     features.set_enabled("backup", False)
     assert arthurctl.main(["on", "備份"]) == 1 and "GitHub" in capsys.readouterr().out
+    status, answer = dashboard.act("/api/feature", {"key": "backup", "on": True})  # 網頁和 App 拿到的
+    assert status == 409 and list(answer) == ["error"] and "GitHub" in answer["error"]
     assert not features.enabled("backup") and features.locked_by("global_backup").key == "backup"
-    monkeypatch.setattr(backup, "origin", lambda: "https://example.com/x.git")
+    features.set_enabled("backup", True)  # 還不能選位置的舊版本就開著了
+    assert arthurctl.main(["on", "全域備份"]) == 1 and "GitHub" in capsys.readouterr().out
+    choose_a_place()
     assert arthurctl.main(["on", "備份"]) == 0 and features.enabled("backup")
+    assert dashboard.act("/api/feature", {"key": "global_backup", "on": True}) == (200, {"ok": True})
+
+
+def test_the_switch_counts_even_if_claude_codes_settings_are_broken(monkeypatch):
+    def broken(on):
+        raise ValueError("Claude Code 的設定檔第 1 行附近不是正確的 JSON，所以沒有改它。")
+
+    monkeypatch.setattr(avatar, "apply_chat", broken)
+    features.set_enabled("avatar_chat", True)
+    assert features.switched_on("avatar_chat") and "沒有改它" in (state.state_dir() / "error.log").read_text(encoding="utf-8")
 
 
 def test_corrupt_file_falls_back_to_defaults():

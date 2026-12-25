@@ -5,7 +5,7 @@
   uninstall  拿掉上面那些和跟人物對話的外掛。狀態資料夾、金鑰和 App 本身不動
   stop       停掉正在用這份程式的背景程序，其他都不動。Windows 的安裝程式換檔案前跑：執行中的檔案換不掉
   claude     這台有沒有能用的 Claude Code：ready、signed_out、missing、unknown
-  fresh      這台是不是第一次裝：yes、no。要在 install 之前問
+  fresh      這台是不是第一次裝：yes、no。要在 install 之前問；第一次的 install 沒做完，再問還是 yes
 uninstall 和 stop 只動這一份程式的：這台改用別的地方的程式（例如開發用的 repo）之後才移除 App，不會連那一份一起拿掉。
 
 正在使用的是哪一份程式，記在狀態資料夾的 installed.json：App 看它決定要不要設定。從 repo 執行 install.sh 也會改它。
@@ -30,9 +30,20 @@ def record() -> Path:
     return state.state_dir() / "installed.json"
 
 
+def _unfinished() -> Path:
+    """第一次設定開始了、還沒做完的記號。"""
+    return state.state_dir() / "first-setup"
+
+
+def _record(build: str) -> None:
+    state.write_atomic(record(), json.dumps({"program": str(state.REPO), "build": build}, ensure_ascii=False, indent=2))
+
+
 def remember() -> None:
+    """設定做完了，記下用的是這一份程式。"""
     built = state.packaged()
-    state.write_atomic(record(), json.dumps({"program": str(state.REPO), "build": built["build"] if built else ""}, ensure_ascii=False, indent=2))
+    _record(built["build"] if built else "")
+    _unfinished().unlink(missing_ok=True)
 
 
 def _program_of(service) -> Path | None:
@@ -51,7 +62,7 @@ def _ours() -> list:
 
 def _in_use() -> str:
     try:
-        return json.loads(record().read_text(encoding="utf-8"))["program"]
+        return json.loads(state.read_text(record()))["program"]
     except (OSError, ValueError, KeyError):
         return ""
 
@@ -79,16 +90,25 @@ def carry_over() -> None:
 
 
 def first_time() -> bool:
-    """這台從來沒裝過、也沒跑過。升級、重裝、從 repo 換成安裝檔的都不算，開關要照舊。
+    """這台從來沒裝過、也沒跑過，或第一次設定還沒做完。升級、重裝、從 repo 換成安裝檔的都不算，開關要照舊。
     不能看狀態資料夾在不在：App 一打開就會建立它。"""
-    used = any((state.state_dir() / name).exists() for name in ("installed.json", "features.json", "runs.json"))
+    if record().exists():
+        return False
+    if _unfinished().exists():
+        return True
+    used = any((state.state_dir() / name).exists() for name in ("features.json", "runs.json"))
     return not used and _program_of(dashboard) is None and not install.hooked(Path.home())
 
 
-def set_up() -> list[str]:
-    fresh = first_time()
-    if fresh:
+def begin() -> None:
+    """第一次裝就只開小助手。上次沒做完、再來一次的，開關已經設好了，不再重設。"""
+    if first_time() and not (state.state_dir() / "features.json").exists():
+        state.write_atomic(_unfinished(), "")
         features.start_fresh()
+
+
+def set_up() -> list[str]:
+    begin()
     carry_over()
     messages = install.link_skills(Path.home())
     messages.append(install.install_settings(Path.home()))
@@ -96,8 +116,8 @@ def set_up() -> list[str]:
         if "失敗" in result:
             raise RuntimeError(result)
         messages.append(result)
-    if fresh:
-        messages.append(avatar.apply_chat(features.switched_on("avatar_chat")))
+    if features.switched_on("avatar_chat"):  # 每次都做：上次可能沒做到這裡，更新時外掛的連結也要跟著換
+        messages.append(avatar.apply_chat(True))
     remember()
     return messages
 
@@ -109,23 +129,40 @@ def _leave_nothing() -> None:
         state.remove_tree(folder)
 
 
-def take_down() -> list[str]:
-    home = Path.home()
-    avatar.apply_chat(False)
-    install.change_settings(home, install.drop_hooks)
-    removed = install.unlink_skills(home)
+def _remove_service(service, args: list[str]) -> None:
     if state.IS_WINDOWS:
-        speech.stop()
-    for service, args in _ours():
-        if state.IS_WINDOWS:
-            winsched.remove(service.WINDOWS_TASK, args)
-        else:
-            subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(service.plist_path())], capture_output=True)
-            service.plist_path().unlink(missing_ok=True)
-    avatar.forget_login()
-    _end_the_rest()
-    if _in_use() == str(state.REPO):
-        record().unlink()  # 最後才拿掉：前面有一步沒做成的話，App 還要讓人再按一次「移除」
+        winsched.remove(service.WINDOWS_TASK, args)
+    else:
+        subprocess.run(["launchctl", "bootout", f"gui/{os.getuid()}", str(service.plist_path())], capture_output=True)
+        service.plist_path().unlink(missing_ok=True)
+
+
+def take_down() -> list[str]:
+    """一樣一樣分開拿掉：有一樣沒做成（例如 Claude Code 的設定檔壞了），其他的照樣做完，最後一起說。"""
+    home, problems = Path.home(), []
+
+    def attempt(step, *args):
+        try:
+            return step(*args)
+        except Exception as error:
+            problems.append(str(error) or repr(error))
+
+    attempt(avatar.apply_chat, False)
+    attempt(install.change_settings, home, install.drop_hooks)
+    removed = attempt(install.unlink_skills, home)
+    if state.IS_WINDOWS:
+        attempt(speech.stop)
+    for service, args in attempt(_ours) or []:
+        attempt(_remove_service, service, args)
+    attempt(avatar.forget_login)
+    attempt(_end_the_rest)
+    ours = _in_use() == str(state.REPO)
+    if problems:
+        if ours:
+            _record("")  # 還是這一份，App 才能再按一次「移除」；版本拿掉，留下來繼續用或重裝同一版時才會重新設定
+        raise RuntimeError(f"有些沒有拿掉，其他的都拿掉了。{'；'.join(dict.fromkeys(problems))}")
+    if ours:
+        record().unlink()
     _leave_nothing()
     return [f"已拿掉 {len(removed)} 個 skill、hook、背景服務和排程。"]
 

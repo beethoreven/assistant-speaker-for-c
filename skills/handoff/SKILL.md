@@ -7,7 +7,7 @@ description: 交接紀錄與待辦：讀這個專案資料夾上一個 session �
 
 每個 session 回完話時，全域 Stop hook 會自動覆寫一份精簡的交接紀錄（assistant-arthur 專案的 `assistant_arthur/handoff.py`），長度上限約三千字，只含使用者交代的事、改過的檔案、最近回覆的固定區段。這個 skill 負責讀和管理它。
 
-用 Bash 執行這個 skill 資料夾裡的 `handoffctl`（載入 skill 時會告訴你資料夾位置），紀錄依對話開始時的專案資料夾分類：
+用 Bash 執行這個 skill 資料夾裡的 `handoffctl`（載入 skill 時會告訴你資料夾位置），紀錄依對話開始時的專案資料夾分類，在專案的 `.claude/worktrees/` 底下開的算在原本的專案：
 
 | 使用者的意思 | 參數 |
 |---|---|

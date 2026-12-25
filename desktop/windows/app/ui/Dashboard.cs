@@ -21,7 +21,10 @@ sealed class Dashboard : Window
 
     private static string Place => Path.Combine(Store.Folder, "desktop-window.json");
     private static Page page = Page.Overview;
+    private static TaskCompletionSource waking = new();
     public static Dashboard? Shown { get; private set; }
+    /// <summary>有沒有人可能在看：沒打開、縮到最小都不算。</summary>
+    public static bool Seen => Shown is { WindowState: not WindowState.Minimized };
 
     private readonly ContentControl body = new() { Focusable = false };
     private readonly Grid over = new();
@@ -72,6 +75,7 @@ sealed class Dashboard : Window
         Content = whole;
         // 放到最大時，Windows 會讓視窗超出螢幕一點，內容要縮回來
         StateChanged += (_, _) => whole.Margin = new(WindowState == WindowState.Maximized ? 8 : 0);
+        StateChanged += (_, _) => { if (Seen) Wake(); };
         PreviewKeyDown += (_, e) => { if (e.Key == Key.Escape && closeSheet is { } close) { e.Handled = true; close(); } };
         Turn(page);
         Watch();
@@ -166,6 +170,7 @@ sealed class Dashboard : Window
             _ => SettingsPage.Build(),
         };
         Ui.Refresh();
+        Wake();
     }
 
     /// <summary>蓋在這個視窗上面的一張面板，按 Esc 或背景會關掉。</summary>
@@ -212,7 +217,20 @@ sealed class Dashboard : Window
     /// <summary>小面板裡的按鈕：一顆一排，跟面板一樣寬。</summary>
     public static Button Wide(Button button) => button.With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Height = 36; });
 
-    /// <summary>視窗開著才更新；說話或備份中看得勤一點。</summary>
+    /// <summary>多久更新一次（秒），跟網頁版一樣：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。</summary>
+    internal static int Pace(bool busy, bool seen, Page page, bool offline) => busy ? 1 : seen && (offline || page is Page.Overview or Page.Interaction) ? 5 : 60;
+
+    /// <summary>等到下次該更新的時候。換頁、從縮小回來時會提早結束，視窗關掉也是。</summary>
+    public static Task Rest(int seconds) => Task.WhenAny(waking.Task, Task.Delay(TimeSpan.FromSeconds(seconds)));
+
+    internal static void Wake()
+    {
+        var resting = waking;
+        waking = new();
+        resting.SetResult();
+    }
+
+    /// <summary>視窗開著才更新。</summary>
     private async void Watch()
     {
         App.Browse();
@@ -223,7 +241,7 @@ sealed class Dashboard : Window
         {
             if (backing && !Service.BackingUp) await Service.CheckProjects(); // 剛備份完，重新看一次
             backing = Service.BackingUp;
-            await Task.Delay(Service.BackingUp || Service.Speaking ? 1000 : 5000);
+            await Rest(Pace(Service.BackingUp || Service.Speaking, Seen, page, Service.Offline is not null));
             if (!closed) await Service.Refresh();
         }
     }
@@ -268,6 +286,7 @@ sealed class Dashboard : Window
         closeSheet?.Invoke(); // 面板跟著視窗一起關，它的收尾也要做
         Content = null;
         Shown = null;
+        Wake();
     }
 }
 
@@ -357,10 +376,14 @@ static class OverviewPage
 
     private static double? LastBackup => Service.State?.Features.FirstOrDefault(f => f.Key == "global_backup")?.LastRun;
 
-    private static UIElement Global() => new Live(() => { var b = Service.State!.Backup; return new { b.Last, b.Ok, b.Scheduled, b.Skipped, b.Job }; }, () =>
+    /// <summary>開關關著的話，排程有裝也不會備份。</summary>
+    internal static string Daily(bool on, bool scheduled) => !on ? "每天的自動備份沒有打開，要用的話到上面的「功能開關」打開「全域備份」。"
+        : scheduled ? "每天中午 12:00 自動備份，有變更才推上 GitHub。" : "還沒設定每天的自動備份。";
+
+    private static UIElement Global() => new Live(() => { var b = Service.State!.Backup; return new { on = Service.On("global_backup"), b.Last, b.Ok, b.Scheduled, b.Skipped, b.Job }; }, () =>
     {
         var backup = Service.State!.Backup;
-        return Kit.Card("全域備份", backup.Scheduled ? "每天中午 12:00 自動備份，有變更才推上 GitHub。" : "還沒設定每天的自動備份。",
+        return Kit.Card("全域備份", Daily(Service.On("global_backup"), backup.Scheduled),
             Kit.Button("立刻備份", () => Ui.Run(() => Service.Act("/api/backup", new { what = "global" }, "開始備份全域設定"))).With(b => b.IsEnabled = !backup.Job.Running),
             Kit.Label(backup.Last.Length == 0 ? "還沒備份過。" : backup.Last, backup.Ok ? Sign.Done : Sign.Warning, backup.Ok ? "Good" : "Warn"),
             backup.Job.Running ? Kit.Waiting($"正在備份：{backup.Job.What}") : backup.Job.Result.Length > 0 ? Kit.Copyable(backup.Job.Result) : null,

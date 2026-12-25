@@ -3,8 +3,8 @@ using System.Text.Json;
 
 namespace AssistantArthurDesktop;
 
-/// <summary>一個角色：avatars/〈代號〉/ 裡有 character.p2lrt，個性寫在 profile.json（可省略）。Stamp 是角色檔的修改時間，沒變就不用重新載入。</summary>
-record Avatar(string Id, string Name, string Model, Profile Profile, DateTime Stamp);
+/// <summary>一個角色：avatars/〈代號〉/ 裡有 character.p2lrt，個性寫在 profile.json（可省略）。Stamp 是角色檔的修改時間，沒變就不用重新載入。Problem 是個性檔讀不懂的原因。</summary>
+record Avatar(string Id, string Name, string Model, Profile Profile, DateTime Stamp, string? Problem = null);
 
 /// <summary>這個 App 的設定。Position 是視窗左下角在桌面上的位置；沒有就放在螢幕右下角。Width 是視窗寬度，高度依比例。</summary>
 record Preferences
@@ -75,13 +75,34 @@ static class Store
         return !Directory.Exists(folder) ? [] : [.. Directory.EnumerateDirectories(folder).Select(Load).OfType<Avatar>().OrderBy(a => a.Id, StringComparer.Ordinal)];
     }
 
+    /// <summary>個性檔讀不懂、上一次還沒說過的，一個角色一行。</summary>
+    public static IEnumerable<string> Problems(List<Avatar> now, List<Avatar> before) =>
+        now.Where(a => a.Problem is not null && before.Find(b => b.Id == a.Id)?.Problem != a.Problem).Select(a => $"角色 {a.Id} 的個性檔讀不懂，先用預設的個性：{a.Problem}");
+
     private static Avatar? Load(string folder)
     {
         var id = Path.GetFileName(folder);
         var model = Path.Combine(folder, "character.p2lrt");
         if (id.StartsWith('.') || !File.Exists(model)) return null;
-        var profile = Read<Profile>(Path.Combine(folder, "profile.json")) ?? new(); // 個性檔寫壞時照樣能用這個角色，只是回到預設個性
-        return new(id, profile.Name.Length > 0 ? profile.Name : id, model, profile, File.GetLastWriteTimeUtc(model));
+        var (profile, problem) = Personality(Path.Combine(folder, "profile.json"));
+        return new(id, profile.Name.Length > 0 ? profile.Name : id, model, profile, File.GetLastWriteTimeUtc(model), problem);
+    }
+
+    /// <summary>不能是空的欄位寫了 null，也算讀不懂。</summary>
+    private static readonly JsonSerializerOptions Strict = new(Snake) { RespectNullableAnnotations = true };
+
+    /// <summary>個性檔可以沒有。寫壞時照樣能用這個角色，只是回到預設個性。原因只說在哪一行，不帶檔案的內容：JsonException 的說明裡可能有。</summary>
+    private static (Profile Profile, string? Problem) Personality(string place)
+    {
+        try
+        {
+            var profile = JsonSerializer.Deserialize<Profile>(File.ReadAllText(place), Strict) ?? throw new JsonException();
+            // 上面的檢查不看表格裡面的值；放過去的話，算表情時會出錯，App 連打開都不行
+            return profile.Limits.ContainsValue(null!) || profile.Replace.ContainsValue(null!) || profile.Expressions.ContainsValue(null!) ? (new(), "內容不對") : (profile, null);
+        }
+        catch (FileNotFoundException) { return (new(), null); }
+        catch (JsonException error) { return (new(), $"第 {(error.LineNumber ?? 0) + 1} 行{(error.InnerException is JsonException ? "格式" : "內容")}不對"); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return (new(), error.Message); }
     }
 
     public static Preferences Preferences(string? folder = null) => Read<Preferences>(Path.Combine(folder ?? Folder, "desktop.json")) ?? new();
@@ -90,4 +111,42 @@ static class Store
     /// <summary>還沒確定送到的話，App 重開之後接著送。</summary>
     public static List<T> Queue<T>(string? folder = null) => Read<List<T>>(Path.Combine(folder ?? Folder, "desktop-queue.json")) ?? [];
     public static void SaveQueue<T>(IEnumerable<T> queue, string? folder = null) => Write(Path.Combine(folder ?? Folder, "desktop-queue.json"), JsonSerializer.Serialize(queue, Snake));
+
+    /// <summary>這個 App 在背景開著的對話。這是執行狀態，不是設定，不用備份。</summary>
+    public static List<string> Held(string? folder = null) => Read<List<string>>(Path.Combine(folder ?? Folder, "desktop-held.json")) ?? [];
+    public static void SaveHeld(IEnumerable<string> ids, string? folder = null) => Write(Path.Combine(folder ?? Folder, "desktop-held.json"), JsonSerializer.Serialize(ids, Snake));
+
+    /// <summary>正在載入的角色。一樣是執行狀態，不用備份。</summary>
+    public static string? Loading(string? folder = null) => Read<string[]>(Path.Combine(folder ?? Folder, "desktop-loading.json"))?.FirstOrDefault();
+    public static void SaveLoading(string? id, string? folder = null)
+    {
+        string[] ids = id is null ? [] : [id];
+        Write(Path.Combine(folder ?? Folder, "desktop-loading.json"), JsonSerializer.Serialize(ids, Snake));
+    }
+}
+
+/// <summary>正在載入哪個角色。有些角色檔會讓引擎整個當掉，App 跟著不見，每次打開都再當一次：載入前先記下來，打開時還留著的就是那一個。</summary>
+/// <param name="left">上次留下來的。</param>
+sealed class Loading(string? left)
+{
+    private string? now;
+
+    /// <summary>上次載入到一半 App 就不見了的角色。使用者自己選角色之前，都不載入它。</summary>
+    public string? Stuck { get; private set; } = left;
+
+    /// <summary>要存起來的。</summary>
+    public string? Id => now ?? Stuck;
+
+    public void Begin(string id) => (now, Stuck) = (id, null);
+
+    /// <summary>載入好了，或正常地說載入不了。後來又換了別的角色，就等那一個做完。</summary>
+    public void Done(string id)
+    {
+        if (now == id) now = null;
+    }
+
+    /// <summary>App 正常結束：載入到一半的不算出錯。</summary>
+    public void End() => now = null;
+
+    public static string Told(string name) => $"上次載入「{name}」的時候，App 沒有正常結束，這次先不載入。要再試一次，就自己選它。";
 }

@@ -1,7 +1,7 @@
 """助教阿蛇的本機儀表板：一個只聽 127.0.0.1 的小網頁伺服器，把總開關、備份、朗讀、待辦、今天的交接紀錄集中在一頁。
 
 用法：python -m assistant_arthur.dashboard [--port 47321]
-  平常由 launchd（com.assistant-arthur.dashboard）在登入時啟動、掛了自動重啟；網址 http://127.0.0.1:47321/
+  平常由 launchd（com.assistant-arthur.dashboard）在登入時啟動、掛了自動重啟；網頁版用 /arthur dashboard web 打開
 
 資料全部讀寫既有的狀態檔（features.json、runs.json、voice.json、rate、pause、handoffs/…），跟 /arthur、/speak、handoffctl 看到的是同一份。
 
@@ -10,23 +10,62 @@
 - 檢查 Host 標頭只能是 127.0.0.1 或 localhost，擋掉 DNS rebinding（惡意網站把自己的網域指到 127.0.0.1）。
 - 會改東西的請求一律 POST，必須帶 JSON 與自訂標頭 X-Arthur；別的網站的網頁要送這種請求，瀏覽器會先問伺服器（CORS 預檢），
   我們不回應預檢，所以送不出來。
+- /api/ 底下的一律要帶權杖（見 token）：同一台電腦的別的帳號也連得到這個埠。反過來，占著這個埠的也可能是別的帳號，
+  所以 App 和指令送出任何東西之前，先用 /hello 確認對方是自己的服務。
 """
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http import HTTPStatus
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from assistant_arthur import backup, category_sync, features, full_restore, github, handoff, skills, speech, state, token_report, tokenctl, updates, voices
+from assistant_arthur import state
+
+LOG_LIMIT = 200_000
+
+
+def _keep_log() -> None:
+    """輸出和沒接住的錯誤都留在狀態資料夾的 dashboard.log，太大就從頭寫。
+    Mac 由 launchd 接到這個檔；Windows 用 pythonw 執行，沒有主控台，要自己接，不然啟動失敗時查不出原因。"""
+    path = state.state_dir() / "dashboard.log"
+    try:
+        if _stamp(path)[1] > LOG_LIMIT:
+            os.truncate(path, 0)
+        if sys.stdout is None:
+            sys.stdout = sys.stderr = open(path, "a", encoding="utf-8", buffering=1)
+            print(f"== {time.strftime('%Y-%m-%d %H:%M:%S')} dashboard")
+    except OSError:  # 記不下來也要照常啟動
+        pass
+
+
+def _stamp(path: Path) -> tuple[int, int, int]:
+    """檔案的時間、大小和編號，用來看有沒有變；沒有這個檔就都是 0。換過檔編號就不同：連寫兩次時，時間和大小可能都一樣。"""
+    try:
+        found = path.stat()
+        return found.st_mtime_ns, found.st_size, found.st_ino
+    except OSError:
+        return 0, 0, 0
+
+
+if __name__ == "__main__":  # 要在載入其他模組之前：套件不對、檔案被防毒收走時，載入就會失敗
+    _keep_log()
+
+from assistant_arthur import backup, category_sync, features, full_restore, github, handoff, skills, speech, token_report, tokenctl, updates, voices
 from assistant_arthur.modeling import ask_api, characters, projects, prompts, rig, seethrough, share, style, vault
 from assistant_arthur.modeling.ask import AskError
 
@@ -44,10 +83,28 @@ _backup_job: dict = {"running": False, "what": "", "started": None, "result": ""
 
 def _read(path: Path, limit: int | None = None) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        text = state.read_text(path)
     except (FileNotFoundError, UnicodeDecodeError):
         return ""
     return text[-limit:] if limit else text
+
+
+def _log_error(work: str, error: Exception) -> None:
+    """記下哪個工作壞了；是檔案的問題就連檔名一起記。"""
+    file = getattr(error, "filename", None)
+    state.log_error(f"{work}（{file}）" if file else work, error)
+
+
+_remembered: dict[str, tuple] = {}
+
+
+def _if_changed(name: str, key, work):
+    """key 跟上次一樣就用上次的結果：畫面每幾秒問一次，檔案沒有變就不用重讀。key 要在讀之前取，讀到一半又變了，下一次才會重讀。"""
+    seen, value = _remembered.get(name, (None, None))
+    if seen != key:
+        value = work()
+        _remembered[name] = key, value
+    return value
 
 
 def _events(max_lines: int = 200) -> list[dict]:
@@ -62,7 +119,7 @@ def _events(max_lines: int = 200) -> list[dict]:
 
 
 def speech_state() -> dict:
-    events = _events()
+    events = _if_changed("events", _stamp(state.state_dir() / "events.jsonl"), _events)
     starts = [e for e in events if e.get("event") == "speak_start"]
     last = starts[-1] if starts else None
     ended = bool(last) and any(e.get("event") == "speak_end" and e.get("time", 0) >= last.get("time", 0) for e in events)
@@ -120,8 +177,14 @@ def add_voice(voice) -> tuple[int, dict]:
     return 200, {"ok": True, "installing": True}
 
 
+def voice_job() -> dict | None:
+    """正在下載，或上一次下載的聲音；從來沒有下載過就是 None。"""
+    with _voice_job_lock:
+        return dict(_voice_job) if _voice_job["name"] else None
+
+
 def voice_choices() -> dict:
-    """「管理聲音」用：選單上的，和可以加的。會連到微軟，只在打開那個畫面時讀，不放進輪詢。"""
+    """「管理聲音」用：選單上的，和可以加的。會連到微軟，打開那個畫面才讀；下載本機聲音時，畫面會重讀它看進度。"""
     offered, note = voices.offered()
     rows = [{**row, "download": voices.download_size(v)} for row, v in zip(_voice_rows(offered), offered)]
     return {"voices": _voice_rows(voices.menu()), "offered": rows, "note": note, "job": dict(_voice_job)}
@@ -134,13 +197,6 @@ def _voice_problem(event: dict) -> str:
 
 
 _projects_cache: dict = {"key": None, "value": []}
-
-
-def _stamp(path: Path) -> int:
-    try:
-        return path.stat().st_mtime_ns
-    except OSError:
-        return 0
 
 
 def _project_times(base: Path) -> list[dict]:
@@ -197,9 +253,28 @@ def backup_state() -> dict:
         "ok": bool(last) and "失敗" not in last and "略過" not in last,
         "skipped": skipped,
         "projects": projects,
-        "scheduled": _scheduled(),
+        "scheduled": features.enabled("global_backup") and _scheduled(),  # 開關關著時，時間到了也不會備份
         "job": job,
     }
+
+
+def handoff_state() -> dict:
+    """待辦和今天的工作。交接紀錄會累積到好幾百份，有檔案變了才重讀。"""
+    return _if_changed("handoffs", (time.strftime("%Y-%m-%d"), _handoff_stamps()), lambda: {"todos": todo_state(), "today": today_state()})
+
+
+def _handoff_stamps() -> list[tuple]:
+    """每一份交接紀錄和待辦清單的位置、時間、大小。Windows 列資料夾時就有這些，不用逐個去問，比 _stamp 快很多。"""
+    found, root = [], state.state_dir() / "handoffs"
+    for folder in os.scandir(root) if root.is_dir() else ():
+        try:
+            for file in os.scandir(folder) if folder.is_dir() else ():
+                if file.name.endswith(".md"):
+                    about = file.stat()
+                    found.append((file.path, about.st_mtime_ns, about.st_size))
+        except OSError:  # 剛好被清掉，或沒有權限看：不能讓整個畫面都讀不到，當成有變就好
+            found.append((folder.path, time.time_ns(), 0))
+    return found
 
 
 def todo_state() -> list[dict]:
@@ -216,9 +291,8 @@ def today_state() -> list[dict]:
     day = time.strftime("%Y-%m-%d")
     out = []
     for name, path in handoff.day_records(day):
-        text = _read(path)
-        done = _section(text, "我做了什麼")
-        out.append({"project": name, "time": path.stat().st_mtime, "summary": done[:280]})
+        if changed := _stamp(path)[0]:  # 剛好被清掉的不列
+            out.append({"project": name, "time": changed / 1e9, "summary": _section(_read(path), "我做了什麼")[:280]})
     return out
 
 
@@ -253,46 +327,57 @@ def usage_state(period: str) -> dict:
 CHORES_SECONDS = 6 * 3600
 
 
+def _save_weeks() -> None:
+    """沒打開「用量」頁也要存每週總結，不然對話紀錄過期就來不及了。"""
+    if features.enabled("token_weekly"):
+        with state.FileLock("token.lock", wait=60):
+            tokenctl.save_weeks(tokenctl.ledger())
+
+
 def _chores_loop() -> None:
-    """清掉過期的狀態檔；沒打開「用量」頁也要存每週總結，不然對話紀錄過期就來不及了。"""
     while True:
-        try:
-            state.cleanup()
-        except Exception as error:
-            state.log_error("dashboard-cleanup", error)
-        try:
-            updates.check()
-        except Exception as error:
-            state.log_error("update-check", error)
-        category_sync.start()
-        try:
-            projects.clean()
-        except Exception as error:
-            state.log_error("modeling-cleanup", error)
-        try:
-            if features.enabled("token_weekly"):
-                with state.FileLock("token.lock", wait=60):
-                    tokenctl.save_weeks(tokenctl.ledger())
-        except Exception as error:  # 這次失敗下次再試，不能讓背景執行緒停掉
-            state.log_error("dashboard-weekly", error)
+        for name, work in (
+            ("dashboard-cleanup", state.cleanup),  # 過期的狀態檔
+            ("update-check", updates.check),
+            ("category-sync", category_sync.start),
+            ("modeling-cleanup", projects.clean),
+            ("dashboard-weekly", _save_weeks),
+        ):
+            try:
+                work()
+            except Exception as error:  # 這次失敗下次再試：執行緒停掉的話，全部都不會再做，畫面上也看不出來
+                _log_error(name, error)
         time.sleep(CHORES_SECONDS)
 
 
+def features_state() -> list[dict]:
+    """每個開關的樣子。規則跟 features.enabled、locked_by 一樣，但是每個檔只讀一次，App 有沒有開著也只問一次。"""
+    files = [_stamp(state.state_dir() / name) for name in ("features.json", "runs.json")]
+    own, runs = _if_changed("features", files, lambda: (
+        {f.key: features.switched_on(f.key) for f in features.FEATURES if f.key != "avatar"},
+        {f.key: features.last_run(f.key) for f in features.FEATURES},
+    ))
+    on, rows = {**own, "avatar": features.switched_on("avatar")}, []
+    for f in features.FEATURES:  # 上一層都排在前面
+        locked = features.BY_KEY[f.parent].name if f.parent and not on[f.parent] else ""
+        on[f.key] = on[f.key] and not locked
+        rows.append({"key": f.key, "name": f.name, "what": f.what, "where": f.where, "on": on[f.key], "last_run": runs[f.key],
+                     "tab": f.tab, "parent": f.parent, "locked": locked, "skills": list(f.skills)})
+    return rows
+
+
 def full_state() -> dict:
+    switches, codebase = features_state(), state.codebase_dir()
+    on = {row["key"] for row in switches if row["on"]}
     return {
-        "features": [
-            {"key": f.key, "name": f.name, "what": f.what, "where": f.where,
-             "on": features.enabled(f.key), "last_run": features.last_run(f.key), "tab": f.tab, "parent": f.parent,
-             "locked": parent.name if (parent := features.locked_by(f.key)) else "", "skills": list(f.skills)}
-            for f in features.FEATURES
-        ],
+        "features": switches,
         "speech": speech_state(),
+        "voice_job": voice_job(),
         "backup": backup_state(),
-        "todos": todo_state() if features.enabled("handoff") else [],
-        "today": today_state() if features.enabled("handoff") else [],
+        **(handoff_state() if "handoff" in on else {"todos": [], "today": []}),
         "errors": errors_state(),
         "update": updates.newer(),
-        "codebase": {"path": str(state.codebase_dir()), "exists": state.codebase_dir().is_dir()},
+        "codebase": {"path": str(codebase), "exists": codebase.is_dir()},
         "now": time.time(),
     }
 
@@ -421,6 +506,9 @@ def act_modeling(path: str, body: dict) -> tuple[int, dict]:
             return 404, {"error": "沒有這個動作。"}
     except (ValueError, AskError) as error:
         return 400, {"error": str(error)}
+    except PermissionError as error:  # Windows：檔案正被別的程式開著（例如防毒在掃描）就換不掉
+        _log_error(f"dashboard {path}", error)
+        return 409, {"error": "有檔案正被別的程式使用，沒有做完。等一下再試一次。"}
     return 200, {"ok": True}
 
 
@@ -440,11 +528,7 @@ def act_place(path: str, body: dict) -> tuple[int, dict]:
         elif path == "/api/github/git":
             github.install_git()
         elif path == "/api/github/connect":
-            done = github.connect()
-            features.set_enabled("backup", True)
-            if done["created"]:  # 新建的就是要用來備份，每天中午的也一起打開
-                features.set_enabled("global_backup", True)
-            return 200, {"ok": True, **done}
+            return 200, {"ok": True, **backup.choose_place()}
         else:
             return 404, {"error": "沒有這個動作。"}
     except github.GitHubError as error:
@@ -556,13 +640,56 @@ def act(path: str, body: dict) -> tuple[int, dict]:
     if path == "/api/todo/done":
         folder = str(body.get("folder", ""))
         index = body.get("index")
-        todo = state.state_dir() / "handoffs" / folder / "todo.md"
-        if "/" in folder or ".." in folder or not todo.exists() or not isinstance(index, int):
+        lists = {todo.parent.name: todo for todo in (state.state_dir() / "handoffs").glob("*/todo.md")}
+        if folder not in lists or not isinstance(index, int):  # 只跟列出來的名稱比：拿送來的字組成路徑去看，可能會連到網路上的資料夾
             return 400, {"error": "找不到這個待辦。"}
-        if not handoff.finish_todo_at(todo, index, str(body.get("text", ""))):
+        if not handoff.finish_todo_at(lists[folder], index, str(body.get("text", ""))):
             return 409, {"error": "待辦清單已經變了，請重新整理。"}
         return 200, {"ok": True}
     return 404, {"error": "沒有這個動作。"}
+
+
+# ---- 認得自己人 ----
+
+TOKEN_FILE = "service_token"
+# 現在的 App 會自己重新讀權杖；一直看到這句的是不會帶權杖的舊版，重開也沒用
+NO_TOKEN = f"背景服務認不出這是誰送的。網頁版：在 Claude Code 輸入 /arthur dashboard web 重新打開。App：一直看到這句的話，到 https://github.com/{updates.REPO}/releases/latest 下載最新版。"
+
+
+def token() -> str:
+    """每個要求都要帶著的權杖，只有本人讀得到。沒有才產生：每次啟動都換的話，開著的網頁和 App 會突然失效。"""
+    path = state.state_dir() / TOKEN_FILE
+    saved = lambda: _read(path).strip()
+    if known := _if_changed("token", (path, _stamp(path)), saved):
+        return known
+    with state.FileLock("service_token.lock"):  # 好幾個程式同時第一次用，只能產生一個
+        if not (made := saved()):
+            made = secrets.token_urlsafe(32)
+            state.write_atomic(path, made)  # 暫存檔一建立就是 0600，換過去也是
+        return made
+
+
+def proof(challenge: str) -> str:
+    """拿對方送來的亂數和權杖算出結果，不用送出權杖就能證明是自己人。App 的 Service.cs、Service.swift 用同一個算法。"""
+    return hmac.new(token().encode(), challenge.encode(), hashlib.sha256).hexdigest()
+
+
+def stranger(port: int = PORT) -> str:
+    """送出權杖或任何內容之前，先確認占著這個埠的是自己的服務。是就回傳空的，不是就回傳給人看的原因。"""
+    challenge = secrets.token_hex(32)
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/hello", headers={"X-Arthur-Challenge": challenge})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=10) as reply:
+            answer = json.loads(reply.read())["proof"]
+    except urllib.error.HTTPError:
+        return f"背景服務是舊版，請重新啟動它。重新啟動之後還是這樣，就是 {port} 這個埠被另一個帳號或別的程式用了。"
+    except (OSError, HTTPException) as error:
+        return f"背景服務沒有回應。（{error}）"
+    except (ValueError, KeyError, TypeError):
+        answer = ""
+    if hmac.compare_digest(str(answer).encode(), proof(challenge).encode()):
+        return ""
+    return f"{port} 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。"
 
 
 # ---- HTTP ----
@@ -581,6 +708,9 @@ class Handler(BaseHTTPRequestHandler):
     def _own_page(self) -> bool:
         """瀏覽器會標明請求是哪個網站發的；別的網站讀不到回應，但也不該讓它觸發計算。直接開網址是 none。"""
         return (self.headers.get("Sec-Fetch-Site") or "none") in ("same-origin", "none")
+
+    def _has_token(self) -> bool:
+        return hmac.compare_digest((self.headers.get("X-Arthur-Token") or "").encode(), token().encode())
 
     def _send(self, status: int, body: bytes, ctype: str, **headers: str) -> None:
         try:
@@ -620,13 +750,20 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?", 1)[0]
         if path.startswith("/api/") and not self._own_page():
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        try:
+            if path == "/hello":  # 對方還沒確認這裡是自己的服務，不會先帶權杖來
+                return self._json(200, {"proof": proof(self.headers.get("X-Arthur-Challenge") or "")})
+            if path.startswith("/api/") and not self._has_token():
+                return self._json(HTTPStatus.FORBIDDEN, {"error": NO_TOKEN})
+            self._get(path)
+        except Exception as error:  # 不接的話連線會直接斷掉，畫面只說得出「沒有回應」，也沒有紀錄
+            _log_error(f"dashboard {path}", error)
+            self._json(500, {"error": str(error) or repr(error)})
+
+    def _get(self, path: str) -> None:
         if path == "/api/skills":  # 每次都重新讀 skill 資料夾，資訊永遠是最新的
-            try:
-                category_sync.start(every=60)  # 打開這頁就看另一台有沒有改；在背景做，這裡不等
-                return self._json(200, {"skills": skills.list_skills(), "categories": skills.category_tree(), "editable": skills.editable_categories(), "sync": category_sync.status()})
-            except Exception as error:
-                state.log_error("dashboard-skills", error)
-                return self._json(500, {"error": str(error)})
+            category_sync.start(every=60)  # 打開這頁就看另一台有沒有改；在背景做，這裡不等
+            return self._json(200, {"skills": skills.list_skills(), "categories": skills.category_tree(), "editable": skills.editable_categories(), "sync": category_sync.status()})
         if path == "/api/backup/check":  # 打開儀表板時檢查一次，不跟著輪詢跑
             started = time.monotonic()
             root = backup.output_root() / backup.PROJECT_DIR
@@ -647,23 +784,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(502, {"error": str(error)})
         if path == "/api/usage":
             period = parse_qs(self.path.partition("?")[2]).get("period", ["week"])[0]
-            try:
-                return self._json(200, usage_state(period))
-            except Exception as error:
-                state.log_error("dashboard-usage", error)
-                return self._json(500, {"error": str(error)})
+            return self._json(200, usage_state(period))
         if path == "/api/voices":
-            try:
-                return self._json(200, voice_choices())
-            except Exception as error:
-                state.log_error("dashboard-voices", error)
-                return self._json(500, {"error": str(error)})
+            return self._json(200, voice_choices())
         if path == "/api/state":
-            try:
-                return self._json(200, full_state())
-            except Exception as error:
-                state.log_error("dashboard-state", error)
-                return self._json(500, {"error": str(error)})
+            return self._json(200, full_state())
         files = {"/": ("index.html", "text/html; charset=utf-8"),
                  "/app.js": ("app.js", "text/javascript; charset=utf-8"),
                  "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -675,11 +800,16 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        try:  # 要擋的也先收完再回答：沒收完就關掉連線，對方常常只看到斷線
+            sent = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000))
+        except ValueError:
+            return self._json(400, {"error": "bad request"})
         if not self._host_ok() or self.headers.get("X-Arthur") != "1" or "json" not in (self.headers.get("Content-Type") or ""):
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        if not self._has_token():
+            return self._json(HTTPStatus.FORBIDDEN, {"error": NO_TOKEN})
         try:
-            length = min(int(self.headers.get("Content-Length") or 0), 100_000)
-            body = json.loads(self.rfile.read(length) or b"{}")
+            body = json.loads(sent or b"{}")
             if not isinstance(body, dict):
                 raise ValueError
         except ValueError:
@@ -698,23 +828,41 @@ class Handler(BaseHTTPRequestHandler):
                 content = share.export(str(body.get("id") or ""))
             except ValueError as error:
                 return self._json(400, {"error": str(error)})
-            except OSError as error:
-                state.log_error("character-export", error)
+            except Exception as error:
+                _log_error("character-export", error)
                 return self._json(500, {"error": str(error)})
             return self._file(content, "application/octet-stream", str(body.get("file") or ""), share.EXTENSION)
         try:
             status, data = act(self.path.split("?", 1)[0], body)
         except Exception as error:
-            state.log_error("dashboard-act", error)
+            _log_error(f"dashboard {self.path.split('?', 1)[0]}", error)
             status, data = 500, {"error": str(error)}
         self._json(status, data)
+
+
+PORT_RETRY_SECONDS = 30
+
+
+def _listen(port: int) -> ThreadingHTTPServer:
+    """埠被占用（例如另一個帳號的服務）就記一次原因，等它空出來。不能直接結束：
+    Mac 的 launchd 會一直重開，把同樣的錯誤一直寫進紀錄檔；Windows 要到下次登入才會再啟動。"""
+    noted = False
+    while True:
+        try:
+            return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+        except OSError as error:
+            if not noted:
+                state.log_error(f"dashboard：{port} 這個埠不能用，可能被別的程式占用，空出來就會接著啟動", error)
+                print(f"{port} 這個埠不能用，可能被別的程式占用；每 {PORT_RETRY_SECONDS} 秒再試一次。（{error}）", flush=True)
+                noted = True
+        time.sleep(PORT_RETRY_SECONDS)
 
 
 def serve(port: int = PORT) -> None:
     os.environ.pop("CLAUDECODE", None)  # 從 Claude 的對話裡手動開的也是背景服務：不拿掉的話，avatar._open 會一直回頭請自己打開 App
     # Windows 的 SO_REUSEADDR 會讓第二個儀表板也綁得上同一個 port 而不報錯（兩個都在跑、請求亂分）
     ThreadingHTTPServer.allow_reuse_address = not state.IS_WINDOWS
-    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = _listen(port)
     print(f"儀表板：http://127.0.0.1:{port}/", flush=True)
     threading.Thread(target=_chores_loop, daemon=True).start()
     projects.start()
@@ -730,12 +878,21 @@ def windows_args(port: int = PORT) -> list[str]:
     return ["-m", "assistant_arthur.dashboard", "--port", str(port)]
 
 
-def open_browser(port: int = PORT) -> None:
-    url = f"http://127.0.0.1:{port}/"
+def open_browser(port: int = PORT) -> str:
+    """用瀏覽器打開網頁版，回傳沒有打開的原因。權杖放在網址的 # 後面，不會送到伺服器；
+    也不能直接叫系統打開那個網址，別的帳號看得到程式的參數。所以寫成一個只有本人讀得到的檔案，由它轉過去。"""
+    if problem := stranger(port):
+        return problem
+    page = state.state_dir() / "open_dashboard.html"
+    state.write_atomic(page, f'''<!DOCTYPE html>
+<html lang="zh-Hant-TW"><meta charset="utf-8"><title>助教阿蛇 儀表板</title>
+<meta http-equiv="refresh" content="0;url=http://127.0.0.1:{port}/#token={token()}">
+''')
     if state.IS_WINDOWS:
-        os.startfile(url)
+        os.startfile(page)
     else:
-        subprocess.run(["open", url])
+        subprocess.run(["open", str(page)])
+    return ""
 
 
 def plist_path() -> Path:
@@ -748,7 +905,7 @@ def install_service(port: int = PORT) -> str:
 
         return winsched.install(
             WINDOWS_TASK, windows_args(port), at_logon=True, keep_running=True,
-            done=f"儀表板已設定為登入時自動啟動（工作排程器），現在也已啟動：http://127.0.0.1:{port}/",
+            done="儀表板已設定為登入時自動啟動（工作排程器），現在也已啟動。在 Claude Code 輸入 /arthur dashboard 打開。",
             restart=True,
         )
     python = state.venv_python()
@@ -779,7 +936,7 @@ def install_service(port: int = PORT) -> str:
     loaded = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
     if loaded.returncode != 0:
         return f"儀表板服務載入失敗：{loaded.stderr.strip()}"
-    return f"儀表板已設定為登入時自動啟動：http://127.0.0.1:{port}/"
+    return "儀表板已設定為登入時自動啟動。在 Claude Code 輸入 /arthur dashboard 打開。"
 
 
 def main(argv: list[str]) -> int:
@@ -789,8 +946,9 @@ def main(argv: list[str]) -> int:
         print(result)
         return 1 if "失敗" in result else 0
     if argv and argv[0] == "open":
-        open_browser(port)
-        return 0
+        problem = open_browser(port)
+        print(problem or "已在瀏覽器打開儀表板。")
+        return 1 if problem else 0
     serve(port)
     return 0
 

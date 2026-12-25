@@ -1,7 +1,9 @@
 // 控制台的資料：讀寫這台電腦上的背景服務（只聽 127.0.0.1）。欄位照 ui/Service.swift。
 using System.Diagnostics;
 using System.Globalization;
+using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
@@ -42,8 +44,9 @@ record BackupCheck(BackupCheck.Item[] Projects, double Seconds)
 record TodoGroup(string Folder, string Project, string[] Items);
 record Today(string Project, string Summary, double Time);
 
-/// <summary>Update：比現在新的版本，沒有就是 null。Codebase：專案放在哪個資料夾。</summary>
-record ServerState(Feature[] Features, Speech Speech, Backup Backup, TodoGroup[] Todos, Today[] Today, string[] Errors, ServerState.Newer? Update = null, ServerState.Folder? Codebase = null)
+/// <summary>Update：比現在新的版本，沒有就是 null。Codebase：專案放在哪個資料夾。VoiceJob：正在下載的聲音，跟 VoiceChoices.Job 一樣；舊的服務沒有。</summary>
+record ServerState(Feature[] Features, Speech Speech, Backup Backup, TodoGroup[] Todos, Today[] Today, string[] Errors, ServerState.Newer? Update = null, ServerState.Folder? Codebase = null,
+    VoiceChoices.Download? VoiceJob = null)
 {
     public record Newer(string Version, string Url);
     public record Folder(string Path, bool Exists);
@@ -86,6 +89,60 @@ record Skills([property: System.Text.Json.Serialization.JsonPropertyName("skills
 
 class ServiceError(string message) : Exception(message);
 
+/// <summary>連得到，但不能確認是自己的背景服務。</summary>
+class StrangerError(string message) : ServiceError(message);
+
+/// <summary>送任何東西之前，先確認占著這個埠的是自己的背景服務：這台電腦的其他帳號也用得到同一個埠。
+/// 送一串亂數過去，對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_arthur/dashboard.py 的 proof 一樣。</summary>
+/// <param name="place">權杖的檔案，由背景服務產生。</param>
+sealed class OwnService(HttpMessageHandler line, string place) : DelegatingHandler(line)
+{
+    private record Met(string Token, long Until);
+    private Met? met;
+
+    /// <summary>確認過之後記多久（毫秒）。一直記著的話，服務停掉之後換成別人占著這個埠，會不知道。</summary>
+    public long Keep { get; init; } = 60_000;
+
+    protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
+    {
+        try
+        {
+            var now = met is { } before && Environment.TickCount64 < before.Until ? before : met = await Meet(request.RequestUri!, stop);
+            request.Headers.Add("X-Arthur-Token", now.Token);
+            var response = await base.SendAsync(request, stop);
+            if (response.StatusCode == HttpStatusCode.Forbidden) met = null; // 權杖換過了，下一次重新讀
+            return response;
+        }
+        catch
+        {
+            met = null;
+            throw;
+        }
+    }
+
+    private async Task<Met> Meet(Uri service, CancellationToken stop)
+    {
+        var challenge = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(service, "/hello"));
+        request.Headers.Add("X-Arthur-Challenge", challenge);
+        using var response = await base.SendAsync(request, stop);
+        var answer = await response.Content.ReadAsStringAsync(stop);
+        if (response.StatusCode != HttpStatusCode.OK)
+            throw new StrangerError($"背景服務是舊版，請重新啟動它。重新啟動之後還是這樣，就是 {service.Port} 這個埠被另一個帳號或別的程式用了。");
+        // 沒有權杖：自己的服務第一次回答之前就會產生，所以在回答的一定是別人
+        if (Token() is { Length: > 0 } token && answer.Contains($"\"{Proof(token, challenge)}\"")) return new(token, Environment.TickCount64 + Keep);
+        throw new StrangerError($"{service.Port} 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。");
+    }
+
+    private string? Token()
+    {
+        try { return File.ReadAllText(place).Trim(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    internal static string Proof(string token, string challenge) => Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(token), Encoding.UTF8.GetBytes(challenge)));
+}
+
 static class Service
 {
     private static readonly JsonSerializerOptions Format = new()
@@ -96,7 +153,7 @@ static class Service
     };
 
     /// <summary>測試時可以換成另外開的服務。</summary>
-    private static readonly HttpClient Client = new(new SocketsHttpHandler { UseProxy = false })
+    private static readonly HttpClient Client = new(new OwnService(new SocketsHttpHandler { UseProxy = false }, Path.Combine(Store.Folder, "service_token")))
     {
         BaseAddress = new($"http://127.0.0.1:{(Environment.GetEnvironmentVariable("ASSISTANT_ARTHUR_DASHBOARD_PORT") is { Length: > 0 } port ? port : "47321")}"),
         Timeout = TimeSpan.FromSeconds(90),
@@ -110,12 +167,23 @@ static class Service
     public static string CheckProblem { get; private set; } = "";
     /// <summary>正在編輯的試聽內容；null 代表沒動過，跟著背景服務記住的。</summary>
     public static string? Sample { get; set; }
+    /// <summary>使用者看過、按掉的聲音下載失敗。</summary>
+    private static string dismissed = "";
     private static int toasts, asked, shown;
 
     public static bool Speaking => State?.Speech.Speaking == true;
     public static bool BackingUp => State?.Backup.Job.Running == true;
     /// <summary>這個功能有沒有開。關著的功能，頁面和區塊都不出現；還沒讀到資料時先當作開著。</summary>
     public static bool On(string key) => State?.Features.FirstOrDefault(f => f.Key == key)?.On ?? true;
+
+    /// <summary>聲音沒有下載成功、使用者還沒看過的原因；沒有就是空的。「管理聲音」關掉之後才失敗的，在那裡看不到。</summary>
+    public static string VoiceFailure => State?.VoiceJob is { } job && job.Error != dismissed ? job.Error : "";
+
+    public static void DismissVoiceFailure()
+    {
+        dismissed = VoiceFailure;
+        Ui.Refresh();
+    }
 
     public static T Read<T>(byte[] data) => JsonSerializer.Deserialize<T>(data, Format) ?? throw new JsonException("空的回應");
 
@@ -157,12 +225,14 @@ static class Service
         var (now, problem) = ((ServerState?)null, (string?)null);
         try { now = await Get<ServerState>("/api/state"); }
         catch (JsonException error) { problem = $"背景服務是舊版，請重新啟動它。（{error.Message}）"; }
+        catch (StrangerError error) { problem = error.Message; }
         catch (Exception error) { problem = $"背景服務沒有回應。（{Explain(error)}）"; }
         if (mine < shown) return; // 比較早問的晚到了，不能把剛按的開關蓋回舊的樣子
         shown = mine;
         if (now is not null)
         {
             State = now;
+            if (now.VoiceJob is not { Error.Length: > 0 }) dismissed = ""; // 又下載了一次，再失敗要重新說
             if (Offline is not null) // 剛接回來：這兩樣只在打開畫面時查，斷線時沒查到，補查一次
             {
                 _ = Modeling.Refresh();
@@ -237,6 +307,9 @@ static class Service
         $task | Start-ScheduledTask
         """;
 
+    /// <summary>寫完整的位置：只寫檔名的話，Windows 會先找目前的資料夾，可能執行到別人放在那裡的。</summary>
+    internal static string PowerShell { get; } = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+
     /// <summary>重新啟動背景服務，更新程式之後用。</summary>
     public static async Task Restart()
     {
@@ -245,7 +318,7 @@ static class Service
             Say("這是測試環境，不會動到背景服務。");
             return;
         }
-        var done = await Command.Run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(Again))]);
+        var done = await Command.Run(PowerShell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Convert.ToBase64String(Encoding.Unicode.GetBytes(Again))]);
         if (done.Code != 0)
         {
             Say("背景服務啟動不了，可能還沒安裝。");
@@ -270,7 +343,8 @@ static class Command
         public string All => string.Join("\n", new[] { Out, Error }.Where(t => t.Length > 0));
     }
 
-    public static async Task<Done> Run(string program, IEnumerable<string> arguments, string? folder = null, IDictionary<string, string>? variables = null)
+    /// <param name="limit">最多等多久。時間到就結束它，丟出 TimeoutException；不給就一直等。它打開的程式不一起結束：claude 可能剛好啟動了管理背景對話的那一支，其他對話也要用。</param>
+    public static async Task<Done> Run(string program, IEnumerable<string> arguments, string? folder = null, IDictionary<string, string>? variables = null, TimeSpan? limit = null)
     {
         var start = new ProcessStartInfo(program, arguments)
         {
@@ -282,7 +356,15 @@ static class Command
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync();
         var problem = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
+        try
+        {
+            await Task.WhenAll(output, problem, process.WaitForExitAsync()).WaitAsync(limit ?? Timeout.InfiniteTimeSpan);
+        }
+        catch (TimeoutException)
+        {
+            process.Kill();
+            throw;
+        }
         return new(process.ExitCode, (await output).Trim(), (await problem).Trim());
     }
 }

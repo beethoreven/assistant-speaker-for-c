@@ -7,19 +7,24 @@ struct CharacterEditor: View {
     @State var character: Persona
     @State private var app = App.shared
     @State private var service = Service.shared
-    @State private var asking = false
+    @State private var modeling = Modeling.shared
     @State private var note = ""
     @State private var removing = false
-    @State private var saving: Task<Void, Never>?
+    /// 最後一次存檔，結果是有沒有存成。
+    @State private var saving: Task<Bool, Never>?
     @State private var exported = ""
+    /// 按了重做，畫面還沒更新。
+    @State private var sending = false
 
     private var faces: [String] { app.state.avatars.first { $0.id == character.id }?.faces ?? [] }
     private var current: Bool { app.state.avatar == character.id }
-    private var second: ModelingState.Second? { Modeling.shared.state?.characters.first { $0.id == character.id }?.second }
+    private var tuning: Modeling.Tuning? { modeling.tunings[character.id] }
+    private var asking: Bool { tuning?.running == true }
+    private var second: ModelingState.Second? { modeling.state?.characters.first { $0.id == character.id }?.second }
     /// 補第二張圖之後的重做：正在做，或停下來了。
-    private var making: ModelingState.Project? { Modeling.shared.state?.projects.first { $0.id == character.id && $0.step != "done" } }
+    private var making: ModelingState.Project? { modeling.state?.projects.first { $0.id == character.id && $0.step != "done" } }
 
-    private var finished: ModelingState.Finished? { Modeling.shared.state?.projects.first { $0.id == character.id }?.finished }
+    private var finished: ModelingState.Finished? { modeling.state?.projects.first { $0.id == character.id }?.finished }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,7 +47,7 @@ struct CharacterEditor: View {
                         HStack {
                             Button("請 Claude 照描述調整") { tune() }.disabled(asking || character.description.trimmingCharacters(in: .whitespaces).isEmpty)
                             if asking { ProgressView().controlSize(.small) }
-                            Text(note).font(.callout).foregroundStyle(Look.shared.theme.muted)
+                            Text(note.isEmpty ? tuning?.note ?? "" : note).font(.callout).foregroundStyle(Look.shared.theme.muted)
                         }
                         slider("笑的程度", "不會笑", "愛笑", $character.style.smile, 0...1)
                         slider("表情的幅度", "冷淡", "誇張", $character.style.energy, 0.3...1.5)
@@ -74,9 +79,9 @@ struct CharacterEditor: View {
                                 if let finished { FinishedNote(id: character.id, finished: finished) }
                                 if let making {
                                     Label("沒有重做成功，角色還是原本的樣子。\(making.message)", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                                    if making.step == "failed" { Button("再試一次") { redo() } }
+                                    if making.step == "failed" { Button("再試一次") { redo() }.disabled(sending) }
                                 } else {
-                                    LabeledContent("程式更新過，換成新的做法") { Button("重做一次") { redo() } }
+                                    LabeledContent("程式更新過，換成新的做法") { Button("重做一次") { redo() }.disabled(sending) }
                                 }
                                 Text("補一張閉著眼睛和嘴巴的圖，眨眼和閉嘴就會照那張。").font(.callout).foregroundStyle(Look.shared.theme.muted)
                                 SecondPicture(id: character.id, second: second)
@@ -111,13 +116,17 @@ struct CharacterEditor: View {
         .frame(width: 600, height: 680)
         .themed()
         .onChange(of: character) { save() }
-        .task { // 從「互動」頁也打得開，那一頁不會一直更新，所以重做的進度要自己看
-            while !Task.isCancelled {
-                await Modeling.shared.refresh()
-                try? await Task.sleep(for: .seconds(making?.working == true ? 2 : 8))
-            }
+        .onChange(of: tuning?.answer, initial: true) { _, answer in // 等的時候關掉又打開，也拿得到
+            guard let answer else { return }
+            character.style = answer.style
+            character.replace = answer.replace
         }
-        .onDisappear { Task { await Modeling.shared.refresh() } }
+        .task { await modeling.watch() } // 從「互動」頁也打得開，那一頁不會一直更新，所以重做的進度要自己看
+        .onAppear { modeling.open = character.id }
+        .onDisappear {
+            let id = character.id
+            Task { await modeling.closed(id) }
+        }
         .confirmationDialog("刪除「\(character.name)」？", isPresented: $removing) {
             Button("移到垃圾桶", role: .destructive) { remove() }
         } message: { Text("角色檔和調好的個性會移到垃圾桶，後悔了可以從垃圾桶放回去。") }
@@ -134,40 +143,50 @@ struct CharacterEditor: View {
     private func save() {
         saving?.cancel()
         let now = character
-        saving = Task {
+        let task = Task<Bool, Never> {
             try? await Task.sleep(for: .milliseconds(300))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return true }
             do {
                 try await service.post("/api/characters/save", ["id": now.id, "name": now.name, "description": now.description, "style": now.style.fields,
                                                                 "replace": now.replace, "voice": now.voice])
-            } catch { note = error.localizedDescription }
+                note = "" // 上一次沒存成的說明
+                return true
+            } catch is CancellationError {
+                return true // 存到一半又改了，後面那一次會存
+            } catch {
+                note = error.localizedDescription
+                return false
+            }
+        }
+        saving = task
+        modeling.saving = task
+    }
+
+    private func redo() {
+        sending = true
+        Task {
+            await modeling.act("/api/modeling/retry", ["id": character.id])
+            sending = false
         }
     }
 
-    private func redo() { Task { await Modeling.shared.act("/api/modeling/retry", ["id": character.id]) } }
-
     /// 剛改的可能還沒存，存完再匯出，對方拿到的才是現在看到的樣子。
     private func export() {
+        exported = ""
+        guard let place = modeling.place(for: character) else { return }
         Task {
-            await saving?.value
-            exported = await Modeling.shared.export(character)
+            var saved = await saving?.value ?? true
+            if !saved { // 上次沒存成就再試一次
+                save()
+                saved = await saving?.value ?? true
+            }
+            if saved { exported = await modeling.export(character, to: place) } else { exported = "剛改的沒存成，先不匯出" }
         }
     }
 
     private func tune() {
-        struct Answer: Decodable { let style: Persona.Style; let replace: [String: String]; let summary: String }
-        asking = true
         note = ""
-        Task {
-            do {
-                let data = try await service.post("/api/characters/tune", ["description": character.description, "faces": faces])
-                let answer = try JSONDecoder().decode(Answer.self, from: data)
-                character.style = answer.style
-                character.replace = answer.replace
-                note = answer.summary
-            } catch { note = error.localizedDescription }
-            asking = false
-        }
+        Task { await modeling.tune(character.id, character.description, faces) }
     }
 
     private func remove() {

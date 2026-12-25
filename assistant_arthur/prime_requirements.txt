@@ -1,6 +1,14 @@
 # 執行本機聲音模型（prime_tts.py）的套件，跟主程式的分開放，刪掉聲音時才刪得乾淨。
+# 安裝時會核對雜湊，換版本要一起換：從 PyPI 上那一版的檔案清單拿，Mac 列 cp313 的 arm64 和 x86_64，Windows 列 cp314 的 amd64。
 # Mac：onnxruntime 停在 1.23.2，之後的版本沒有 Intel Mac（x86_64）的 wheel；它最高支援 Python 3.13，所以環境用 3.13。
-onnxruntime==1.23.2 ; sys_platform == 'darwin'
-numpy==2.5.5 ; sys_platform == 'darwin'
+onnxruntime==1.23.2 ; sys_platform == 'darwin' \
+    --hash=sha256:2ff531ad8496281b4297f32b83b01cdd719617e2351ffe0dba5684fb283afa1f \
+    --hash=sha256:162f4ca894ec3de1a6fd53589e511e06ecdc3ff646849b62a9da7489dee9ce95
+numpy==2.5.5 ; sys_platform == 'darwin' \
+    --hash=sha256:228e3d90e967495d61ddc79dd64e95267aae3bcf1b1c516a6186429106a0b444 \
+    --hash=sha256:7e71ac4284c700afa654e2d15b1b174166710dca932f24045e5dc92001b5bda0 \
+    --hash=sha256:e0cf407a83118faf0463ade48a4533982f1737c7c58aac29e08855f7d9ad2977 \
+    --hash=sha256:ac910558645a4b006f70596b450712b8564730c1b2ac10291fcedd656d321ec0
 # Windows：用主程式的 Python 和 numpy
-onnxruntime==1.32.0 ; sys_platform == 'win32'
+onnxruntime==1.32.0 ; sys_platform == 'win32' \
+    --hash=sha256:2b08ee990d00ab2ee129c5e039f7339963335a4d76f5bd22bfb4f896ae1cec0a

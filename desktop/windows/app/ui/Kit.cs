@@ -53,7 +53,18 @@ static class Ui
         }
     }
 
-    public static void Browse(string address) => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
+    /// <summary>用到的開放原始碼軟體和它們的授權，打包時產生，跟 App 放在一起。</summary>
+    internal static string Licenses => Path.Combine(AppContext.BaseDirectory, "licenses.txt");
+
+    /// <summary>有些網址是背景服務給的，只打開網頁、Claude 和自己附的授權檔：其他的交給系統，可能會變成執行程式。</summary>
+    internal static bool CanOpen(string address) =>
+        address == Licenses || (Uri.TryCreate(address, UriKind.Absolute, out var page) && page.Scheme is "https" or "claude");
+
+    public static void Browse(string address)
+    {
+        if (CanOpen(address)) Process.Start(new ProcessStartInfo(address) { UseShellExecute = true })?.Dispose();
+        else Service.Say("這個網址不對，沒有打開。");
+    }
 
     public static bool Copy(string text)
     {

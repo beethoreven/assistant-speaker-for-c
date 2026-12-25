@@ -23,6 +23,7 @@ def home(tmp_path, monkeypatch):
     (root / "secret").mkdir()
     (root / "secret" / "SKILL.md").write_text("---\nname: secret\ndescription: 有金鑰\n---\n", encoding="utf-8")
     (root / "secret" / "key.txt").write_text("api_key = abcdefghijklmnopqrstuvwxyz123456\n", encoding="utf-8")
+    (root / "secret" / "notes.md").write_text(f"- **金鑰**：`{'a1B2c3D4' * 4}`\n", encoding="utf-8")
     (root / "a-plugin" / ".claude-plugin").mkdir(parents=True)
     for skip in ("synced", ".trash"):
         (root / skip / "x").mkdir(parents=True)
@@ -46,11 +47,11 @@ def test_an_empty_folder_still_has_a_time(home):
 
 def test_package_and_install(home, tmp_path):
     content, name, skipped = skills.package(["mine", "multi", "secret", "不存在"])
-    assert name.endswith(".zip") and len(skipped) == 1 and "secret/key.txt" in skipped[0]
+    assert name.endswith(".zip") and [line.split("：")[0] for line in skipped] == ["secret/key.txt", "secret/notes.md"]
     zf = zipfile.ZipFile(io.BytesIO(content))
     names = set(zf.namelist())
     assert {"install.sh", "安裝說明.md", "skills/mine/SKILL.md", "skills/multi/run.sh"} <= names
-    assert "skills/secret/key.txt" not in names
+    assert not names & {"skills/secret/key.txt", "skills/secret/notes.md"}
     assert str(home) not in zf.read("skills/mine/SKILL.md").decode()
 
     out = tmp_path / "unzipped"

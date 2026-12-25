@@ -22,6 +22,7 @@ SHARED = f"shared/{skills.CATEGORIES_FILE}"
 NEWS_MAX = 8
 Tree = dict[str, dict[str, list[str]]]
 Place = tuple[str, str] | None  # （大分類, 細分），None 是未分類
+DOUBT = ("", "")  # 不確定原本放在哪。跟哪一邊都不一樣，兩邊不同就會請使用者選
 
 
 # ---- 合併 ----
@@ -35,11 +36,13 @@ def places(tree: Tree) -> dict[str, tuple[str, str]]:
     return found
 
 
-def merge(base: Tree | None, mine: Tree, theirs: Tree, was: dict[str, Place] | None = None) -> tuple[Tree, Tree, dict[str, Place]]:
+def merge(base: Tree | None, mine: Tree, theirs: Tree, was: dict[str, Place] | None = None, untouched: Tree | None = None) -> tuple[Tree, Tree, dict[str, Place]]:
     """回傳（這台的新樣子, 共用的新樣子, 兩邊不一樣要使用者選的 skill 原本放在哪）。
 
-    base：上次一致時的樣子，沒有就是 None。was：還沒選的 skill，在 base 之前放在哪。"""
-    before = {**places(base or {}), **(was or {})}
+    base：上次一致時的樣子，沒有就是 None。was：還沒選的 skill，在 base 之前放在哪。
+    untouched：沒有 base 時，使用者動手之前的樣子。還跟它一樣的不算這台放的，順序照共用的。"""
+    start, first = (untouched or {}, True) if base is None else (base, False)
+    before = {**places(start), **(was or {})}
     here, there = places(mine), places(theirs)
     local, shared, apart = {}, {}, {}
     for name in dict.fromkeys([*here, *there]):
@@ -50,11 +53,10 @@ def merge(base: Tree | None, mine: Tree, theirs: Tree, was: dict[str, Place] | N
             local[name] = shared[name] = now
         else:
             local[name], shared[name], apart[name] = now, other, old
-    return _build(base, mine, theirs, local), _build(base, mine, theirs, shared), apart
+    return _build(start, first, mine, theirs, local), _build(start, first, mine, theirs, shared), apart
 
 
-def _build(base: Tree | None, mine: Tree, theirs: Tree, place: dict[str, Place]) -> Tree:
-    old, first = base or {}, base is None
+def _build(old: Tree, first: bool, mine: Tree, theirs: Tree, place: dict[str, Place]) -> Tree:
     used = {where for where in place.values() if where}
     result: Tree = {}
     for group in _order(list(old), list(mine), list(theirs), first, {group for group, _ in used}):
@@ -96,7 +98,7 @@ def _said(place: Place) -> str:
 
 def _read() -> dict:
     try:
-        data = json.loads((state.state_dir() / FILE).read_text(encoding="utf-8"))
+        data = json.loads(state.read_text(state.state_dir() / FILE))
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
@@ -144,7 +146,12 @@ def take(clone: Path, url: str) -> Tree | None:
         if mine is None:
             local, shared, apart = theirs, theirs, {}
         else:
-            local, shared, apart = merge(data.get("data"), mine, theirs, _was(data))
+            was, untouched = _was(data), skills.DEFAULT_CATEGORIES
+            if "data" in data and data["data"] is None:  # 見 forget()。放回預設的位置、改成未分類，也可能是這台剛改的
+                was, untouched = dict.fromkeys([*places(mine), *places(theirs)], DOUBT) | was, None
+            local, shared, apart = merge(data.get("data"), mine, theirs, was, untouched)
+            if apart and places(shared) == places(theirs):  # 還沒選之前只差順序就不送：兩台排的不一樣，會一直互相改回來
+                shared = theirs
         if local != mine:
             _tell(data, _changes(mine, local))
             skills.write_categories(local)
@@ -179,6 +186,14 @@ def agreed(shared: Tree | None) -> None:
         _write({**data, "time": time.time()})
 
 
+def forget() -> None:
+    """上次一致時的樣子不能信了：兩邊不一樣的，下次同步請使用者選。"""
+    with skills.lock():
+        data = _read()
+        if "data" in data:
+            _write({**data, "data": None})
+
+
 def sync() -> None:
     from assistant_arthur.modeling import vault
 
@@ -199,10 +214,10 @@ def choose(skill: str, use: str) -> None:
         item = data.get("apart", {}).get(skill)
         if not item or use not in ("here", "there"):
             raise ValueError("這個 skill 已經不用選了。")
+        if use == "there":  # 要在拿掉待選之前：這一步失敗時還留著，不會變成選了這台的
+            skills.put(skill, _place(item["there"]))
         del data["apart"][skill]  # 另一邊的看過了：之後這台跟它不一樣，就是這台要改的
         _write(data)
-    if use == "there":
-        skills.place(skill, _place(item["there"]))
     start()
 
 
@@ -219,6 +234,7 @@ def moved(names: list[str]) -> None:
 
 # ---- 在背景做 ----
 
+RETRY = 10  # 秒。上次失敗的，過這麼久再打開頁面就再試
 _job = {"running": False, "again": False, "tried": 0.0, "problem": ""}
 _guard = threading.Lock()
 
@@ -235,7 +251,7 @@ def start(every: float = 0) -> None:
         if _job["running"]:
             _job["again"] = _job["again"] or not every
             return
-        if every and time.time() - _job["tried"] < every:
+        if every and time.time() - _job["tried"] < (min(every, RETRY) if _job["problem"] else every):
             return
         _job.update(running=True, again=False)
     threading.Thread(target=_run, daemon=True, name="category-sync").start()

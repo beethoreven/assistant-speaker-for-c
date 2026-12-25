@@ -39,6 +39,8 @@ struct AskItem: Decodable, Identifiable, Equatable {
     let kind: String
     let tool: String
     let detail: String
+    /// 指令旁邊的說明，不會執行。
+    let note: String
     let questions: [Question]?
     let title: String
     let folder: String
@@ -135,7 +137,7 @@ public func arthurUpdate(_ json: UnsafePointer<CChar>) {
         do {
             App.shared.apply(try JSONDecoder().decode(Update.self, from: data))
         } catch {
-            NSLog("介面讀不懂的更新：\(error)")
+            App.shared.send("log", ["text": "介面讀不懂的更新：\(error)"])
         }
     }
 }

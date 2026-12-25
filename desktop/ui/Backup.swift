@@ -2,6 +2,11 @@
 import AppKit
 import SwiftUI
 
+/// 打開背景服務給的網址。只打開網頁：其他的交給系統，可能會變成打開程式。
+@MainActor func browse(_ address: String) {
+    if let page = URL(string: address), page.scheme == "https" { NSWorkspace.shared.open(page) } else { Service.shared.say("這個網址不對，沒有打開。") }
+}
+
 @MainActor @Observable final class BackupPlace {
     static let shared = BackupPlace()
 
@@ -19,13 +24,22 @@ import SwiftUI
 
     private(set) var state: State?
     private(set) var problem = ""
+    @ObservationIgnored private var latest = Latest()
+    @ObservationIgnored private var watching = false
 
     func refresh() async {
+        let mine = latest.ask()
         do {
-            state = try await Service.shared.get("/api/github", State.self)
+            let now = try await Service.shared.get("/api/github", State.self)
+            guard latest.take(mine) else { return }
+            state = now
             problem = ""
+            if now.job.running { Task { await watch() } } // 另外開，畫面關掉才不會跟著被取消
         } catch is CancellationError {
-        } catch { problem = error.localizedDescription }
+        } catch {
+            guard latest.take(mine) else { return }
+            problem = error.localizedDescription
+        }
     }
 
     /// 開始登入，等使用者在瀏覽器輸入代碼。
@@ -35,14 +49,27 @@ import SwiftUI
             return
         }
         await refresh()
-        while state?.job.running == true {
+        if let job = state?.job, !job.running, !job.error.isEmpty { problem = job.error } // 一開始就失敗了，輪不到 watch 說
+    }
+
+    /// 登入進行中就一直看到它做完。背景服務連續問不到就不等了。
+    private func watch() async {
+        guard !watching else { return }
+        watching = true
+        var failed = "", lost = 0
+        while state?.job.running == true, lost < 30 {
             try? await Task.sleep(for: .seconds(1))
-            guard let job = try? await Service.shared.get("/api/github/job", State.Job.self) else { continue }
-            state?.job = job
+            do {
+                let job = try await Service.shared.get("/api/github/job", State.Job.self)
+                state?.job = job
+                failed = job.error
+                lost = 0
+            } catch { lost += 1 }
         }
-        let error = state?.job.error ?? ""
+        watching = false
+        if lost > 0 { state = nil } // 不知道做到哪裡了，代碼不能一直留在畫面上
         await refresh()
-        problem = error
+        if !failed.isEmpty { problem = failed }
     }
 
     func installGit() async {
@@ -56,9 +83,15 @@ struct Restorable: Decodable, Equatable {
         let key, name, group: String
         let newer: Bool
         let files: [String]
+        /// 要放在哪裡。
+        let place: String
+        /// 放回來之後 Claude Code 會自動執行、這台原本沒有的指令。
+        let runs: [String]
         var id: String { key }
     }
     let new, changed: [Item]
+    /// 人物和助教阿蛇的設定放在哪裡。
+    let place: String
     let characters: [String]
     let settings, empty: Bool
 
@@ -74,9 +107,11 @@ struct PlaceView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("備份要放在哪裡？").font(.headline)
-            Text("人物、設定、自己寫的 skill 和 Claude 的記憶，會備份到你自己 GitHub 的私人 repo，換電腦時一次拿回來。金鑰不會備份。")
+            Text("人物、設定、自己寫的 skill 和 Claude 的記憶，會備份到你自己 GitHub 的私人 repo，換電腦時一次拿回來。你填的金鑰不會備份，換電腦要重新填；skill、記憶裡看起來有金鑰的檔案會跳過。")
                 .foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
-            if let state = place.state { choices(state) } else if place.problem.isEmpty { ProgressView().controlSize(.small) }
+            if let state = place.state { choices(state) } else if place.problem.isEmpty { ProgressView().controlSize(.small) } else {
+                Button("再檢查一次") { Task { await place.refresh() } }.buttonStyle(Pill())
+            }
             if !place.problem.isEmpty { Text(place.problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true) }
         }
         .task { await place.refresh() }
@@ -93,7 +128,7 @@ struct PlaceView: View {
                     Button("複製代碼並打開 GitHub") {
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(state.job.code, forType: .string)
-                        if let page = URL(string: state.job.page) { NSWorkspace.shared.open(page) }
+                        browse(state.job.page)
                     }
                     .buttonStyle(.main)
                 }
@@ -113,6 +148,7 @@ struct PlaceView: View {
             }
         } else if state.login.isEmpty {
             Button("用 GitHub 登入") { Task { await place.logIn() } }.buttonStyle(.main)
+            Text("這個登入可以讀寫你帳號裡所有的 repo，助教阿蛇只用來放備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
             Link("還沒有帳號的話，先免費註冊一個", destination: URL(string: "https://github.com/signup")!).font(.callout)
         } else {
             let names = state.found.map { "\(state.login)/\($0)" }.joined(separator: "、")
@@ -137,19 +173,35 @@ struct RestoreList: View {
                 if found.settings || !found.changed.isEmpty {
                     Text("這台已經有、跟備份不一樣的").font(.headline)
                     Text("勾起來的會換成備份的，原本的另外留一份。沒勾的不動。").font(.callout).foregroundStyle(look.theme.muted)
-                    if found.settings { Toggle("助教阿蛇的開關、聲音、外觀", isOn: $settings) }
+                    if found.settings {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle("助教阿蛇的開關、聲音、外觀", isOn: $settings)
+                            small(found.place)
+                        }
+                    }
                     ForEach(found.changed) { item in
-                        Toggle(isOn: Binding(get: { replace.contains(item.key) }, set: { if $0 { replace.insert(item.key) } else { replace.remove(item.key) } })) {
-                            Text(item.group == "設定" ? item.name : "\(item.group)：\(item.name)") + Text(item.newer ? "（這台的比較新）" : "").foregroundStyle(.orange)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Toggle(isOn: Binding(get: { replace.contains(item.key) }, set: { if $0 { replace.insert(item.key) } else { replace.remove(item.key) } })) {
+                                Text(item.group == "設定" ? item.name : "\(item.group)：\(item.name)") + Text(item.newer ? "（這台的比較新）" : "").foregroundStyle(.orange)
+                            }
+                            small(item.place)
+                            runs(item)
                         }
                     }
                 }
                 if !found.characters.isEmpty || !found.new.isEmpty {
                     Text("會補上這台沒有的").font(.headline).padding(.top, 4)
-                    if !found.characters.isEmpty { line("人物", found.characters) }
-                    ForEach(groups, id: \.self) { group in line(group, found.new.filter { $0.group == group }.map(\.name)) }
+                    if !found.characters.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("人物（\(found.characters.count)）：\(found.characters.joined(separator: "、"))").font(.callout).fixedSize(horizontal: false, vertical: true)
+                            small(found.place)
+                        }
+                    }
+                    ForEach(groups, id: \.self) { group in list(group, found.new.filter { $0.group == group }) }
                 }
-                if !found.nothing { Text("做到一半的角色、交接和用量紀錄，備份裡有的也會補上。").font(.callout).foregroundStyle(look.theme.muted) }
+                if !found.nothing {
+                    Text("做到一半的角色、交接和用量紀錄，備份裡有的也會補上，放在 \(found.place)。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
             }
             .toggleStyle(.checkbox)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -158,7 +210,28 @@ struct RestoreList: View {
 
     private var groups: [String] { ["設定", "skill", "記憶"].filter { group in found.new.contains { $0.group == group } } }
 
-    private func line(_ title: String, _ names: [String]) -> some View {
-        Text("\(title)（\(names.count)）：\(names.joined(separator: "、"))").font(.callout).fixedSize(horizontal: false, vertical: true)
+    private func list(_ group: String, _ items: [Restorable.Item]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(group)（\(items.count)）").font(.callout)
+            ForEach(items) { item in
+                small("\(item.name)：\(item.place)")
+                runs(item)
+            }
+        }
+    }
+
+    private func small(_ text: String) -> some View {
+        Text(verbatim: text).font(.caption).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private func runs(_ item: Restorable.Item) -> some View {
+        if !item.runs.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("還原後 Claude Code 會自動執行這些指令：").font(.caption).foregroundStyle(.orange)
+                ForEach(item.runs, id: \.self) { line in
+                    Text(verbatim: line).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
     }
 }

@@ -9,12 +9,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shutil
 import threading
 import time
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 
 from assistant_arthur import state
@@ -26,6 +28,8 @@ WORKING = ("writing", "checking", "cutting", "repairing", "rigging")
 SAY = {"writing": "Claude 正在看圖寫提示詞", "checking": "Claude 正在檢查這張圖", "cutting": "正在切成圖層，大約一兩分鐘",
        "repairing": "正在用原圖修正圖層", "rigging": "正在綁定動作，大約一分鐘"}
 KEEP_SECONDS = 30 * 24 * 3600  # 停著沒動多久就刪掉
+AGAIN = 5  # 存檔失敗、出了沒想到的錯，隔幾秒再來
+LOOK_AGAIN = 60  # 沒事做的時候，隔幾秒再看一次：可能有角色的進度檔剛才剛好讀不到
 PUBLIC = ("id", "name", "step", "message", "problems", "fix", "retry_at", "updated")
 UNUSED = "沒有用上"  # 第二張圖不能用時，說明都以這幾個字結尾
 REDRAW = "請重新畫一張：臉和身體完全正對鏡頭，整張臉都露出來，沒有頭髮、手、面具、口罩或道具擋住；嘴巴自然張開，看得到口腔內部和上排牙齒。其他全部保持不變。"
@@ -33,6 +37,8 @@ REDRAW = "請重新畫一張：臉和身體完全正對鏡頭，整張臉都露�
 _lock = threading.RLock()
 _wake = threading.Event()
 _started = False
+_turn = ""  # 背景執行緒每次從頭開始都換一個，使用者按下動作時記在角色上。停在切圖、又跟現在的不一樣，就是上次切到一半中斷的
+_unsaved: set[str] = set()  # 做好了但存不進去、正在重試的角色
 
 
 class Stale(Exception):
@@ -55,16 +61,15 @@ def _path(project: str) -> Path:
 
 def _read(project: str) -> dict:
     try:
-        return json.loads((_path(project) / "project.json").read_text(encoding="utf-8"))
+        with _lock:  # 讀到一半時 Windows 刪不掉它，等切圖的時候又一直在讀
+            return json.loads(state.read_text(_path(project) / "project.json"))
     except (FileNotFoundError, ValueError) as error:
         raise ValueError("找不到這個角色。") from error
 
 
-def _update(project: str, expected: int | None = None, **changes) -> dict:
+def _update(project: str, **changes) -> dict:
     with _lock:
         data = _read(project)
-        if expected is not None and data["revision"] != expected:
-            raise Stale
         data.update(changes, updated=time.time())
         state.write_atomic(_path(project) / "project.json", json.dumps(data, ensure_ascii=False, indent=1))
     return data
@@ -72,10 +77,10 @@ def _update(project: str, expected: int | None = None, **changes) -> dict:
 
 def _all() -> list[dict]:
     found = []
-    for path in root().glob("*/project.json"):
+    for path in root().glob("[!.]*/project.json"):  # 「.」開頭的是還原到一半留下的，不算一個角色
         try:
-            found.append(json.loads(path.read_text(encoding="utf-8")))
-        except ValueError:
+            found.append(json.loads(state.read_text(path)))
+        except (OSError, ValueError):  # 別的程式正占著、寫壞了：跳過這一個，不影響其他的
             pass
     return sorted(found, key=lambda data: data["created"], reverse=True)
 
@@ -85,6 +90,8 @@ def listing() -> list[dict]:
     for data in _all():
         folder = _path(data["id"])
         picture = next((folder / name for name in ("drawn.png", "reference.jpg") if (folder / name).exists()), None)
+        if data["id"] in _unsaved:
+            data["message"] = "進度存不進去，可能是磁碟滿了。清出空間後會自己接著做"
         result.append({**{key: data.get(key) for key in PUBLIC}, "picture": str(picture or ""), "prompt": _prompt(data), "custom": bool(data.get("appearance")),
                        "recovered": data["step"] == "waiting" and (data.get("retry_at") or 0) <= time.time(),
                        "insist": data.get("insist", True), "second": _second(data), "finished": data.get("finished") if characters.folder(data["id"]).exists() else None, "expires": None if data["step"] in (*WORKING, "done") else data["updated"] + KEEP_SECONDS})
@@ -140,17 +147,22 @@ def pack(project: str) -> dict:
 def draw(project: str, picture: str, anyway: bool = False) -> None:
     """放進 ChatGPT 生好的圖，之後一路自動做完。anyway：檢查說有問題，使用者還是要用這張。"""
     if anyway:
-        if not _read(project).get("insist", True):
-            raise ValueError("這張圖切不出需要的部分，要換一張。")
-        _next(project, "cutting", problems=[], fix="")
+        with _lock:
+            data = _read(project)
+            if data["step"] != "rejected":  # 同一下按了兩次，第一下已經在做：再切一次會多用一次額度
+                return
+            if not data.get("insist", True):
+                raise ValueError("這張圖切不出需要的部分，要換一張。")
+            _next(project, "cutting", problems=[], fix="")
         return
     fresh = _path(project) / "drawn.new.png"
     _read(project)
     style.copy_picture(picture, fresh, "png")
     with _lock:
         state.move(fresh, _path(project) / "drawn.png")
-        for name in ("cut.psd", "second.png"):  # 第二張是跟著原本那張畫的
-            (_path(project) / name).unlink(missing_ok=True)
+        for name in ("square.png", "cut.psd", "second.png"):  # 第二張是跟著原本那張畫的
+            with contextlib.suppress(PermissionError):  # Windows 上正被開著就刪不掉。圖已經換了，一樣要從頭做，切圖之前會再刪一次
+                (_path(project) / name).unlink(missing_ok=True)
         _next(project, "checking", problems=[], fix="", mouth="unknown", insist=True, second="", second_note="")
 
 
@@ -173,23 +185,27 @@ def add_second(project: str, picture: str) -> None:
 def use_psd(project: str, source: str) -> None:
     """使用者自己到網站切好的 PSD：次數用完又不想等的時候用。"""
     path = Path(source).expanduser()
-    if not path.is_file() or path.read_bytes()[:4] != b"8BPS":
+    content = path.read_bytes() if path.is_file() else b""
+    if not content.startswith(b"8BPS"):
         raise ValueError("這不是 PSD 檔。")
     if not (_path(project) / "drawn.png").exists():
         raise ValueError("要先放進生好的圖。")
     with _lock:
-        shutil.copyfile(path, _path(project) / "cut.psd")
+        state.write_atomic(_path(project) / "cut.psd", content)
         _next(project, "repairing")
 
 
 def retry(project: str) -> None:
     """從做壞的那一步再試一次。做好的從切好的圖重做：修圖的程式更新之後，之前做的角色要重做才會變好，不用再切一次。"""
-    data = _read(project)
-    if data["step"] == "done":
-        if not (_path(project) / "cut.psd").exists():
-            raise ValueError("切好的圖已經不在了，沒辦法重做。")
-        return _next(project, "repairing")
-    _next(project, data.get("failed_at") or ("cutting" if data["step"] == "waiting" else data["step"]))
+    with _lock:
+        data = _read(project)
+        if data["step"] in WORKING:  # 同一下按了兩次，第一下已經在做：再切一次會多用一次額度
+            return
+        if data["step"] == "done":
+            if not (_path(project) / "cut.psd").exists():
+                raise ValueError("切好的圖已經不在了，沒辦法重做。")
+            return _next(project, "repairing")
+        _next(project, data.get("failed_at") or ("cutting" if data["step"] == "waiting" else data["step"]))
 
 
 def seen(project: str) -> None:
@@ -222,7 +238,7 @@ def _next(project: str, step: str, **changes) -> None:
         data = _read(project)
         if data["step"] == "done":
             changes["before"] = finished.before(project, data.get("notes", ""))
-        _update(project, step=step, message=SAY[step], retry_at=None, failed_at=None, finished=None, revision=data["revision"] + 1, **changes)
+        _update(project, step=step, message=SAY[step], retry_at=None, failed_at=None, finished=None, turn=_turn, revision=data["revision"] + 1, **changes)
     _wake.set()
 
 
@@ -234,20 +250,33 @@ def start() -> None:
     if _started:
         return
     _started = True
-    threading.Thread(target=_loop, daemon=True, name="modeling").start()
+    threading.Thread(target=_work, daemon=True, name="modeling").start()
+
+
+def _work() -> None:
+    """出錯也不能結束：只有這一條，停掉之後每個角色都會卡在「正在…」。"""
+    while True:
+        try:
+            _loop()
+        except Exception as error:
+            state.log_error("modeling", error)
+        time.sleep(AGAIN)
 
 
 def _loop() -> None:
-    for data in _all():
-        if data["step"] == "cutting":
-            _stop(data["id"], data["revision"], step="failed", failed_at="cutting", message="切圖做到一半被中斷了。要再切一次的話，按「再試一次」，會用掉一次額度")
+    global _turn
+    _turn = uuid.uuid4().hex
     while True:
         _wake.clear()
         for data in reversed(_all()):  # 先來的先做
+            if data["step"] == "cutting" and data.get("turn") != _turn:
+                ready = (_path(data["id"]) / "cut.psd").exists()  # 已經切好，只是進度沒存到
+                _save(data, _go("repairing") if ready else {
+                    "step": "failed", "failed_at": "cutting", "message": "切圖做到一半被中斷了。要再切一次的話，按「再試一次」，會用掉一次額度"})
             if data["step"] in WORKING:
                 run(data["id"])
         if not any(data["step"] in WORKING for data in _all()):
-            _wake.wait()
+            _wake.wait(LOOK_AGAIN)
 
 
 def run(project: str) -> None:
@@ -257,28 +286,59 @@ def run(project: str) -> None:
             data = _read(project)
         except ValueError:
             return  # 已經刪掉了
-        step, revision = data["step"], data["revision"]
+        step = data["step"]
         if step not in WORKING:
             return
         try:
-            _update(project, revision, **STEPS[step](data, _path(project)))
+            changes = STEPS[step](data, _path(project))
         except Stale:
             continue
         except seethrough.Busy as busy:
             lost = "切圖網站沒有認出你的 token。" if busy.anonymous and seethrough.has_token() else ""
-            _stop(project, revision, step="waiting", retry_at=busy.retry_at, message=f"{lost}{busy}")
+            changes = {"step": "waiting", "retry_at": busy.retry_at, "message": f"{lost}{busy}"}
         except Unusable as missing:
-            _stop(project, revision, step="rejected", insist=False, message=f"切圖之後找不到{missing}，這張圖做不出來", problems=[], fix=REDRAW)
+            changes = {"step": "rejected", "insist": False, "message": f"切圖之後找不到{missing}，這張圖做不出來", "problems": [], "fix": REDRAW}
         except Exception as error:
             state.log_error(f"modeling {project} {step}", error)
-            _stop(project, revision, step="failed", failed_at=step, message=str(error) or "發生錯誤")
+            changes = {"step": "failed", "failed_at": step, "message": str(error) or "發生錯誤"}
+        _save(data, changes)
 
 
-def _stop(project: str, revision: int, **changes) -> None:
+def _save(data: dict, changes: dict) -> None:
     try:
-        _update(project, revision, **changes)
-    except (Stale, ValueError):
+        _keep(data, lambda: _update(data["id"], **changes))
+    except Stale:
         pass
+
+
+def _keep(data: dict, save: Callable[[], object]) -> None:
+    """存下做好的東西；使用者換了圖或刪掉了就不存（Stale）。
+
+    存不進去（磁碟滿了、檔案正被占著）就隔幾秒再存，直到存進去。不能當成這一步失敗：重切一次圖會多用一次額度。"""
+    project = data["id"]
+    try:
+        while True:
+            try:
+                with _lock:
+                    if not _same(data):
+                        raise Stale
+                    save()
+                    return
+            except OSError as error:
+                if project not in _unsaved:
+                    state.log_error(f"modeling {project} 存檔", error)
+                _unsaved.add(project)
+            time.sleep(AGAIN)
+    finally:
+        _unsaved.discard(project)
+
+
+def _same(data: dict) -> bool:
+    """這段時間使用者沒有換圖、沒有刪掉。"""
+    try:
+        return _read(data["id"])["revision"] == data["revision"]
+    except ValueError:
+        return False
 
 
 def _go(step: str, **changes) -> dict:
@@ -306,14 +366,31 @@ def _check(data: dict, folder: Path) -> dict:
 
 
 def _cut(data: dict, folder: Path) -> dict:
-    _image_step("prepare", folder / "drawn.png", folder / "square.png")
-    seethrough.cut((folder / "square.png").read_bytes(), folder / "cut.psd")
+    def check() -> None:
+        try:
+            if not _same(data):
+                raise Stale  # 不用再等了
+        except OSError:  # 剛好讀不到，不能因為這樣就放棄正在切的
+            pass
+
+    (folder / "cut.psd").unlink(missing_ok=True)  # 之後看到這個檔，就知道是這一次切好的
+    _square(data, folder)
+    done = seethrough.cut((folder / "square.png").read_bytes(), check)
+    _keep(data, lambda: state.write_atomic(folder / "cut.psd", done))
     return _go("repairing")
+
+
+def _square(data: dict, folder: Path) -> None:
+    """裁成切圖用的正方形。做到一半換了圖，做出來的是舊圖的，不能留著、也不用再送去切。"""
+    _image_step("prepare", folder / "drawn.png", folder / "square.png")
+    if not _same(data):
+        (folder / "square.png").unlink(missing_ok=True)
+        raise Stale
 
 
 def _repair(data: dict, folder: Path) -> dict:
     if not (folder / "square.png").exists():
-        _image_step("prepare", folder / "drawn.png", folder / "square.png")
+        _square(data, folder)
     use, said = data.get("second", ""), data.get("second_note", "")
     if use == "new":
         use, said = _look_at_second(folder)
@@ -344,7 +421,10 @@ def _rig(data: dict, folder: Path) -> dict:
     model = rig.build(folder / "character.psd", folder, blush=blush)
     portrait = folder / "portrait.jpg"
     pictures.convert(folder / "square.png", portrait, "jpeg", 600)
-    characters.add(data["id"], data["name"], model, portrait)
+    with _lock:
+        if not _same(data):
+            raise Stale
+        characters.add(data["id"], data["name"], model, portrait)
     said = finished.tell(data["id"], data.get("notes", ""), data.get("before"))
     name = next((item["name"] for item in characters.listing() if item["id"] == data["id"]), data["name"])  # 做好之後可能改過名字
     state.notify("助教阿蛇：建模", f"「{name}」{said['title'].split('。')[0]}。")

@@ -1,17 +1,19 @@
 """一鍵安裝的 Python 部分（Mac 由 install.sh、Windows 由 install.ps1 呼叫）：建立全域 skill 連結、把 hook 合併進全域 settings.json。
 
-可以重複執行：已經裝好的不會重複加（看指令裡有沒有 hook 檔名，不比對整條指令，
-所以舊的指令寫法會原樣留著，不會變成兩條）。改 settings.json 前先備份成 settings.json.bak-時間。
+可以重複執行：已經裝好的不會重複加，位置或寫法變了就換成新的。改 settings.json 前先備份成 settings.json.bak-時間。
 repo 放在哪裡都可以：hook 指令寫的是 repo 這次實際的位置。
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import re
 import shutil
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 from assistant_arthur import state
@@ -21,70 +23,224 @@ REPO = state.REPO
 HOOKS = {
     "Stop": {"marker": "hooks/stop_hook.py", "timeout": 15, "matcher": None},
     "UserPromptSubmit": {"marker": "hooks/prompt_hook.py", "timeout": 10, "matcher": None},
-    "PostToolUse": {"marker": "hooks/step_hook.py", "timeout": 10, "matcher": "mcp__ccd_turn__update_plan|TodoWrite"},
+    "PostToolUse": {"marker": "hooks/step_hook.py", "timeout": 10, "matcher": "mcp__ccd_turn__update_plan|TodoWrite|TaskCreate|TaskUpdate"},
 }
+OLD_MATCHER = "mcp__ccd_turn__update_plan|TodoWrite"  # 以前裝的，更新時換成現在的
+BACKUPS = 5  # settings.json 改之前的樣子留幾份
+PATIENCE = 1  # 秒；settings.json 看不懂時，可能是別的程式剛好寫到一半，等一下再看
+
+
+# ---- hook 的指令：平常給 bash 執行，Windows 沒有 Git Bash 時 Claude Code 改用 PowerShell，寫法不同 ----
+
+_UTF8 = "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; "
+
+
+def _git_bash() -> bool:
+    """有沒有 Git Bash：Claude Code 的環境變數指定的、預設位置的，或 PATH 上的 git 附的。"""
+    chosen, git = Path(os.environ.get("CLAUDE_CODE_GIT_BASH_PATH") or "."), shutil.which("git")
+    folders = [Path(os.environ.get("ProgramFiles") or "C:/Program Files") / "Git", *(Path(git).parents[:3] if git else [])]
+    # 指到別的程式（例如 git-bash.exe）的話，Claude Code 不會用它
+    return (chosen.name.lower() in ("bash.exe", "sh.exe", "bash", "sh") and chosen.is_file()) or any((folder / "bin" / "bash.exe").is_file() for folder in folders)
+
+
+def hook_shell() -> dict:
+    """hook 設定裡跟指令一起寫的 shell。用 PowerShell 時一定要寫明，不然之後裝了 Git Bash 就會拿給 bash 執行。"""
+    return {"shell": "powershell"} if state.IS_WINDOWS and not _git_bash() else {}
+
+
+def hook_command(program: Path, *arguments: Path | str) -> str:
+    """hook 設定裡的指令，跟 hook_shell() 一起寫進去。路徑會加引號，選項照寫。
+
+    結束代碼一定要是 0：找不到程式或腳本時也不能變成 2，那會讓 Claude 停不下來、使用者的話送不出去。"""
+    parts = [program, *arguments]
+    if not hook_shell():
+        # 正斜線：Windows 的 hook 由 Git Bash 執行，反斜線會被當成跳脫字元
+        return " ".join(f'"{part.as_posix()}"' if isinstance(part, Path) else part for part in parts) + " || true"
+    words = " ".join("'" + part.as_posix().replace("'", "''") + "'" if isinstance(part, Path) else part for part in parts)
+    # 用「.」執行，不用「&」：萬一還是拿給 bash 執行，& 是語法錯誤，結束代碼就是 2。
+    # 接到 Out-Default：PowerShell 不等沒有主控台的程式（例如 App），接了才會等它做完；接了會轉碼，所以先設成 UTF-8
+    return f"{_UTF8}. {words} | Out-Default; exit 0"
 
 
 def _command(marker: str) -> str:
-    # 正斜線：Windows 的 hook 由 Git Bash 執行，反斜線會被當成跳脫字元。結尾 || true：hook 絕不能以非 0 結束。
-    python = state.venv_python().as_posix()
-    return f'"{python}" "{(REPO / marker).as_posix()}" || true'
+    return hook_command(state.venv_python(), REPO / marker)
+
+
+def is_ours(command, marker: str) -> bool:
+    """這條指令是不是我們裝的，不管指向哪一份程式：整條要跟 hook_command 寫的一樣（舊版寫 $HOME 的也是），而且 Python 和 hook 在同一個資料夾。
+    不能只看檔名，使用者自己的 hook 也可能叫 hooks/stop_hook.py。"""
+    pattern = (rf"""(?:{re.escape(_UTF8)}\. )?(["'])(.+)/\.venv/(?:bin/python|Scripts/python\.exe)\1 \1\2/{re.escape(marker)}\1"""
+               r" (?:\|\| true|\| Out-Default; exit 0)")
+    return isinstance(command, str) and re.fullmatch(pattern, command) is not None
+
+
+def _points_here(command, marker: str) -> bool:
+    return (REPO / marker).as_posix() in str(command).replace("''", "'")
+
+
+# ---- 使用者的 settings.json：看不懂的不能改 ----
+
+def hook_events(settings: dict) -> dict:
+    """settings 裡每個事件的 hook，可以就地修改。沒寫、是 null 的當成空的；不是該有的樣子就拋 ValueError。"""
+    if settings.get("hooks") is None:
+        settings["hooks"] = {}
+    hooks = settings["hooks"]
+    if not isinstance(hooks, dict):
+        raise ValueError("裡面的「hooks」不是 { }")
+    for event, entries in hooks.items():
+        if entries is None:
+            hooks[event] = []
+        elif not isinstance(entries, list):
+            raise ValueError(f"「hooks」裡的「{event}」不是 [ ]")
+    return hooks
+
+
+def _hooks_in(entry) -> list[dict]:
+    hooks = entry.get("hooks") if isinstance(entry, dict) else None
+    return [hook for hook in hooks if isinstance(hook, dict)] if isinstance(hooks, list) else []
+
+
+def strip_hooks(entries: list, ours) -> list:
+    """一個事件的 hook，拿掉 ours(指令) 說是的，其他的原封不動（包括看不懂的）。"""
+    left = []
+    for entry in entries:
+        gone = [hook for hook in _hooks_in(entry) if ours(str(hook.get("command", "")))]
+        if not gone:
+            left.append(entry)
+        elif others := [hook for hook in entry["hooks"] if hook not in gone]:
+            left.append({**entry, "hooks": others})
+    return left
 
 
 def merge_hooks(settings: dict) -> list[str]:
     """把缺的 hook 加進 settings（就地修改），回傳改了哪些事件。
 
-    用 hook 檔名認出「這是我們的 hook」，所以不會重複加；檔名對但指令不是這次該有的
-    （repo 搬了位置、換了電腦、舊版的 $HOME/Codebase 寫法），就把那一條換成新的，不另外加一條。"""
+    已經有我們的 hook 就不重複加；不是這次該有的樣子（repo 搬了位置、換了電腦、舊版的寫法）就換成新的。
+    使用者自己改寫過、但還是執行這一份程式的（例如前面加了環境變數），照他的留著。"""
     added = []
-    hooks = settings.setdefault("hooks", {})
+    hooks = hook_events(settings)
     for event, spec in HOOKS.items():
         entries = hooks.setdefault(event, [])
-        ours = [h for e in entries for h in e.get("hooks", []) if spec["marker"] in h.get("command", "")]
-        if ours:
-            wanted = _command(spec["marker"])
-            stale = [h for h in ours if h.get("command") != wanted]
-            for h in stale:
-                h["command"] = wanted
-            if stale:
-                added.append(f"{event}（更新路徑）")
-            continue
-        entry: dict = {"hooks": [{"type": "command", "command": _command(spec["marker"]), "timeout": spec["timeout"]}]}
-        if spec["matcher"]:
-            entry = {"matcher": spec["matcher"], **entry}
-        entries.append(entry)
-        added.append(event)
+        wanted = {"command": _command(spec["marker"]), **hook_shell()}
+        found = [(entry, hook) for entry in entries for hook in _hooks_in(entry)]
+        ours = [(entry, hook) for entry, hook in found if is_ours(hook.get("command"), spec["marker"])]
+        if not ours and not any(_points_here(hook.get("command"), spec["marker"]) for _, hook in found):
+            matcher = {"matcher": spec["matcher"]} if spec["matcher"] else {}
+            entries.append({**matcher, "hooks": [{"type": "command", **wanted, "timeout": spec["timeout"]}]})
+            added.append(event)
+        stale = [hook for _, hook in ours if {key: hook[key] for key in ("command", "shell") if key in hook} != wanted]
+        for hook in stale:
+            hook.pop("shell", None)
+            hook.update(wanted)
+        if stale:
+            added.append(f"{event}（更新路徑）")
+        outdated = [(entry, hook) for entry, hook in ours if spec["matcher"] and entry.get("matcher") == OLD_MATCHER]
+        for entry, hook in outdated:
+            if len(entry["hooks"]) == 1:
+                entry["matcher"] = spec["matcher"]
+            else:  # 使用者把自己的 hook 加在同一筆：他的比對條件不能跟著變
+                entry["hooks"].remove(hook)
+                entries.append({"matcher": spec["matcher"], "hooks": [hook]})
+        if outdated:
+            added.append(f"{event}（更新比對條件）")
     return added
 
 
 def drop_hooks(settings: dict) -> bool:
     """把指向這份程式的 hook 從 settings 拿掉（就地修改），別人的、別份程式的不動。回傳有沒有變更。"""
+    hooks = hook_events(settings)
     before = json.dumps(settings, sort_keys=True)
-    hooks = settings.get("hooks", {})
     for event, spec in HOOKS.items():
-        entries = []
-        for entry in hooks.get(event, []):
-            others = [h for h in entry.get("hooks", []) if (REPO / spec["marker"]).as_posix() not in h.get("command", "")]
-            if others:
-                entries.append({**entry, "hooks": others})
-        if entries:
-            hooks[event] = entries
-        else:
-            hooks.pop(event, None)
+        if hooks.get(event):
+            hooks[event] = strip_hooks(hooks[event], lambda command: _points_here(command, spec["marker"]))
+            if not hooks[event]:
+                del hooks[event]
     return json.dumps(settings, sort_keys=True) != before
 
 
+def _once(pairs: list[tuple]) -> dict:
+    """同一個名稱寫了兩次時，讀進來只剩後面那個，寫回去前面的就不見了。"""
+    names = [name for name, _ in pairs]
+    if again := next((name for name in names if names.count(name) > 1), None):
+        raise ValueError(f"裡面有兩個「{again}」")
+    return dict(pairs)
+
+
+def _parse(content: bytes) -> dict:
+    """看不懂就拋 ValueError，說明哪裡不對。開頭可以有 BOM，Windows 的編輯器存檔時常常會加。"""
+    try:
+        settings = json.loads(content.decode("utf-8-sig"))
+    except json.JSONDecodeError as error:
+        raise ValueError(f"第 {error.lineno} 行附近不是正確的 JSON") from None
+    except UnicodeDecodeError:
+        raise ValueError("不是 UTF-8 編碼") from None
+    if not isinstance(settings, dict):
+        raise ValueError("最外層不是 { }")
+    return settings
+
+
+def _content(path: Path) -> bytes | None:
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _replace(path: Path, before: bytes | None, settings: dict) -> None:
+    """換成新的內容，原本的先另存一份。讀了之後又被別的程式改過就不換，拋 ValueError。"""
+    real = path.resolve()  # 有人把設定檔做成連結，指到自己管理的資料夾：換掉內容，不要換掉連結
+    if before is not None:
+        if not os.access(real, os.W_OK):
+            raise PermissionError  # 使用者設成唯讀的。Mac 上換檔案不管這個，要自己看
+        json.loads(before.decode("utf-8-sig"), object_pairs_hook=_once)  # 要寫回去才檢查：不用改的時候，有兩個也沒關係
+    try:
+        content = (json.dumps(settings, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
+    except ValueError:  # 只有半個的字、太大的數字
+        raise ValueError("裡面有沒辦法照原樣寫回去的內容") from None
+
+    def unchanged() -> None:  # 檔案正被占用時要等一下才換得掉，那時候別的程式可能寫了新的，所以每次要換之前都看
+        if _content(path) != before:
+            raise ValueError("一直有別的程式在改")
+
+    kept, written = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d%H%M%S-%f}"), False
+    try:
+        if before is not None:
+            shutil.copy2(path, kept)
+        state.write_atomic(real, content, check=unchanged)
+        written = True
+    finally:
+        if not written:
+            kept.unlink(missing_ok=True)
+    if before is not None:
+        shutil.copymode(kept, real)  # 換上去的是新的檔案，權限要照原本的
+    # 只清這裡留的：使用者自己留的、從備份還原時留的，檔名都不是這個樣子
+    for old in sorted(item for item in path.parent.iterdir() if re.fullmatch(rf"{re.escape(path.name)}\.bak-\d{{14}}-\d{{6}}", item.name))[:-BACKUPS]:
+        with contextlib.suppress(OSError):
+            old.unlink()
+
+
 def change_settings(home: Path, change):
-    """讀全域 settings.json、交給 change 就地修改；它回傳有變更才寫回，寫之前先備份原檔。"""
+    """讀全域 settings.json、交給 change 就地修改；它回傳有變更才寫回，寫之前先備份原檔。
+
+    Claude Code 和使用者也會改這個檔案：看不懂、換不掉就拋 ValueError、完全不動它；改到一半有別的程式寫過，就讀新的重做一次。"""
     path = home / ".claude" / "settings.json"
     path.parent.mkdir(parents=True, exist_ok=True)
-    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
-    changed = change(settings)
-    if changed:
-        if path.exists():
-            shutil.copy2(path, path.with_name(f"settings.json.bak-{time.strftime('%Y%m%d%H%M%S')}"))
-        path.write_text(json.dumps(settings, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    return changed
+    deadline = time.monotonic() + PATIENCE
+    while True:
+        try:
+            before = _content(path)
+            settings = {} if before is None else _parse(before)
+            hook_events(settings)
+            changed = change(settings)
+            if changed:
+                _replace(path, before, settings)
+            return changed
+        except (PermissionError, ValueError) as error:
+            if time.monotonic() < deadline:
+                time.sleep(0.1)
+                continue
+            why = "不能讀寫，或正被別的程式使用" if isinstance(error, PermissionError) else error
+            raise ValueError(f"Claude Code 的設定檔{why}，所以沒有改它。請檢查 {path}，沒問題之後再試一次。") from None
 
 
 def install_settings(home: Path) -> str:
@@ -97,18 +253,19 @@ def install_settings(home: Path) -> str:
 def in_use() -> bool:
     """這台現在用的就是這一份程式（app_setup.remember 記的）。另一份程式、測試都不能動使用者的 skill。"""
     try:
-        return Path(json.loads((state.state_dir() / "installed.json").read_text(encoding="utf-8"))["program"]) == REPO
+        return Path(json.loads(state.read_text(state.state_dir() / "installed.json"))["program"]) == REPO
     except (FileNotFoundError, ValueError, KeyError, TypeError):
         return False
 
 
 def hooked(home: Path) -> bool:
-    """settings.json 裡有沒有我們的 hook，不管指向哪一份程式。"""
+    """settings.json 裡有沒有我們的 hook，不管指向哪一份程式。看不懂就當作沒有。"""
     try:
-        text = (home / ".claude" / "settings.json").read_text(encoding="utf-8")
-    except FileNotFoundError:
+        hooks = hook_events(_parse(state.read_text(home / ".claude" / "settings.json").encode("utf-8")))
+    except (FileNotFoundError, ValueError):
         return False
-    return any(spec["marker"] in text for spec in HOOKS.values())
+    return any(is_ours(hook.get("command"), spec["marker"]) for event, spec in HOOKS.items()
+               for entry in hooks.get(event, []) for hook in _hooks_in(entry))
 
 
 def sync_skills() -> list[str]:
@@ -190,15 +347,18 @@ def main() -> int:
         print(f"找不到 {state.venv_python()}：請先在 repo 資料夾執行 uv sync（安裝程式會做）。")
         return 1
     real = not os.environ.get("ASSISTANT_ARTHUR_HOME")
-    from assistant_arthur import app_setup, features
+    from assistant_arthur import app_setup
 
     if real:
-        if app_setup.first_time():
-            features.start_fresh()
+        app_setup.begin()
         app_setup.carry_over()
     for line in link_skills(home):
         print(line)
-    print(install_settings(home))
+    try:
+        print(install_settings(home))
+    except ValueError as error:  # settings.json 看不懂：說明寫在裡面了
+        print(error)
+        return 1
     if real:
         app_setup.remember()
     return 0

@@ -1,4 +1,4 @@
-// 助教阿蛇儀表板：每幾秒讀一次 /api/state 重畫；會改東西的動作一律 POST 並帶 X-Arthur 標頭。
+// 助教阿蛇儀表板：每幾秒讀一次 /api/state 重畫；會改東西的動作一律 POST 並帶 X-Arthur 標頭。跟背景服務要東西一律用 ask()。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -53,12 +53,34 @@ function toast(message) {
   toast.timer = setTimeout(() => (t.hidden = true), 2600);
 }
 
-async function post(path, body) {
-  const res = await fetch(path, {
+// ---- 權杖：這台電腦的其他帳號也連得到這個網址，所以每個要求都要帶著，背景服務才會回答 ----
+
+let locked = false;  // 背景服務不認得這個網頁：還沒有權杖，或權杖不對
+
+// 用 /arthur dashboard web 打開時，權杖放在網址的 # 後面（不會送到伺服器）。記住之後就從網址列拿掉
+function takeToken() {
+  const given = new URLSearchParams(location.hash.slice(1)).get("token");
+  if (!given) return;
+  localStorage.setItem("arthur-token", given);
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
+async function ask(path, body) {
+  const headers = { "X-Arthur-Token": localStorage.getItem("arthur-token") || "" };
+  const res = await fetch(path, body === undefined ? { headers, cache: "no-store" } : {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Arthur": "1" },
-    body: JSON.stringify(body || {}),
+    headers: { ...headers, "Content-Type": "application/json", "X-Arthur": "1" },
+    body: JSON.stringify(body),
   });
+  if (locked !== (res.status === 403)) {
+    locked = !locked;
+    showTab();
+  }
+  return res;
+}
+
+async function post(path, body) {
+  const res = await ask(path, body || {});
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || data.message || `HTTP ${res.status}`);
   return data;
@@ -199,17 +221,19 @@ function renderVoices(sp) {
   }
 }
 
-// 管理聲音：打開時才讀一次（會連到微軟），之後只在新增、刪除後重讀，不跟著輪詢
+// 管理聲音：打開時才讀（會連到微軟），之後在新增、刪除後，和下載本機聲音時重讀
 async function loadVoiceManager() {
   const box = $("voice-manager");
   if (!box.childElementCount) box.textContent = "正在讀聲音清單…";
   let data;
   try {
-    const res = await fetch("/api/voices");
+    const res = await ask("/api/voices");
     data = await res.json();
     if (!res.ok) throw new Error(data.error);
   } catch (error) {
     box.textContent = `讀不到聲音清單：${error.message}`;
+    clearTimeout(loadVoiceManager.timer);
+    if (!box.hidden) loadVoiceManager.timer = setTimeout(loadVoiceManager, 2000);  // 偶爾會有一次沒讀到，不再讀的話，下載完了也看不到
     return;
   }
   const job = data.job || {};
@@ -249,9 +273,12 @@ async function previewVoice(id) {
   setTimeout(refresh, 1500);  // 等背景程序真的開始念，再更新「正在念」
 }
 
+const dailyBackup = (s) => s.features.find((f) => f.key === "global_backup")?.on;
+
 function renderBackup(s) {
   const b = s.backup;
-  $("backup-sub").textContent = b.scheduled ? "每天中午 12:00 自動備份全域設定，有變更才推上 GitHub。" : "還沒設定每天的自動備份。";
+  $("backup-sub").textContent = !dailyBackup(s) ? "每天的自動備份沒有打開，要用的話到上面的「功能開關」打開「全域備份」。"
+    : b.scheduled ? "每天中午 12:00 自動備份，有變更才推上 GitHub。" : "還沒設定每天的自動備份。";
   const v = $("backup-verdict");
   v.className = `callout ${!b.last ? "" : b.ok ? (b.skipped.length ? "warn" : "ok") : "bad"}`;
   v.textContent = b.last || "還沒備份過。";
@@ -326,7 +353,7 @@ function render(s) {
   section("top", [s.features, s.backup, s.speech.speaking, s.todos, s.errors], renderTop);
   renderFeatures(s);
   section("speech", s.speech, renderSpeech);
-  section("backup", s.backup, renderBackup);
+  section("backup", [s.backup, dailyBackup(s)], renderBackup);
   section("todos", s.todos, renderTodos);
   section("today", s.today, renderToday);
   section("errors", s.errors, renderErrors);
@@ -343,14 +370,14 @@ async function refresh() {
   try {
     do {
       again = false;
-      const res = await fetch("/api/state", { cache: "no-store" });
+      const res = await ask("/api/state");
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       state = await res.json();
     } while (again);
     render(state);
   } catch (error) {
     $("verdict").className = "verdict bad";
-    $("verdict").textContent = "連不到助教阿蛇的伺服器，稍後會自動重試。";
+    $("verdict").textContent = locked ? "還看不到內容。" : "連不到助教阿蛇的伺服器，稍後會自動重試。";
     drawn.delete("top");
   } finally {
     busy = false;
@@ -413,11 +440,13 @@ function currentTab() {
 }
 
 function showTab() {
+  takeToken();
   const tab = currentTab();
-  $("view-overview").hidden = tab !== "overview";
-  $("view-skills").hidden = tab !== "skills";
-  $("view-usage").hidden = tab !== "usage";
-  $("view-interaction").hidden = tab !== "interaction";
+  $("view-locked").hidden = !locked;
+  $("view-overview").hidden = locked || tab !== "overview";
+  $("view-skills").hidden = locked || tab !== "skills";
+  $("view-usage").hidden = locked || tab !== "usage";
+  $("view-interaction").hidden = locked || tab !== "interaction";
   for (const a of document.querySelectorAll(".tab")) {
     if (a.dataset.tab === tab) a.setAttribute("aria-current", "page");
     else a.removeAttribute("aria-current");
@@ -435,7 +464,7 @@ function size(bytes) {
 
 async function loadSkills() {
   try {
-    const res = await fetch("/api/skills", { cache: "no-store" });
+    const res = await ask("/api/skills");
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     skillView.list = data.skills;
@@ -516,11 +545,7 @@ $("skill-download").addEventListener("click", async () => {
   const btn = $("skill-download");
   btn.disabled = true;
   try {
-    const res = await fetch("/api/skills/package", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Arthur": "1" },
-      body: JSON.stringify({ names: [...skillView.selected] }),
-    });
+    const res = await ask("/api/skills/package", { names: [...skillView.selected] });
     if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
     const name = (res.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/)?.[1] || "skills.zip";
     const url = URL.createObjectURL(await res.blob());
@@ -567,7 +592,7 @@ async function loadUsage() {
   $("usage-reload").disabled = true;
   renderUsageControls();
   try {
-    const res = await fetch(`/api/usage?period=${usageView.period}`, { cache: "no-store" });
+    const res = await ask(`/api/usage?period=${usageView.period}`);
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     if (request !== usageView.request) return;

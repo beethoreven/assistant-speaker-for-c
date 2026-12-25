@@ -2,7 +2,7 @@
 
 用 PowerShell 的 ScheduledTasks 模組建立工作，因為 schtasks.exe 不能設定「起始位置」，
 而程式要在 repo 資料夾執行才找得到 assistant_arthur。執行的是 venv 的 pythonw.exe：
-放在 I:\\ 的 repo 底下、有簽章的 Python，不跳黑視窗，也不碰 AppData\\Local（Avast 藍屏的規則）。
+不跳黑視窗，有簽章，也不在 AppData\\Local 底下（有些防毒軟體會攔下從那裡執行的程式）。
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from pathlib import Path
 
 from assistant_arthur import state
 
-POWERSHELL = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]
+POWERSHELL = [state.system_tool("powershell"), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command"]
 
 
 def _split(name: str) -> tuple[str, str]:

@@ -49,7 +49,7 @@ def dump(tree: dict) -> str:
 def own_categories() -> dict[str, dict[str, list[str]]] | None:
     """使用者自己的分類；還沒有就是 None。"""
     try:
-        return parse((state.state_dir() / CATEGORIES_FILE).read_text(encoding="utf-8"))
+        return parse(state.read_text(state.state_dir() / CATEGORIES_FILE))
     except FileNotFoundError:
         return None
     except (ValueError, AttributeError, TypeError) as error:  # 檔案改壞了：當作沒有，頁面不能整個打不開
@@ -100,10 +100,15 @@ def set_category(skill: str, group: str, sub: str) -> None:
 
 def place(skill: str, where: tuple[str, str] | None) -> None:
     with lock():
-        data = {g: {s: [n for n in names if n != skill] for s, names in subs.items()} for g, subs in categories().items()}
-        if where:
-            data.setdefault(where[0], {}).setdefault(where[1], []).append(skill)
-        write_categories(data)
+        put(skill, where)
+
+
+def put(skill: str, where: tuple[str, str] | None) -> None:
+    """已經拿著 lock() 的人用的 place()。"""
+    data = {g: {s: [n for n in names if n != skill] for s, names in subs.items()} for g, subs in categories().items()}
+    if where:
+        data.setdefault(where[0], {}).setdefault(where[1], []).append(skill)
+    write_categories(data)
 
 
 def save_categories(tree: list, before: list | None = None) -> list[str]:

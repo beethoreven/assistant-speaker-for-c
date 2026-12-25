@@ -2,14 +2,19 @@
 
 import json
 import os
+import socket
+import subprocess
+import sys
 import threading
 import time
+import types
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
-from assistant_arthur import dashboard, features
+from assistant_arthur import arthurctl, avatar, dashboard, features, settings_backup
 
 
 @pytest.fixture
@@ -22,7 +27,8 @@ def server(tmp_path, monkeypatch):
 
 
 def request(url, data=None, headers=None):
-    req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None, headers=headers or {})
+    headers = {"X-Arthur-Token": dashboard.token(), **(headers or {})}
+    req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None, headers=headers)
     try:
         with urllib.request.urlopen(req) as res:
             return res.status, json.loads(res.read() or b"{}") if "api" in url else res.read()
@@ -73,7 +79,8 @@ def test_categories_and_reset_time_are_checked(server):
     assert request(server + "/api/usage/reset", {"weekday": "x"}, POST)[0] == 400
 
 
-def test_the_service_never_asks_itself_to_open_the_app(monkeypatch):
+def test_the_service_never_asks_itself_to_open_the_app(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CLAUDECODE", "1")  # 從 Claude 的對話裡手動開服務時會有
     monkeypatch.setattr(dashboard, "_chores_loop", lambda: None)
     monkeypatch.setattr(dashboard.projects, "start", lambda: None)
@@ -82,14 +89,267 @@ def test_the_service_never_asks_itself_to_open_the_app(monkeypatch):
     assert "CLAUDECODE" not in os.environ
 
 
+def test_a_busy_port_is_waited_for_and_noted_once(tmp_path, monkeypatch):
+    """直接結束的話，Mac 會一直重開、一直寫同樣的錯誤，Windows 要到下次登入才會再啟動。"""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(dashboard, "PORT_RETRY_SECONDS", 0.05)
+    monkeypatch.setattr(dashboard, "_chores_loop", lambda: None)
+    monkeypatch.setattr(dashboard.projects, "start", lambda: None)
+    ready = threading.Event()
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", lambda self: (self.server_close(), ready.set()))
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        service = threading.Thread(target=dashboard.serve, args=(port,), daemon=True)
+        service.start()
+        time.sleep(0.4)
+        assert service.is_alive() and not ready.is_set()
+    assert ready.wait(5)
+    noted = (dashboard.state.state_dir() / "error.log").read_text(encoding="utf-8").splitlines()
+    assert len(noted) == 1 and str(port) in noted[0]
+
+
+def test_failing_to_start_without_a_console_leaves_a_log(tmp_path):
+    """Windows 的服務沒有主控台；載入模組就失敗時，也要查得到原因。"""
+    log = tmp_path / "state" / "assistant-arthur" / "dashboard.log"
+    log.parent.mkdir(parents=True)
+    log.write_text("以前的\n" * 100_000, encoding="utf-8")
+    script = ("import runpy, sys; sys.stdout = sys.stderr = None; sys.modules['assistant_arthur.backup'] = None;"
+              "runpy.run_module('assistant_arthur.dashboard', run_name='__main__')")
+    done = subprocess.run([sys.executable, "-c", script], cwd=dashboard.REPO, env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}, timeout=60)
+    said = log.read_text(encoding="utf-8")
+    assert done.returncode == 1 and "assistant_arthur.backup" in said and "以前的" not in said  # 太大了就從頭寫
+
+
+def test_one_broken_chore_does_not_stop_the_others(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    done = []
+
+    def locked():
+        raise PermissionError(13, "Permission denied", "features.json")
+
+    class Rest(Exception):
+        pass
+
+    def rest(seconds):
+        raise Rest
+
+    monkeypatch.setattr(dashboard.state, "cleanup", lambda: done.append("cleanup"))
+    monkeypatch.setattr(dashboard.updates, "check", lambda: done.append("updates"))
+    monkeypatch.setattr(dashboard.category_sync, "start", locked)
+    monkeypatch.setattr(dashboard.projects, "clean", lambda: done.append("projects"))
+    monkeypatch.setattr(dashboard.tokenctl, "ledger", lambda: None)
+    monkeypatch.setattr(dashboard.tokenctl, "save_weeks", lambda book: done.append("weeks"))
+    monkeypatch.setattr(dashboard, "time", types.SimpleNamespace(sleep=rest))
+    features.set_enabled("token_weekly", True)
+    with pytest.raises(Rest):
+        dashboard._chores_loop()
+    assert done == ["cleanup", "updates", "projects", "weeks"]
+    noted = (dashboard.state.state_dir() / "error.log").read_text(encoding="utf-8")
+    assert "category-sync" in noted and "features.json" in noted  # 哪個工作、哪個檔
+
+
+def test_a_page_that_breaks_says_why_and_the_others_still_work(server, monkeypatch):
+    def broken():
+        raise PermissionError(13, "Permission denied", "profile.json")
+
+    monkeypatch.setattr(dashboard, "modeling_state", broken)
+    with pytest.raises(urllib.error.HTTPError) as failed:
+        urllib.request.urlopen(urllib.request.Request(server + "/api/modeling", headers={"X-Arthur-Token": dashboard.token()}))
+    assert failed.value.code == 500 and "profile.json" in json.loads(failed.value.read())["error"]
+    noted = (dashboard.state.state_dir() / "error.log").read_text(encoding="utf-8")
+    assert "/api/modeling" in noted and "profile.json" in noted
+    monkeypatch.setattr(dashboard.share, "export", lambda character: {}["voice"])
+    assert request(server + "/api/characters/export", {"id": "red"}, POST)[0] == 500
+    assert request(server + "/api/state")[0] == 200
+
+
 def test_rejects_post_without_header(server):
     status, _ = request(server + "/api/feature", {"key": "langcheck", "on": False}, {"Content-Type": "application/json"})
     assert status == 403 and features.enabled("langcheck")
 
 
+def test_a_refused_request_is_told_so(server):
+    """沒收完送來的內容就關掉連線的話，對方常常只看到斷線，不知道是被擋下來。"""
+    with socket.create_connection(("127.0.0.1", int(server.rsplit(":", 1)[1]))) as client:
+        client.sendall(b"POST /api/feature HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{")
+        client.settimeout(0.3)
+        with pytest.raises(TimeoutError):  # 還沒收完，先不回答
+            client.recv(100)
+        client.settimeout(5)
+        client.sendall(b"}")
+        assert b" 403 " in client.recv(100)
+
+
 def test_rejects_foreign_host(server):
     status, _ = request(server + "/api/state", headers={"Host": "evil.example"})
     assert status == 403
+
+
+GETS = ("state", "skills", "backup/check", "modeling", "github", "github/job", "restore", "usage", "voices", "none")
+POSTS = ("feature", "backup", "skills/package", "characters/export", "modeling/key", "github/login", "restore", "none")
+
+
+@pytest.mark.parametrize("given", ["", "wrong", "權杖".encode().decode("latin-1")])
+def test_nothing_is_answered_or_done_without_the_token(server, monkeypatch, given):
+    """同一台電腦的別的帳號也連得到這個埠。"""
+    did = lambda *args, **more: pytest.fail("不該做")
+    monkeypatch.setattr(dashboard.Handler, "_get", did)
+    monkeypatch.setattr(dashboard, "act", did)
+    ways = [{"X-Arthur-Token": given}] + ([{}] if not given else [])
+    for headers in ways:
+        for method, paths, body, more in (("GET", GETS, None, {}), ("POST", POSTS, b"{}", POST)):
+            for path in paths:
+                with pytest.raises(urllib.error.HTTPError) as refused:
+                    urllib.request.urlopen(urllib.request.Request(f"{server}/api/{path}", data=body, headers={**more, **headers}, method=method))
+                said = json.loads(refused.value.read())["error"]
+                assert refused.value.code == 403 and "/arthur dashboard web" in said, path
+                assert "releases/latest" in said, path  # 不會帶權杖的舊版 App，重開幾次都一樣，要更新
+
+
+def test_the_token_stays_the_same_and_only_the_user_can_read_it(server):
+    first = dashboard.token()
+    path = dashboard.state.state_dir() / dashboard.TOKEN_FILE
+    assert len(first) >= 40 and path.read_text(encoding="utf-8") == first
+    assert dashboard.state.IS_WINDOWS or path.stat().st_mode & 0o777 == 0o600
+    dashboard._remembered.clear()  # 重新啟動
+    assert dashboard.token() == first
+    for _ in range(2):  # 狀態資料夾被清掉過：每次都要寫回去，不然 App 讀不到，會以為這是別人的服務
+        path.unlink()
+        made = dashboard.token()
+        assert made != first and path.read_text(encoding="utf-8") == made
+    assert request(server + "/api/state")[0] == 200
+
+
+def test_the_service_starts_even_when_the_token_cannot_be_read_yet(tmp_path, monkeypatch):
+    """剛登入時，防毒可能正占著這個檔案。Windows 的服務自己結束的話，要到下次登入才會再啟動。"""
+    def busy():
+        raise PermissionError(13, "Permission denied", dashboard.TOKEN_FILE)
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.setattr(dashboard, "token", busy)
+    monkeypatch.setattr(dashboard, "_chores_loop", lambda: None)
+    monkeypatch.setattr(dashboard.projects, "start", lambda: None)
+    started = []
+    monkeypatch.setattr(ThreadingHTTPServer, "serve_forever", lambda self: (self.server_close(), started.append(1)))
+    dashboard.serve(0)
+    assert started
+
+
+def test_starting_together_ends_up_with_one_token(tmp_path):
+    env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}
+    run = [sys.executable, "-c", "from assistant_arthur import dashboard; print(dashboard.token())"]
+    both = [subprocess.Popen(run, cwd=dashboard.REPO, env=env, stdout=subprocess.PIPE, text=True) for _ in range(3)]
+    assert len({one.communicate(timeout=60)[0].strip() for one in both}) == 1
+
+
+def test_the_token_is_never_logged_shown_or_backed_up(server, tmp_path, capfd):
+    mine = dashboard.token()
+    request(server + "/api/feature", {"key": "none", "on": True}, POST)
+    request(server + "/api/characters/export", {"id": "red", "file": str(tmp_path / "none" / "a.asfcm")}, POST)
+    said = json.dumps(request(server + "/api/state")[1]) + "".join(capfd.readouterr()) + json.dumps(settings_backup.settings())
+    said += "".join(p.read_text(encoding="utf-8") for p in dashboard.state.state_dir().rglob("*.log"))
+    features.set_enabled("records_backup", True)
+    (dashboard.state.state_dir() / "open_dashboard.html").write_text(mine, encoding="utf-8")
+    (tmp_path / "records").mkdir()
+    settings_backup.save_records(tmp_path / "records")
+    said += "".join(p.read_text(encoding="utf-8") for p in (tmp_path / "records").rglob("*") if p.is_file())
+    assert mine not in said
+
+
+def test_both_apps_work_out_the_same_proof(monkeypatch):
+    """App 的 windows/tests/ServiceTests.cs 用同一組答案。"""
+    monkeypatch.setattr(dashboard, "token", lambda: "abc")
+    assert dashboard.proof("123") == "6baa52ced5397ad26ab035a27718a076fbb7855b66b71858867254de7ee73766"
+
+
+def test_both_apps_look_for_the_token_in_the_same_place():
+    for file in ("desktop/ui/Service.swift", "desktop/windows/app/ui/Service.cs"):
+        assert f'"{dashboard.TOKEN_FILE}"' in (dashboard.REPO / file).read_text(encoding="utf-8"), file
+
+
+def test_the_service_proves_itself_without_giving_the_token_away(server):
+    with urllib.request.urlopen(urllib.request.Request(server + "/hello", headers={"X-Arthur-Challenge": "123"})) as reply:
+        said = reply.read().decode()
+    assert (dashboard.state.state_dir() / dashboard.TOKEN_FILE).exists()  # App 收到回答之後才去讀，沒有就當成別人的服務
+    assert dashboard.stranger(int(server.rsplit(":", 1)[1])) == ""
+    assert json.loads(said) == {"proof": dashboard.proof("123")} and dashboard.token() not in said
+
+
+def _other_service(answer):
+    """占著埠的不是自己的服務；記下收到的每一個要求。"""
+    seen = []
+
+    class Other(dashboard.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, dict(self.headers)))
+            self.send_response(answer[0])
+            self.end_headers()
+            self.wfile.write(answer[1])
+
+        def do_POST(self):
+            seen.append((self.path, dict(self.headers)))
+
+        def log_message(self, *args):
+            pass
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), Other)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, seen
+
+
+@pytest.mark.parametrize("answer, why", [((200, b'{"proof": "00"}'), "另一個帳號"), ((200, b"<html>"), "另一個帳號"), ((200, b"[]"), "另一個帳號"), ((404, b'{"error": "not found"}'), "舊版")])
+def test_nothing_is_sent_to_someone_elses_service(tmp_path, monkeypatch, capsys, answer, why):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    opened = []
+    monkeypatch.setattr(dashboard.os, "startfile", opened.append, raising=False)
+    monkeypatch.setattr(dashboard.subprocess, "run", lambda args, **more: opened.append(args))
+    httpd, seen = _other_service(answer)
+    port = httpd.server_address[1]
+    monkeypatch.setattr(dashboard, "PORT", port)
+    try:
+        assert why in dashboard.stranger(port)
+        assert arthurctl.main(["dashboard", "web"]) == 1 and why in capsys.readouterr().out and not opened
+        assert avatar._ask_service_to_open() is False
+        assert {path for path, _ in seen} == {"/hello"} and dashboard.token() not in str(seen)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+    assert "沒有回應" in dashboard.stranger(port)
+
+
+def test_the_web_page_is_opened_without_the_token_in_an_argument(server, monkeypatch, capsys):
+    """別的帳號看得到程式的參數，所以系統打開的是一個只有本人讀得到的檔案，由它轉到帶著權杖的網址。"""
+    opened, port = [], int(server.rsplit(":", 1)[1])
+    monkeypatch.setattr(dashboard.os, "startfile", lambda path: opened.append(["open", str(path)]), raising=False)
+    monkeypatch.setattr(dashboard.subprocess, "run", lambda args, **more: opened.append(args))
+    monkeypatch.setattr(dashboard, "PORT", port)
+    monkeypatch.setattr(avatar, "open_dashboard", lambda: pytest.fail("說了要用瀏覽器開"))
+    assert arthurctl.main(["dashboard", "web"]) == 0
+    assert dashboard.token() not in str(opened) + capsys.readouterr().out
+    page = Path(opened[0][1])
+    assert f"http://127.0.0.1:{port}/#token={dashboard.token()}" in page.read_text(encoding="utf-8")
+    assert dashboard.state.IS_WINDOWS or page.stat().st_mode & 0o777 == 0o600
+
+
+def test_every_request_from_the_page_carries_the_token(server):
+    script = request(server + "/app.js", headers={"X-Arthur-Token": ""})[1].decode()
+    assert script.count("fetch(") == 1 and "X-Arthur-Token" in script
+    page = request(server + "/", headers={"X-Arthur-Token": ""})[1].decode()
+    assert "/api/" not in page and "/arthur dashboard web" in page
+
+
+def test_a_file_in_use_is_explained(server, monkeypatch):
+    def busy(*args):
+        raise PermissionError(13, "The process cannot access the file", "profile.json")
+
+    monkeypatch.setattr(dashboard.characters, "save", busy)
+    status, said = dashboard.act("/api/characters/save", {"id": "red"})
+    assert status == 409 and "正被別的程式使用" in said["error"] and "profile.json" not in said["error"]
+    assert "profile.json" in (dashboard.state.state_dir() / "error.log").read_text(encoding="utf-8")
 
 
 def test_a_conversation_can_be_read_aloud_from_here(server):
@@ -158,6 +418,30 @@ def test_adding_a_local_voice_downloads_in_the_background(server, monkeypatch):
     assert "network down" in job["error"] and "欣然" not in [v["name"] for v in choices()["voices"]]
 
 
+def test_the_state_tells_how_a_download_went(server, monkeypatch):
+    """不是在「管理聲音」的畫面，也要知道下載好了沒、為什麼失敗。"""
+    monkeypatch.setattr(dashboard, "_voice_job", {"running": False, "name": "", "error": ""})
+    monkeypatch.setattr(dashboard.voices, "_available", lambda: [])
+    go = threading.Semaphore(0)
+
+    def install():
+        go.acquire(timeout=5)
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(dashboard.voices.prime_tts, "install", install)
+    job = lambda: request(server + "/api/state")[1]["voice_job"]
+    assert job() is None  # 從來沒有下載過
+    for _ in range(2):  # 失敗後再試一次：上一次的錯誤要清掉
+        assert request(server + "/api/speak/voice/add", {"voice": "prime:xinran"}, POST)[0] == 200
+        assert job() == {"running": True, "name": "欣然", "error": ""}
+        go.release()
+        for _ in range(100):
+            if not (after := job())["running"]:
+                break
+            time.sleep(0.02)
+        assert after["name"] == "欣然" and "network down" in after["error"] and set(after) == {"running", "name", "error"}
+
+
 def test_add_and_remove_voices(server, monkeypatch):
     monkeypatch.setattr(dashboard.voices, "LOCAL", ())
     monkeypatch.setattr(dashboard.voices, "_available", lambda: [{"id": v.id, "taiwanese": True} for v in dashboard.voices.VOICES])
@@ -200,6 +484,18 @@ def test_todo_done(server, tmp_path):
     assert request(server + "/api/todo/done", {"folder": "../x", "index": 0, "text": "a"}, POST)[0] == 400
 
 
+def test_todo_done_only_takes_a_folder_on_the_list(server, tmp_path, monkeypatch):
+    """完整路徑（Windows 上也可能是網路上的）連看都不能去看。"""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "todo.md").write_text("# 標題\n- 第一項\n- 第二項\n", encoding="utf-8")
+    looked, exists = [], Path.exists
+    monkeypatch.setattr(Path, "exists", lambda self, **more: looked.append(self) or exists(self, **more))
+    assert request(server + "/api/todo/done", {"folder": str(outside), "index": 0, "text": "第一項"}, POST)[0] == 400
+    assert outside / "todo.md" not in looked
+    assert (outside / "todo.md").read_text(encoding="utf-8") == "# 標題\n- 第一項\n- 第二項\n"
+
+
 def test_usage_page_data(server, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -209,7 +505,7 @@ def test_usage_page_data(server, tmp_path, monkeypatch):
 
 
 def test_other_sites_cannot_embed_or_trigger(server):
-    with urllib.request.urlopen(server + "/") as res:
+    with urllib.request.urlopen(server + "/") as res:  # 網頁本身沒有內容，不用帶權杖
         assert "frame-ancestors 'none'" in res.headers["Content-Security-Policy"]
     assert request(server + "/api/state", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
     assert request(server + "/api/state", headers={"Sec-Fetch-Site": "same-origin"})[0] == 200
@@ -217,9 +513,7 @@ def test_other_sites_cannot_embed_or_trigger(server):
 
 def test_closed_tab_is_not_an_error(server, monkeypatch):
     """計算到一半關掉分頁：不能記成伺服器錯誤，不然儀表板會紅一整天。"""
-    import socket
     import struct
-    import time
 
     waiting, go = threading.Event(), threading.Event()
     real = dashboard.full_state
@@ -232,7 +526,7 @@ def test_closed_tab_is_not_an_error(server, monkeypatch):
     monkeypatch.setattr(dashboard, "full_state", slow)
     host, port = server.removeprefix("http://").split(":")
     client = socket.create_connection((host, int(port)))
-    client.sendall(f"GET /api/state HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+    client.sendall(f"GET /api/state HTTP/1.1\r\nHost: {host}\r\nX-Arthur-Token: {dashboard.token()}\r\n\r\n".encode())
     assert waiting.wait(5)
     client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if dashboard.state.IS_WINDOWS else "ii", 1, 0))
     client.close()
@@ -242,10 +536,6 @@ def test_closed_tab_is_not_an_error(server, monkeypatch):
 
 
 def test_speaking_needs_a_living_process(server):
-    import os
-    import subprocess
-    import sys
-
     folder = dashboard.state.state_dir()
     dashboard.state.emit("speak_start", text="念到一半")
     (folder / "speaking.pid").write_text(str(os.getpid()), encoding="utf-8")
@@ -267,6 +557,8 @@ def test_polling_starts_no_processes(server, tmp_path, monkeypatch):
     done = type("Done", (), {"stdout": f"@1700000000\n\n{dashboard.backup.PROJECT_DIR}/demo/CLAUDE.md\n"})()
     monkeypatch.setattr(dashboard.state, "run_hidden", lambda args, **kw: started.append(args) or done)
     monkeypatch.setattr(dashboard.backup, "schedule_installed", lambda: asked.append(1) or True)
+    for key in ("backup", "global_backup"):
+        features.set_enabled(key, True)
     first = dashboard.backup_state()
     assert first["projects"] == [{"name": "demo", "time": 1700000000, "changed": 1700000000}] and first["scheduled"]
     for _ in range(3):
@@ -275,6 +567,123 @@ def test_polling_starts_no_processes(server, tmp_path, monkeypatch):
     dashboard.backup._record("沒有變更")  # 備份做完會寫紀錄檔，這時才重算
     dashboard.backup_state()
     assert len(started) == 2
+    features.set_enabled("global_backup", False)  # 排程還在，但是時間到了也不會備份
+    assert not dashboard.backup_state()["scheduled"]
+    features.set_enabled("global_backup", True)
+    assert dashboard.backup_state()["scheduled"] and len(asked) == 1
+
+
+def test_the_page_and_both_apps_say_the_same_about_the_daily_backup():
+    for file in ("assistant_arthur/dashboard_static/app.js", "desktop/ui/Dashboard.swift", "desktop/windows/app/ui/Dashboard.cs"):
+        text = (dashboard.REPO / file).read_text(encoding="utf-8")
+        for said in ("每天的自動備份沒有打開，要用的話到上面的「功能開關」打開「全域備份」。", "每天中午 12:00 自動備份，有變更才推上 GitHub。", "還沒設定每天的自動備份。"):
+            assert said in text, file
+
+
+def _record(folder, name, did):
+    dashboard.state.write_atomic(folder / name, f"# 交接紀錄：demo\n\n## 我做了什麼\n\n{did}\n")
+
+
+def test_polling_rereads_only_what_changed_and_shows_it_at_once(server, monkeypatch):
+    folder = dashboard.state.state_dir() / "handoffs" / "demo-12345678"
+    folder.mkdir(parents=True)
+    today = time.strftime("%Y-%m-%d")
+    _record(folder, f"{today}_s1.md", "第一件")
+    (folder / "todo.md").write_text("- 甲\n", encoding="utf-8")
+    dashboard.state.emit("speak_start", text="第一句")
+    features.mark_run("speak")
+    read, real, asked = [], dashboard.state.read_text, []
+    monkeypatch.setattr(dashboard.state, "read_text", lambda path, **more: read.append(path.name) or real(path, **more))
+    monkeypatch.setattr(avatar, "running", lambda: bool(asked.append(1)))
+
+    def poll():
+        read.clear()
+        asked.clear()
+        return dashboard.full_state()
+
+    did = lambda: [item["summary"] for item in poll()["today"]]
+    row = lambda key: next(f for f in poll()["features"] if f["key"] == key)
+    assert did() == ["第一件"] and poll()["todos"][0]["items"] == ["甲"]
+    poll()
+    assert not [name for name in read if name.endswith(".md") and name != "SKIPPED.md"] and "events.jsonl" not in read
+    assert read.count("features.json") <= 2 and "runs.json" not in read and len(asked) == 1
+
+    _record(folder, f"{today}_s1.md", "第二件")  # 一樣長
+    assert did() == ["第二件"]
+    _record(folder, f"{today}_s2.md", "第三件")
+    assert did() == ["第二件", "第三件"]
+    (folder / f"{today}_s1.md").unlink()
+    assert did() == ["第三件"]
+    (folder / "todo.md").write_text("- 乙\n", encoding="utf-8")  # 直接改寫，資料夾的時間不會變
+    assert poll()["todos"][0]["items"] == ["乙"]
+    dashboard.state.emit("speak_start", text="第二句")
+    assert poll()["speech"]["text"] == "第二句"
+    before = row("speak")["last_run"]
+    features.mark_run("speak")
+    assert row("speak")["last_run"] > before
+    features.set_enabled("langcheck", False)
+    assert not row("langcheck")["on"]
+    with monkeypatch.context() as tomorrow:
+        tomorrow.setattr(dashboard.time, "strftime", lambda *args: "2999-01-01")
+        assert did() == []
+
+
+def test_a_file_replaced_within_the_same_moment_is_read_again(server):
+    """一次回覆會連寫好幾次紀錄，時間和大小可能都一樣，換過檔也要看得出來。"""
+    path = dashboard.state.state_dir() / "features.json"
+    on = lambda: {f["key"] for f in dashboard.full_state()["features"] if f["on"]}
+    for key, other in (("langcheck", "handoff"), ("handoff", "langcheck")):
+        dashboard.state.write_atomic(path, json.dumps({key: True, other: False}))
+        os.utime(path, ns=(1_700_000_000_000_000_000,) * 2)
+        assert key in on() and other not in on()
+
+
+def test_a_folder_that_cannot_be_listed_does_not_hide_the_rest(server, monkeypatch):
+    root = dashboard.state.state_dir() / "handoffs"
+    for name in ("a-1", "b-2", "c-3"):
+        (root / name).mkdir(parents=True)
+        (root / name / "todo.md").write_text(f"- {name}\n", encoding="utf-8")
+    real = os.scandir
+
+    def scandir(path):
+        if Path(path).name == "b-2":
+            raise PermissionError(13, "Permission denied", str(path))
+        return real(path)
+
+    monkeypatch.setattr(dashboard.os, "scandir", scandir)
+    seen = lambda: [item for group in request(server + "/api/state")[1]["todos"] for item in group["items"]]
+    assert {"a-1", "c-3"} <= set(seen())
+    for name in ("b-2", "c-3"):  # 列不出來的那個也不能停在舊的
+        (root / name / "todo.md").write_text(f"- {name} 改過\n", encoding="utf-8")
+        assert f"{name} 改過" in seen()
+
+
+@pytest.mark.parametrize("app", [True, False])
+@pytest.mark.parametrize("off", ["", "speak", "backup", "usage", "avatar_chat"])
+def test_switches_are_shown_by_the_same_rules_as_everywhere(server, monkeypatch, app, off):
+    monkeypatch.setattr(avatar, "running", lambda: app)
+    features._write("features.json", {f.key: f.key != off for f in features.FEATURES} | {"handoff": "壞的"})
+    features.mark_run("speak")
+    for row in dashboard.full_state()["features"]:
+        parent = features.locked_by(row["key"])
+        assert (row["on"], row["locked"], row["last_run"]) == (features.enabled(row["key"]), parent.name if parent else "", features.last_run(row["key"]))
+
+
+def test_a_file_being_replaced_is_read_again(server, monkeypatch):
+    """Windows 上剛好在換檔的那一瞬間讀會失敗，不能因此變成「背景服務沒有回應」。"""
+    folder = dashboard.state.state_dir() / "handoffs" / "demo-12345678"
+    folder.mkdir(parents=True)
+    (folder / "todo.md").write_text("- 甲\n", encoding="utf-8")
+    real, failed = Path.read_text, []
+
+    def busy(self, *args, **more):
+        if self.name == "todo.md" and not failed:
+            failed.append(self)
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **more)
+
+    monkeypatch.setattr(Path, "read_text", busy)
+    assert request(server + "/api/state")[1]["todos"][0]["items"] == ["甲"] and failed
 
 
 def test_project_time_is_the_last_success(monkeypatch):

@@ -154,7 +154,7 @@ class _Tool:
             connection.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", **message}), {**self.headers, **self.session})
             reply = connection.getresponse()
             if reply.chunked and not re.match(rb"[0-9a-fA-F]+[;\r]", reply.fp.peek(20)):  # 真的分段時，第一行是十六進位的長度
-                reply.chunked = False  # Avast 會檢查 MCP 的連線，把標頭改成分段傳送，內容卻沒有分段。直接讀到連線關掉
+                reply.chunked = False  # 有些防毒軟體會檢查 MCP 的連線，把標頭改成分段傳送，內容卻沒有分段。直接讀到連線關掉
             text = reply.read().decode("utf-8", "replace")
         except (OSError, http.client.HTTPException) as error:
             raise RigError("綁定工具做到一半沒有回應。") from error

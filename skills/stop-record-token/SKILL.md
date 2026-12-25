@@ -5,7 +5,7 @@ description: 結算 /start-record-token 之後這個對話花了多少 token、�
 
 # 停止記錄 token
 
-使用者在意額度：只做下面的步驟，不讀對話紀錄，也不讀 token_record.md。
+結算本身也會用到額度：只做下面的步驟，不讀對話紀錄，也不讀 token_record.md。
 
 1. 查官方百分比：呼叫 `mcp__ccd_session_mgmt__get_usage`（沒載入就先用 ToolSearch 查 `select:mcp__ccd_session_mgmt__get_usage`）。沒有這個工具或查不到，就略過，不要用別的方法找。
 2. 用 Bash 執行這個 skill 資料夾裡的 `tokenctl`，**不要先 cd 到別處**：

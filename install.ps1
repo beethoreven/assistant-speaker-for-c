@@ -5,13 +5,13 @@
 # 4. 裝好全域備份的每日排程（總開關打開才會真的備份）與儀表板（登入時啟動），都用工作排程器
 # 5. 提示微軟語音金鑰放哪裡
 #
-# 防毒（Avast）的自動沙箱會讓「從 AppData\Local 執行剛產生的 exe」藍屏：repo、venv 要放在 AppData\Local 以外，
+# 有些防毒軟體的自動沙箱會攔下從 AppData\Local 執行的、剛產生的 exe，嚴重時會藍屏：repo、venv 要放在 AppData\Local 以外，
 # uv 的快取與它下載的 Python 用 UV_CACHE_DIR、UV_PYTHON_INSTALL_DIR 指到同一顆磁碟（見 README 的架設 SOP）。
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
 if ($PSScriptRoot -match 'AppData\\Local') {
-  Write-Host "repo 在 AppData\Local 底下，venv 的 exe 會被防毒沙箱攔下。請把 repo 移到別的位置（例如 I:\Codebase）再執行。"
+  Write-Host "repo 在 AppData\Local 底下，venv 的 exe 會被防毒沙箱攔下。請把 repo 移到別的位置（例如 D:\Codebase）再執行。"
   exit 1
 }
 $uv = Get-Command uv -ErrorAction SilentlyContinue
@@ -61,5 +61,9 @@ if (Test-Path $key) {
 
 Write-Host ''
 Write-Host '完成。重新開啟 Claude 桌面 App 讓 hook 與 skill 生效。'
-Write-Host '要打開每天中午的全域備份：在 Claude Code 說「/arthur on 全域備份」。'
+Write-Host '要打開每天中午的全域備份：'
+Write-Host '  1. 登入 GitHub：gh auth login'
+Write-Host ('  2. 選備份位置：cd "' + $PSScriptRoot + '"; .\.venv\Scripts\python.exe -m assistant_arthur.backup place')
+Write-Host '     選好會自動打開「備份」；這次才新建備份 repo 的話，「全域備份」也一起打開'
+Write-Host '  3. 還沒打開的，在 Claude Code 說「/arthur on 備份」，再說「/arthur on 全域備份」'
 Write-Host '還原舊電腦的設定：見 README 的 Part C。'

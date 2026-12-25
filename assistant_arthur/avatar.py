@@ -58,6 +58,34 @@ def _pipe_ready() -> bool:
     return bool(ctypes.windll.kernel32.WaitNamedPipeW(_pipe(), int(QUICK * 1000)))
 
 
+def _own_pipe(handle: int) -> bool:
+    """這個管道是不是自己這個使用者開的。名稱算得出來，App 沒開時，別的帳號可以先用同樣的名稱開一個來收話。
+    跟 App 裡 C# 的 CurrentUserOnly 一樣看管道的擁有者。用系統管理員身分開的，擁有者是系統管理員群組，所以比的是「在不在自己的身分裡」。"""
+    import ctypes
+    from ctypes import byref, c_void_p, wintypes
+
+    security, owner, about, own = ctypes.WinDLL("advapi32"), c_void_p(), c_void_p(), wintypes.BOOL()
+    if security.GetSecurityInfo(c_void_p(handle), 6, 1, byref(owner), None, None, None, byref(about)):  # 6 是系統物件，1 是只問擁有者
+        return False
+    try:
+        return bool(security.CheckTokenMembership(None, owner, byref(own)) and own.value)
+    finally:
+        ctypes.WinDLL("kernel32").LocalFree(about)
+
+
+def _connect_pipe():
+    """連上 App 的管道。沒開、或不是自己這個使用者開的，都當作沒開。"""
+    if not _pipe_ready():
+        raise FileNotFoundError(_pipe())
+    from multiprocessing.connection import Client
+
+    pipe = Client(_pipe(), family="AF_PIPE")
+    if not _own_pipe(pipe.fileno()):
+        pipe.close()
+        raise PermissionError(f"{_pipe()} 是別的使用者開的")
+    return pipe
+
+
 def _connect() -> socket.socket:
     connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     connection.settimeout(QUICK)
@@ -71,10 +99,8 @@ def _connect() -> socket.socket:
 
 def running() -> bool:
     """App 開著就算數，不管是從開關打開的，還是使用者自己點開的。"""
-    if state.IS_WINDOWS:
-        return _pipe_ready()
     try:
-        _connect().close()
+        (_connect_pipe() if state.IS_WINDOWS else _connect()).close()
         return True
     except OSError:
         return False
@@ -83,11 +109,7 @@ def running() -> bool:
 def _exchange(line: bytes, timeout: float) -> bytes:
     """送一行、收一行。這個程序被結束時，連線會跟著斷。"""
     if state.IS_WINDOWS:
-        if not _pipe_ready():
-            raise FileNotFoundError(_pipe())
-        from multiprocessing.connection import Client
-
-        with Client(_pipe(), family="AF_PIPE") as pipe:
+        with _connect_pipe() as pipe:
             pipe.send_bytes(line)
             if not pipe.poll(timeout):
                 raise TimeoutError
@@ -159,7 +181,7 @@ def current() -> str:
     if not running():
         return ""
     try:
-        data = json.loads((state.state_dir() / "desktop.json").read_text(encoding="utf-8"))
+        data = json.loads(state.read_text(state.state_dir() / "desktop.json"))
         return str(data.get("avatar") or "")
     except (OSError, ValueError, AttributeError):
         return ""
@@ -236,8 +258,10 @@ def _ask_service_to_open() -> bool:
     所以請背景服務打開，服務沒在執行就是 False。"""
     from assistant_arthur import dashboard
 
+    if dashboard.stranger(dashboard.PORT):
+        return False
     request = urllib.request.Request(f"http://127.0.0.1:{dashboard.PORT}/api/feature", data=json.dumps({"key": "avatar", "on": True}).encode(),
-                                     headers={"Content-Type": "application/json", "X-Arthur": "1"})
+                                     headers={"Content-Type": "application/json", "X-Arthur": "1", "X-Arthur-Token": dashboard.token()})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30):
             return True
@@ -284,22 +308,20 @@ def _plugin() -> Path:
 
 
 def _ask_command() -> str:
-    # || true：App 移除了也不能讓 Claude 出現 hook 錯誤。正斜線：Windows 的 hook 由 Git Bash 執行
-    program = app_path() if state.IS_WINDOWS else app_path() / "Contents" / "MacOS" / NAME
-    return f'"{program.as_posix()}" --ask || true'
+    from assistant_arthur import install
+
+    return install.hook_command(app_path() if state.IS_WINDOWS else app_path() / "Contents" / "MacOS" / NAME, "--ask")
 
 
 def hook_settings(settings: dict, on: bool) -> bool:
     """在 settings（就地修改）加上或拿掉「在 App 裡回答」的 hook，回傳有沒有變更。別人的 hook 不動。"""
+    from assistant_arthur import install
+
+    hooks = install.hook_events(settings)
     before = json.dumps(settings, sort_keys=True)
-    hooks = settings.setdefault("hooks", {})
-    entries = []
-    for entry in hooks.get(ASK_HOOK, []):
-        others = [h for h in entry.get("hooks", []) if NAME not in h.get("command", "")]
-        if others:
-            entries.append({**entry, "hooks": others})
+    entries = install.strip_hooks(hooks.get(ASK_HOOK, []), lambda command: NAME in command)
     if on:
-        entries.append({"hooks": [{"type": "command", "command": _ask_command(), "timeout": ASK_TIMEOUT}]})
+        entries.append({"hooks": [{"type": "command", "command": _ask_command(), **install.hook_shell(), "timeout": ASK_TIMEOUT}]})
     if entries:
         hooks[ASK_HOOK] = entries
     else:

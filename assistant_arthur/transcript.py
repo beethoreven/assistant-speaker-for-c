@@ -7,11 +7,14 @@ import re
 from pathlib import Path
 
 _REMINDER = re.compile(r"<system-reminder>.*?</system-reminder>", re.S)
+_NOTICE = re.compile(r"<task-notification>.*</task-notification>", re.S)
 
 
 def _prompt_text(entry: dict) -> str | None:
     """使用者真正打的字；工具結果、系統插入的訊息回傳 None。"""
     if entry.get("type") != "user" or entry.get("isMeta"):
+        return None
+    if entry.get("isCompactSummary") or entry.get("isVisibleInTranscriptOnly"):  # 長對話自動壓縮的摘要
         return None
     content = (entry.get("message") or {}).get("content")
     if isinstance(content, list):
@@ -50,7 +53,7 @@ def start_folder(transcript_path: str | Path) -> str:
 
 
 def turns(transcript_path: str) -> list[dict]:
-    """依使用者訊息切成一輪一輪，每輪記下使用者原文與 Claude 的內容區塊。"""
+    """依使用者訊息切成一輪一輪，每輪記下使用者原文、Claude 的內容區塊，與最後一次有動靜的時間。"""
     result: list[dict] = []
     current: dict | None = None
     with Path(transcript_path).open(encoding="utf-8") as fh:
@@ -64,12 +67,21 @@ def turns(transcript_path: str) -> list[dict]:
             content = (entry.get("message") or {}).get("content")
             prompt = _prompt_text(entry)
             if prompt is not None:
-                current = {"user": prompt, "blocks": []}
+                current = {"user": prompt, "blocks": [], "time": entry.get("timestamp")}
                 result.append(current)
-            elif entry.get("type") == "assistant" and current is not None:
+            elif entry.get("type") == "assistant":
+                if current is None:  # 從壓縮摘要接著開始的紀錄，前面沒有使用者打的話
+                    current = {"user": "", "blocks": []}
+                    result.append(current)
+                current["time"] = entry.get("timestamp")
                 if isinstance(content, list):
                     current["blocks"].extend(b for b in content if isinstance(b, dict))
     return result
+
+
+def typed(turn: dict) -> bool:
+    """這一輪是不是使用者打字開始的。背景工作做完的通知也會開始新的一輪，紀錄裡跟使用者打的字長得一樣。"""
+    return bool(turn["user"]) and not _NOTICE.search(turn["user"])
 
 
 def final_text(blocks: list[dict]) -> str:
@@ -83,11 +95,12 @@ def final_text(blocks: list[dict]) -> str:
 
 
 def last_user_prompt(transcript_path: str) -> str:
+    """使用者最後一次親手打的話。"""
     try:
         all_turns = turns(transcript_path)
     except OSError:
         return ""
-    return all_turns[-1]["user"] if all_turns else ""
+    return next((t["user"] for t in reversed(all_turns) if typed(t)), "")
 
 
 def previous_reply(transcript_path: str) -> str:

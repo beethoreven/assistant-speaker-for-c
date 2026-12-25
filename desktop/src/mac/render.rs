@@ -45,6 +45,8 @@ pub enum Message {
     Visible(bool),
     Play { path: PathBuf, face: Option<String>, text: Option<String>, done: Sender<Result<(), String>> },
     Stop,
+    /// App 要結束了：停下來，之後的都不播。停好了就回覆。
+    End(Sender<()>),
     Work { session: String, state: WorkState },
     Report(Box<dyn FnOnce(Report) + Send>),
 }
@@ -242,6 +244,7 @@ pub fn run(surface: Surface, metal: Retained<ProtocolObject<dyn MTLDevice>>, mes
     let mut silent_since: Option<Instant> = None;
     let mut library = Vec::new();
     let (mut visible, mut last, mut next) = (true, started, started);
+    let mut ended = false;
     let (mut counted, mut frames, mut fps) = (started, 0_u32, 0.0);
     loop {
         // 看不見又沒在說話時完全不用動，只等下一個指令
@@ -267,6 +270,10 @@ pub fn run(surface: Surface, metal: Retained<ProtocolObject<dyn MTLDevice>>, mes
                         last = next; // 藏起來的時間不算，免得一出現就跳一大步
                     }
                     Message::Play { path, face, text, done } => {
+                        if ended {
+                            let _ = done.send(Err("助教阿蛇正在結束".into()));
+                            continue;
+                        }
                         finish(&mut speaking, Ok(())); // 被打斷不是失敗，對方不需要重播
                         match autoreleasepool(|_| Playback::start(&path)) {
                             Ok(playback) => {
@@ -288,6 +295,11 @@ pub fn run(surface: Surface, metal: Retained<ProtocolObject<dyn MTLDevice>>, mes
                         silent_since = None;
                         mood.quiet(Instant::now());
                         notify(Notice::Quiet);
+                    }
+                    Message::End(stopped) => {
+                        ended = true;
+                        finish(&mut speaking, Ok(()));
+                        let _ = stopped.send(());
                     }
                     Message::Work { session, state } => {
                         let work = match state {

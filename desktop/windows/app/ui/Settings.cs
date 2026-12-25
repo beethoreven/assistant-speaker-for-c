@@ -23,7 +23,7 @@ static class SettingsPage
                 Kit.Toggle("登入時自動打開", () => App.State.Login, on => { App.SetLogin(on); return Task.CompletedTask; }),
                 Kit.Item("版本", Kit.Text(App.State.Version).Muted()),
                 new Live(() => Service.State?.Update, () => Service.State?.Update is { } newer ? Kit.Item($"有新版 {newer.Version}", Kit.Button("到下載頁", () => Ui.Browse(newer.Url))) : null),
-                File.Exists(Licenses) ? Kit.Item("授權聲明", Kit.Button("打開", () => Ui.Browse(Licenses))) : null),
+                File.Exists(Ui.Licenses) ? Kit.Item("授權聲明", Kit.Button("打開", () => Ui.Browse(Ui.Licenses))) : null),
             Kit.Card("專案資料夾", "你的專案都放在哪裡。備份專案、把記憶放回對的專案時會用到。", null, CodebasePicker.Build()),
             Kit.Card("背景服務", "控制台的資料和朗讀都靠它。更新過程式，或畫面讀不到資料時，重新啟動一次就好。", null,
                 Kit.Row(12, Kit.Say(() => Service.Offline ?? "正常執行中").Fill(), new Button { Content = "重新啟動", Style = (Style)Kit.Styles["Pill"] }.Busy(Service.Restart))),
@@ -31,9 +31,6 @@ static class SettingsPage
             Restore(),
             new Live(() => Setup.CanRemove, () => Setup.CanRemove ? Remove() : null));
     }
-
-    /// <summary>用到的開放原始碼軟體和它們的授權，打包時產生，跟 App 放在一起。</summary>
-    private static string Licenses => Path.Combine(AppContext.BaseDirectory, "licenses.txt");
 
     /// <summary>範本的縮小圖，直接用那個風格的顏色畫。</summary>
     private static UIElement Sample(Theme theme)
@@ -77,7 +74,7 @@ static class SettingsPage
         return new Live(() => new { ready = BackupPlace.State is not null, BackupPlace.State?.Place, BackupPlace.Problem }, () =>
         {
             var place = BackupPlace.State?.Place;
-            return Kit.Card("備份位置", "全部的備份都放在你自己 GitHub 的私人 repo，只有你看得到。金鑰不會備份。", null, Kit.Item(
+            return Kit.Card("備份位置", "全部的備份都放在你自己 GitHub 的私人 repo，只有你看得到。你填的金鑰不會備份，換電腦要重新填；skill、記憶裡看起來有金鑰的檔案會跳過。", null, Kit.Item(
                 place is not null ? $"{place.Owner}：{string.Join("、", place.Repos)}" : BackupPlace.Problem.Length > 0 ? BackupPlace.Problem : BackupPlace.State is null ? "正在查…" : "還沒選",
                 Kit.Button(place is null ? "選擇…" : "更換…", () => Setup.Open(Setup.Stage.Place))));
         }).Follow(card => // 打開這一頁，或背景服務恢復連線時查一次
@@ -104,7 +101,9 @@ static class SettingsPage
     private static UIElement Remove() => Kit.Card("從這台電腦移除", "拿掉 Claude Code 裡的 skill 和 hook、背景服務和排程，再解除安裝這個 App。金鑰會留著。", null,
         Kit.Danger("移除助教阿蛇…", () => Dashboard.Ask("移除助教阿蛇？", Lost() is { Length: > 0 } lost ? lost : "人物、設定和紀錄都備份好了，重新安裝之後可以拿回來。",
             ("移除，資料留著", true, () => Setup.Remove(false)), ("移除，資料也移到資源回收筒", true, () => Setup.Remove(true)))).Left().Unless(() => Modeling.State is null),
-        new Live(Lost, () => Lost() is { Length: > 0 } lost ? Kit.Callout(lost).Ink("Warn") : null));
+        new Live(Lost, () => Lost() is { Length: > 0 } lost ? Kit.Callout(lost).Ink("Warn") : null),
+        Kit.Callout("用 GitHub 登入過的話，登入會留在這台電腦上。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。").Muted(),
+        Kit.Words("打開 GitHub 的設定", () => Ui.Browse("https://github.com/settings/applications")));
 }
 
 /// <summary>選專案放在哪個資料夾；設定頁和第一次設定共用。</summary>

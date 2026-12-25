@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 import shutil
 from pathlib import Path
@@ -29,6 +30,14 @@ def profile(path: Path) -> dict:
         return {}
 
 
+def number(value) -> float | None:
+    """個性檔裡的數字；寫成別的東西、或大得離譜就是 None。"""
+    try:
+        return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
 def listing() -> list[dict]:
     root = state.state_dir() / "avatars"
     remembered = voices.by_character()
@@ -37,14 +46,14 @@ def listing() -> list[dict]:
         if path.name.startswith(".") or not (path / "character.p2lrt").is_file():
             continue
         about = profile(path)
-        style = about.get("style") if isinstance(about.get("style"), dict) else {}
+        style, replace = (about.get(key) if isinstance(about.get(key), dict) else {} for key in ("style", "replace"))
         portrait = path / "portrait.jpg"
         result.append({
             "id": path.name,
             "name": str(about.get("name") or path.name),
             "description": str(about.get("description") or ""),
-            "style": {key: float(style.get(key, default)) for key, (_, _, default) in STYLE.items()},
-            "replace": {str(k): str(v) for k, v in (about.get("replace") or {}).items()},
+            "style": {key: default if (n := number(style.get(key))) is None else n for key, (_, _, default) in STYLE.items()},
+            "replace": {str(k): str(v) for k, v in replace.items()},
             "voice": remembered.get(path.name, ""),
             "portrait": str(portrait) if portrait.exists() else "",
         })

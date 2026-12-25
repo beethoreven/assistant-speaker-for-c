@@ -1,7 +1,7 @@
 """把一張圖切成分層的 PSD：Hugging Face 上的 See-through（https://huggingface.co/spaces/24yearsold/see-through-demo）。
 
 免費的，但有顯示卡時間的限制，從第一次用算起 24 小時恢復。切一次實際用掉約 65 秒，可是網站要求開始前先剩 180 秒，
-所以沒登入大約一次、免費帳號（300 秒）大約兩次（2026-12-23 實測）。用完會告訴我們多久之後恢復。使用者自己在網頁上切的也算在同一個帳號裡。
+所以沒登入大約一次、免費帳號（300 秒）大約兩次。用完會告訴我們多久之後恢復。使用者自己在網頁上切的也算在同一個帳號裡。
 圖會傳到那個網站處理。
 """
 
@@ -13,7 +13,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from pathlib import Path
+from collections.abc import Callable
 
 from assistant_arthur import state
 from assistant_arthur.modeling import secret
@@ -23,6 +23,8 @@ PAGE = "https://huggingface.co/spaces/24yearsold/see-through-demo"
 RESOLUTION = 768
 SEED = 42
 DEFAULT_WAIT = 24 * 3600
+LIMIT = 30 * 60  # 切一次最多等多久。平常連排隊一兩分鐘；排隊卡住時網站還是會一直送訊號，連線不會自己斷
+ELSEWHERE = "切圖的網站給了別的網址，不下載。如果已經切好了，這次的額度可能用掉了；可以改到網站上自己切，再把 PSD 拖進來。"
 
 
 class Busy(RuntimeError):
@@ -52,6 +54,18 @@ def set_token(token: str) -> None:
     secret.save("huggingface", "HF_TOKEN", token)
 
 
+class _StayHere(urllib.request.HTTPRedirectHandler):
+    """轉到別的網站就停下來：urllib 會把 token 一起送過去。"""
+
+    def redirect_request(self, request, response, code, message, headers, url):
+        if not url.startswith(HOST + "/"):
+            raise RuntimeError(ELSEWHERE)
+        return super().redirect_request(request, response, code, message, headers, url)
+
+
+_site = urllib.request.build_opener(_StayHere)
+
+
 def _open(path: str, body: bytes | None = None, kind: str = "", timeout: float = 60):
     headers = {"Content-Type": kind} if kind else {}
     if token := _token():
@@ -59,12 +73,12 @@ def _open(path: str, body: bytes | None = None, kind: str = "", timeout: float =
         headers["X-HF-Authorization"] = f"Bearer {token}"
     url = path if path.startswith("https://") else HOST + path
     if not url.startswith(HOST + "/"):
-        raise RuntimeError("切圖的網站給了別的網址，不下載。")
-    return urllib.request.urlopen(urllib.request.Request(url, data=body, headers=headers), timeout=timeout)
+        raise RuntimeError(ELSEWHERE)
+    return _site.open(urllib.request.Request(url, data=body, headers=headers), timeout=timeout)
 
 
-def cut(image: bytes, target: Path) -> None:
-    """把 PNG 切成 PSD，存到 target。大約一兩分鐘。"""
+def cut(image: bytes, check: Callable[[], None]) -> bytes:
+    """把 PNG 切成 PSD，回傳內容。大約一兩分鐘。等的時候網站每送來一行就呼叫一次 check，不用再等了就由它拋例外。"""
     try:
         with _open("/gradio_api/upload", *_form(image)) as response:
             uploaded = json.load(response)[0]
@@ -75,7 +89,7 @@ def cut(image: bytes, target: Path) -> None:
         with _open("/gradio_api/queue/join", json.dumps(request).encode(), "application/json"):
             pass
         with _open(f"/gradio_api/queue/data?session_hash={session}", timeout=300) as response:
-            url = _result(line.decode("utf-8", "replace") for line in response)
+            url = _result(_until_limit(response, check))
         with _open(url) as response:
             data = response.read()
     except urllib.error.HTTPError as error:
@@ -84,7 +98,16 @@ def cut(image: bytes, target: Path) -> None:
         raise RuntimeError("連不上切圖的網站，請確認網路，或晚一點再試。") from error
     if not data.startswith(b"8BPS"):
         raise RuntimeError("切圖的網站沒有給 PSD 檔。")
-    target.write_bytes(data)
+    return data
+
+
+def _until_limit(response, check: Callable[[], None]):
+    end = time.monotonic() + LIMIT
+    for line in response:
+        yield line.decode("utf-8", "replace")  # 先看內容：剛好這時候切好的不能丟掉
+        check()
+        if time.monotonic() > end:
+            raise RuntimeError(f"切圖的網站等了 {LIMIT // 60} 分鐘還沒切好，先停下來了，可能是排隊的人太多。要再切一次的話，按「再試一次」；網站如果已經開始切，這次的額度可能用掉了。")
 
 
 def _form(image: bytes) -> tuple[bytes, str]:

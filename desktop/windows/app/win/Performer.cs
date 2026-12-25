@@ -72,7 +72,7 @@ sealed class Performer
     private Actor? actor;
     private (Playback Sound, TaskCompletionSource<string?> Done)? speaking;
     private double? silentSince;
-    private bool visible, sharp;
+    private bool visible, sharp, ended;
     private double last = Now, next = Now;
     private float rate;
 
@@ -137,6 +137,11 @@ sealed class Performer
         var done = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
         Send(() =>
         {
+            if (ended)
+            {
+                done.SetResult("助教阿蛇正在結束");
+                return;
+            }
             Finish(); // 被打斷不是失敗，對方不需要重播
             try
             {
@@ -162,6 +167,19 @@ sealed class Performer
         mood.Quiet(Now);
         Silent();
     });
+
+    /// <summary>App 要結束了：停下來，之後的都不播。停好了才算做完。</summary>
+    public Task End()
+    {
+        var reply = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Send(() =>
+        {
+            ended = true;
+            Finish();
+            reply.SetResult();
+        });
+        return reply.Task;
+    }
 
     public Task<(string Face, bool Speaking, float Rate)> Report()
     {

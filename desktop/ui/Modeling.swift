@@ -82,17 +82,95 @@ struct Persona: Decodable, Identifiable, Equatable {
     static let shared = Modeling()
     var state: ModelingState?
     var problem = ""
+    /// 讀不到是因為背景服務太舊，少了欄位。
+    private(set) var outdated = false
+    @ObservationIgnored private var latest = Latest()
+    /// 有幾個畫面在看，和替它們更新的那一個迴圈。
+    @ObservationIgnored private var watchers = 0
+    @ObservationIgnored private var watching: Task<Void, Never>?
 
     func refresh() async {
+        let mine = latest.ask()
         do {
-            state = try await Service.shared.get("/api/modeling", ModelingState.self)
+            let now = try await Service.shared.get("/api/modeling", ModelingState.self)
+            guard latest.take(mine) else { return }
+            state = now
             problem = ""
         } catch is CancellationError {
-        } catch { problem = error.localizedDescription }
+        } catch {
+            guard latest.take(mine) else { return }
+            problem = error.localizedDescription
+            outdated = error is DecodingError
+        }
     }
 
-    func act(_ path: String, _ body: [String: Any]) async {
-        do { try await Service.shared.post(path, body) } catch { Service.shared.say(error.localizedDescription) }
+    /// 多久更新一次（秒）。有事情在做就看得更勤，沒在看就放慢。
+    static func pace(busy: Bool, seen: Bool) -> Int { !seen ? 60 : busy ? 2 : 8 }
+
+    /// 畫面開著時定期更新。頁面和疊在它上面的面板會同時在看，所以迴圈只有一個，最後一個離開才停。
+    func watch() async {
+        watchers += 1
+        if watchers == 1 {
+            watching = Task {
+                while !Task.isCancelled {
+                    await refresh()
+                    let busy = state.map { $0.installing || $0.backup.running || $0.projects.contains(where: \.working) } ?? false
+                    await Dashboard.shared.rest(Modeling.pace(busy: busy, seen: Dashboard.shared.seen))
+                }
+            }
+        }
+        while !Task.isCancelled { try? await Task.sleep(for: .seconds(3600)) } // 畫面關掉時會被取消，馬上往下走
+        watchers -= 1
+        if watchers == 0 { watching?.cancel() }
+    }
+
+    /// 做一件事，然後更新畫面。回傳有沒有做成，沒做成的原因會跳出來。
+    @discardableResult func act(_ path: String, _ body: [String: Any]) async -> Bool {
+        var done = true
+        do { try await Service.shared.post(path, body) } catch {
+            done = false
+            Service.shared.say(error.localizedDescription)
+        }
+        await refresh()
+        return done
+    }
+
+    // MARK: 請 Claude 照描述調個性
+
+    /// 還在等，還是調好了、沒調成。
+    struct Tuning {
+        struct Answer: Decodable, Equatable { let style: Persona.Style; let replace: [String: String]; let summary: String }
+        var running = false, ok = true, note = ""
+        /// 調好的結果，開著的面板拿去用。
+        var answer: Answer?
+    }
+
+    /// 用角色的編號找。關掉面板之後事情還在做，所以記在這裡；結果看過了就拿掉。
+    private(set) var tunings: [String: Tuning] = [:]
+    /// 面板最後一次存檔，結果是有沒有存成。
+    @ObservationIgnored var saving: Task<Bool, Never>?
+    /// 開著的面板是哪個角色。
+    @ObservationIgnored var open: String?
+
+    func tune(_ id: String, _ description: String, _ faces: [String]) async {
+        guard tunings[id]?.running != true else { return }
+        tunings[id] = Tuning(running: true)
+        do {
+            let answer = try JSONDecoder().decode(Tuning.Answer.self, from: await Service.shared.post("/api/characters/tune", ["description": description, "faces": faces]))
+            if open != id { // 面板關掉了：只存調好的這兩樣，名字、描述和聲音後來可能又改過
+                _ = await saving?.value
+                try await Service.shared.post("/api/characters/save", ["id": id, "style": answer.style.fields, "replace": answer.replace])
+                await refresh()
+            }
+            tunings[id] = Tuning(note: answer.summary, answer: answer) // 開著的面板拿去用，由它存，才不會跟正在拉的拉桿互相蓋掉
+        } catch { tunings[id] = Tuning(ok: false, note: error.localizedDescription) }
+    }
+
+    /// 角色的面板關掉了。
+    func closed(_ id: String) async {
+        open = nil
+        if tunings[id]?.running == false { tunings[id] = nil }
+        _ = await saving?.value // 剛改的存好再重讀，不然再打開會是舊的
         await refresh()
     }
 
@@ -100,42 +178,57 @@ struct Persona: Decodable, Identifiable, Equatable {
 
     /// 角色存成的檔案。
     static let kind = UTType(filenameExtension: "asfcm", conformingTo: .data) ?? .data
-    /// 剛匯入的結果，跳出來給使用者看：重名、少了聲音這些事不能一閃就不見。
-    var brought = ""
+    /// 匯入的結果，跳出來給使用者看，留到關掉為止：重名、少了聲音這些事不能一閃就不見。
+    private(set) var brought: [String] = []
     /// 剛匯入的最後一個角色，可以馬上換過去；都沒有成功就是空的。
     private(set) var newcomer = ""
     private(set) var bringing = false
+    @ObservationIgnored private var coming: [String] = []
 
-    /// 匯入一個或多個檔案。點兩下檔案打開 App 時，背景服務可能還沒起來，所以會等一下。
+    /// 匯入一個或多個檔案。正在匯入時又送來的，接在後面一起做。點兩下檔案打開 App 時，背景服務可能還沒起來，所以會等一下。
     func bringIn(_ files: [String]) async {
         struct Answer: Decodable { let id, name, note: String }
-        guard !files.isEmpty, !bringing else { return }
+        coming += files
+        guard !coming.isEmpty, !bringing else { return }
         bringing = true
         defer { bringing = false }
-        newcomer = ""
         for _ in 0..<20 {
             await refresh()
             if problem.isEmpty { break }
             try? await Task.sleep(for: .milliseconds(500))
         }
-        var results: [String] = []
-        for file in files {
-            do {
-                let answer = try JSONDecoder().decode(Answer.self, from: await Service.shared.post("/api/characters/import", ["file": file]))
-                results.append("已經匯入「\(answer.name)」。\(answer.note)")
-                newcomer = answer.id
-            } catch { results.append("\((file as NSString).lastPathComponent)：\(error.localizedDescription)") }
-        }
-        await refresh()
-        brought = results.joined(separator: "\n")
+        repeat {
+            var results: [String] = [], last = ""
+            while !coming.isEmpty {
+                let file = coming.removeFirst()
+                do {
+                    let answer = try JSONDecoder().decode(Answer.self, from: await Service.shared.post("/api/characters/import", ["file": file]))
+                    results.append("已經匯入「\(answer.name)」。\(answer.note)")
+                    last = answer.id
+                } catch { results.append("\((file as NSString).lastPathComponent)：\(error.localizedDescription)") }
+            }
+            await refresh()
+            brought += results // 上一次的還開著就接在後面
+            if !last.isEmpty { newcomer = last }
+        } while !coming.isEmpty // 更新畫面的時候又送來的
     }
 
-    /// 存成一個檔案，回傳要告訴使用者的話；取消就是空的。
-    func export(_ character: Persona) async -> String {
+    /// 匯入的結果看過了。
+    func seen() {
+        brought = []
+        newcomer = ""
+    }
+
+    /// 選要存在哪裡，取消就是 `nil`。只能在按鈕的動作裡直接叫：放進 Task 的話，視窗開著的時候主佇列會停住，人物不動、Claude 的提問也跳不出來。
+    func place(for character: Persona) -> URL? {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = character.name.replacingOccurrences(of: "/", with: "-") + ".asfcm"
         panel.allowedContentTypes = [Self.kind]
-        guard panel.runModal() == .OK, let url = panel.url else { return "" }
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    /// 存成一個檔案，回傳要告訴使用者的話。
+    func export(_ character: Persona, to url: URL) async -> String {
         do {
             try await Service.shared.post("/api/characters/export", ["id": character.id]).write(to: url)
             return "已經存成 \(url.lastPathComponent)"
@@ -188,7 +281,7 @@ struct ModelingPage: View {
                 ProgressView().frame(maxWidth: .infinity)
             } else {
                 Card {
-                    Label("讀不到建模的資料，背景服務可能還是舊版。（\(modeling.problem)）", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Label("讀不到建模的資料" + (modeling.outdated ? "，背景服務可能還是舊版" : "") + "。（\(modeling.problem)）", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
                     Button("重新啟動背景服務") { Task { await Service.shared.restart(); await modeling.refresh() } }
                 }
             }
@@ -196,32 +289,57 @@ struct ModelingPage: View {
         .confirmationDialog("刪掉這次的製作？", isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { project in
             Button("刪除", role: .destructive) { Task { await modeling.act("/api/modeling/remove", ["id": project.id]) } }
         } message: { _ in Text("參考圖、提示詞和做到一半的檔案會刪掉，不能復原。已經做好的角色不受影響。") }
-        .alert("匯入模型", isPresented: Binding(get: { !modeling.brought.isEmpty }, set: { if !$0 { modeling.brought = "" } })) {
-            if !modeling.newcomer.isEmpty { Button("換成這個角色") { App.shared.send("avatar", ["id": modeling.newcomer]) } }
-            Button("好", role: .cancel) {}
-        } message: { Text(modeling.brought) }
-        .task {
-            while !Task.isCancelled {
-                await modeling.refresh()
-                let busy = modeling.state.map { $0.installing || $0.backup.running || $0.projects.contains(where: \.working) } ?? false
-                try? await Task.sleep(for: .seconds(busy ? 2 : 8))
-            }
-        }
+        .sheet(isPresented: Binding(get: { !modeling.brought.isEmpty }, set: { if !$0 { modeling.seen() } })) { ImportResult() }
+        .task { await modeling.watch() }
     }
 
     private var newCharacter: some View {
         Card("做一個新角色") {
-            PictureWell(title: "把角色的參考圖拖進來", types: [.image]) { file in
-                let body: [String: Any] = ["picture": file, "name": name, "details": details]
-                name = ""
-                details = ""
-                Task { await modeling.act("/api/modeling/new", body) }
-            }
+            PictureWell(title: "把角色的參考圖拖進來", types: [.image]) { file in begin(file) }
             DisclosureGroup("名字和角色資料（可以不填，要填請先填再拖圖）") {
                 TextField("名字，不填就由 Claude 取一個", text: $name).field()
                 TextField("這個角色自己的資料，例如身高、個性、服裝細節（畫風不用寫，會照你的畫風 DNA）", text: $details, axis: .vertical).lineLimit(3...10).field()
             }
         }
+    }
+
+    /// 送出新角色。送成了才清空，沒送成不用重打。
+    private func begin(_ file: String) {
+        let (sentName, sentDetails) = (name, details)
+        Task {
+            guard await modeling.act("/api/modeling/new", ["picture": file, "name": sentName, "details": sentDetails]) else { return }
+            if name == sentName { name = "" } // 不一樣就是已經在打下一個了
+            if details == sentDetails { details = "" }
+        }
+    }
+}
+
+/// 匯入的結果。開著的時候又匯入別的會接在後面，系統的提示視窗打開之後內容不一定會跟著變，所以用面板。
+private struct ImportResult: View {
+    @State private var modeling = Modeling.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("匯入模型").font(.headline)
+            if modeling.brought.count > 6 { ScrollView { results }.frame(height: 300) } else { results } // 很多的時候捲動，按鈕才不會被擠出去
+            HStack {
+                Spacer()
+                if !modeling.newcomer.isEmpty {
+                    Button("換成這個角色") {
+                        App.shared.send("avatar", ["id": modeling.newcomer])
+                        modeling.seen()
+                    }
+                }
+                Button("好") { modeling.seen() }.buttonStyle(.main).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20).frame(width: 400)
+        .themed()
+    }
+
+    private var results: some View {
+        VStack(alignment: .leading, spacing: 8) { ForEach(Array(modeling.brought.enumerated()), id: \.offset) { Text($0.element) } }
+            .frame(maxWidth: .infinity, alignment: .leading).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -262,9 +380,10 @@ struct PictureWell: View {
     let title: String
     let types: [UTType]
     var icon = "photo.badge.arrow.down"
+    /// 要排在 several 前面：呼叫時直接接在後面的 { }，會對到第一個收函式的參數。
+    var take: (String) -> Void = { _ in }
     /// 一次可以給好幾個檔案的才設，設了就不會呼叫 take。
     var several: (([String]) -> Void)?
-    var take: (String) -> Void = { _ in }
     @State private var over = false
 
     var body: some View {
@@ -391,6 +510,8 @@ private struct ProjectCard: View {
     let remove: () -> Void
     @State private var modeling = Modeling.shared
     @State private var wish = ""
+    /// 送出去了，畫面還沒更新。這時不能再按：會再切一次圖、再問一次 Claude。
+    @State private var sending = false
 
     private static let stages = ["提示詞", "生圖", "切圖", "綁定", "完成"]
 
@@ -420,7 +541,7 @@ private struct ProjectCard: View {
             case "waiting": waiting
             case "failed":
                 Label(project.message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                Button("再試一次") { act("retry") }
+                Button("再試一次") { act("retry") }.disabled(sending)
                 redraw("或換一張圖，拖進來重做，會再用一次切圖額度")
             default: EmptyView()
             }
@@ -444,7 +565,7 @@ private struct ProjectCard: View {
             Text(project.prompt).font(.callout).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             HStack {
                 TextField("想改什麼，例如：不要披風、換成短髮", text: $wish).field()
-                Button("請 Claude 重寫") { act("rewrite", ["wish": wish]) }
+                Button("請 Claude 重寫") { act("rewrite", ["wish": wish]) }.disabled(sending)
             }
         }
         LabeledContent("第二步：在同一個對話再要一張閉眼、閉嘴的") { CopySecond(prompt: project.second.prompt) }
@@ -459,7 +580,7 @@ private struct ProjectCard: View {
         }
         HStack {
             Button("複製修正指示") { copy(project.fix); Service.shared.say("修正指示已複製，貼給 ChatGPT 請它改。") }.buttonStyle(.main).disabled(project.fix.isEmpty)
-            if project.insist { Button("還是用這張") { act("draw", ["anyway": true]) } }
+            if project.insist { Button("還是用這張") { act("draw", ["anyway": true]) }.disabled(sending) }
         }
         redraw("把改好的圖拖進來")
     }
@@ -467,14 +588,14 @@ private struct ProjectCard: View {
     @ViewBuilder private var waiting: some View {
         if project.recovered {
             Label("切圖額度已經恢復，可以切了", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            Button("開始切圖") { act("retry") }.buttonStyle(.main)
+            Button("開始切圖") { act("retry") }.buttonStyle(.main).disabled(sending)
         } else {
             Label(project.message + (project.retry_at.map { "，\(Show.moment($0)) 恢復" } ?? ""), systemImage: "clock.fill").foregroundStyle(.orange)
             Text("先停在這裡，不會自己切。恢復後這裡會變成「可以切了」，由你按開始。").font(.callout).foregroundStyle(Look.shared.theme.muted)
         }
-        LabeledContent("也可以自己在網站上切，用的是同一份額度") { Button("打開切圖網站") { if let url = URL(string: page) { NSWorkspace.shared.open(url) } } }
+        LabeledContent("也可以自己在網站上切，用的是同一份額度") { Button("打開切圖網站") { browse(page) } }
         PictureWell(title: "把下載的 PSD 拖進來", types: [UTType("com.adobe.photoshop-image") ?? .data]) { file in act("psd", ["picture": file]) }
-        if !project.recovered { Button("現在再試一次") { act("retry") } }
+        if !project.recovered { Button("現在再試一次") { act("retry") }.disabled(sending) }
     }
 
     private func redraw(_ title: String) -> some View {
@@ -482,7 +603,11 @@ private struct ProjectCard: View {
     }
 
     private func act(_ action: String, _ more: [String: Any] = [:]) {
-        Task { await modeling.act("/api/modeling/\(action)", more.merging(["id": project.id]) { _, new in new }) }
+        sending = true
+        Task {
+            await modeling.act("/api/modeling/\(action)", more.merging(["id": project.id]) { _, new in new })
+            sending = false
+        }
     }
 
     private func pack() {
@@ -523,7 +648,8 @@ private struct BackupCard: View {
     let backup: ModelingState.Backup
 
     var body: some View {
-        Card("人物備份", note: "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。設定每天中午也會自動備份。") {
+        Card("人物備份", note: "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。"
+            + (Service.shared.on("global_backup") ? "設定每天中午也會自動備份。" : "設定要每天中午自動備份的話，到「總覽」打開「全域備份」。")) {
             if !backup.pending.isEmpty {
                 Label("還沒備份：\(backup.pending.joined(separator: "、"))", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)
             } else if let time = backup.time, backup.newer.isEmpty, backup.apart.isEmpty {

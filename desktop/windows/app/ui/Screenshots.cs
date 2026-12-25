@@ -85,15 +85,21 @@ static class Screenshots
             BackupPlace.Pretend(state);
             await Shoot(Setup.Stage.Place, name);
         }
-        Restorable.Item Item(string name, string group, bool newer = false) => new(name, name, group, newer, [name]);
-        var nothing = new Restorable([], [], [], false, true);
+        Restorable.Item Item(string name, string group, string place, bool newer = false, params string[] runs) => new(name, name, group, newer, [name], $"~/.claude/{place}", runs);
+        var nothing = new Restorable([], [], "~/.local/state/assistant-arthur", [], false, true);
         await Shoot(Setup.Stage.Choose, "-nothing", found: nothing);
         await Shoot(Setup.Stage.Choose, "-same", found: nothing with { Empty = false });
-        await Shoot(Setup.Stage.Choose, "-full", found: new([.. Enumerable.Range(1, 24).Select(n => Item($"skill-{n}", "skill")), Item("my-project", "記憶"), Item("全域 hook", "設定")],
-            [Item("全域 CLAUDE.md", "設定", true), Item("Claude Code 的全域設定", "設定"), Item("一個名字很長很長很長很長很長很長很長很長很長的-skill", "skill", true)], ["金髮", "黑髮"], true, false));
+        await Shoot(Setup.Stage.Choose, "-full", found: nothing with
+        {
+            New = [.. Enumerable.Range(1, 24).Select(n => Item($"skill-{n}", "skill", $"skills/skill-{n}")), Item("my-project", "記憶", "projects/C--Users-tester-Codebase-a-project-with-a-very-long-name/memory"), Item("全域 hook", "設定", "hooks")],
+            Changed = [Item("全域 CLAUDE.md", "設定", "CLAUDE.md", true),
+                Item("Claude Code 的全域設定", "設定", "settings.json", false, "python3 ~/.claude/hooks/guard.py", "python3 ~/.claude/hooks/check〔U+200B〕.py --folder \"C:/Users/tester/Documents/a folder with a long name\" --quiet"),
+                Item("一個名字很長很長很長很長很長很長很長很長很長的-skill", "skill", "skills/一個名字很長很長很長很長很長很長很長很長很長的-skill", true)],
+            Characters = ["金髮", "黑髮"], Settings = true, Empty = false,
+        });
         await Shoot(Setup.Stage.Locked, "-missing", locked: "missing");
         await Shoot(Setup.Stage.Locked, "-signed-out", locked: "signed_out");
-        await Shoot(Setup.Stage.Failed, said: "背景服務裝好了，但一直沒有回應。請重新開機再試一次。");
+        await Shoot(Setup.Stage.Failed, said: "背景服務裝好了，但一直連不上。47321 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。 還是不行的話，重新開機再試一次。");
         await Shoot(Setup.Stage.Done, said: "拿回 2 個人物、設定和紀錄。 Claude Code 的也拿回來了：全域 CLAUDE.md，3 個 skill。");
         await Shoot(Setup.Stage.Features, said: "已經在你的 GitHub 建立私人的 tester/assistant-arthur-backup，之後每天中午自動備份。");
         foreach (var stage in new[] { Setup.Stage.Checking, Setup.Stage.Ask, Setup.Stage.Working, Setup.Stage.Connecting, Setup.Stage.Ready, Setup.Stage.Listing, Setup.Stage.Restoring }) await Shoot(stage);
@@ -110,6 +116,10 @@ static class Screenshots
         {
             new Queued(1, "s1", "把設定頁的深色模式也看一下") { State = Delivery.Delivered }, new Queued(2, "s1", "順便看一下 Android 13 的通知權限") { State = Delivery.Sending },
             new Queued(3, "s1", "改完跑一次測試"), new Queued(4, "s1", "最後打包") { Problem = "你在 Claude 按過停止，要先在那裡打一句話，這句才送得進去" },
+            new Queued(5, "s1", "說明文件也要一起更新") { State = Delivery.Unsure },
+            // 對話已經不在清單上，沒有地方送
+            new Queued(6, "gone", "上次說的那個錯誤，修好之後幫我把原因和改了哪些檔案整理成一段話，我要貼給別人看"),
+            new Queued(7, "gone", "再跑一次") { State = Delivery.Unsure, Problem = "這個對話封存過，這句先停著沒有送" },
         };
         App.Pretend(new() { Connected = true, Visible = true, Queue = queue, Sessions = [new("s1", "重做設定頁", project, "my-project", "busy")] },
         [
@@ -133,7 +143,7 @@ static class Screenshots
         await Shoot("compose", new Place.Existing("s1", project), note: "新對話開始了，回覆會用說的。", text: "打到一半的字，\n有兩行");
         await Shoot("new", new Place.Fresh(project, project));
         await Shoot("question", null, new(1, "question", "AskUserQuestion", "", [new("要先做哪一個平台？", "平台", [new("Windows", "這台就能測"), new("Mac", "要換一台電腦")], false), new("哪些頁面要一起改？", "頁面", [new("總覽"), new("設定")], true)], "重做設定頁", "my-project"));
-        await Shoot("permission", null, new(2, "permission", "PowerShell", "git push origin main\n\n推送到遠端", [], "重做設定頁", "my-project"));
+        await Shoot("permission", null, new(2, "permission", "PowerShell", "git push origin main", [], "重做設定頁", "my-project", "推送到遠端"));
         await Shoot("plan-and-chat", new Place.Existing("s2", project), new(3, "plan", "ExitPlanMode", "1. 先把設定頁拆成三個檔案\n2. 換成新的元件\n3. 跑測試", [], "重做設定頁", "my-project"));
         App.Pretend(new() { Visible = true }, []);
         await Shoot("connect", new Place.Categories());

@@ -1,9 +1,10 @@
 """全域設定備份與還原：把電腦掛掉就救不回來的 Claude Code 全域設定，整理成有結構、有說明的備份，
 放在備份 repo（位置見 github.py）的 global_backup/<平台>/（mac、windows 各一份，同一個 repo 底下分開存，互不覆蓋）。
 
-用法：backupctl [run|status|restore [--apply] [--from mac|windows]|project [專案資料夾]]
+用法：backupctl [run|status|place|restore [--apply] [--from mac|windows]|project [專案資料夾]]
   run      立刻備份一次；有變更才提交並推上 GitHub（每天中午由排程自動執行：Mac 用 launchd，Windows 用工作排程器）
   status   顯示上次備份的結果
+  place    選備份位置（用登入 gh 的帳號），並打開「備份」；新建 repo 時連「全域備份」一起打開
   manual   /arthur-backup 用：manual global 專案名稱…（global 是全域備份，其他是 Codebase 資料夾底下的專案）
   project  把專案（給名稱或路徑，可以多個；預設目前資料夾）的 CLAUDE.md 與專案層級 skill 備份到 project_backup/<平台>/<名稱>/
   restore  還原到這台電腦。預設只列出會做什麼；加 --apply 才真的寫入（覆蓋前先把原檔備份成 .bak-時間）。
@@ -19,13 +20,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import errno
 import functools
 import json
 import os
 import random
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import time
@@ -71,26 +75,41 @@ def _executable(path: Path) -> bool:
 
 # ---- 掃描規則 ----
 
+_KEY_KINDS = "access|account|encryption|private|service|signing|speech|subscription"
 # 前後都可以接其他字：DB_PASSWORD、GITHUB_TOKEN、AZURE_SPEECH_KEY、client_secret、accessToken 都要認得
 _SECRET_NAME = (
     r"(?i)(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]*"
-    r"(?:api[_-]?key|secret|token|passw(?:or)?d|(?:access|account|encryption|private|service|signing|speech|subscription)[_-]?key)"
+    r"(?:api[_-]?key|secret|token|passw(?:or)?d|(?:" + _KEY_KINDS + r")[_-]?key)"
     r"[A-Za-z0-9_\-]*[\"']?\s*[:=]\s*[\"']?"
 )
+# 說明文字裡，標籤到值中間的部分：「金鑰：」「金鑰 1：」「密碼（測試機）是」「密碼是：」「**API key**：」「| 密碼 | 」
+_LABEL_END = r"\s?\d?(?:\s?[（(][^（）()\n]{0,20}[）)])?[\"'*`」]*\s*(?:(?:是|為)?\s*[:=：＝|]|是|為)[\"'*`「『“（\s]*"
+
 SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY(?: BLOCK)?-----"),
+    re.compile(r"\bPuTTY-User-Key-File-\d+:"),
+    re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
     re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_\-]{20,}"),
     re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}"),
     re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}"),
     re.compile(r"\bxox[abprs]-[A-Za-z0-9\-]{10,}"),
     re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b"),
-    re.compile(r"\b(?:sk|rk)_live_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bya29\.[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),
+    re.compile(r"\bwhsec_[A-Za-z0-9+/=]{20,}"),
     re.compile(r"\bGOCSPX-[A-Za-z0-9_\-]{20,}"),
     re.compile(r"\bnpg_[A-Za-z0-9]{10,}"),
     re.compile(r"\bglpat-[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"\bhf_[A-Za-z0-9]{30,}"),
+    re.compile(r"\bnpm_[A-Za-z0-9]{30,}"),
+    re.compile(r"\bpypi-[A-Za-z0-9_\-]{50,}"),
+    re.compile(r"\btskey-[A-Za-z0-9\-]{20,}"),
+    re.compile(r"\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"\bhooks\.slack\.com/(?:services|workflows|triggers)/[A-Za-z0-9/_\-]{20,}"),
+    re.compile(r"\bdiscord(?:app)?\.com/api/webhooks/\d+/[A-Za-z0-9_\-]{20,}"),
     re.compile(r"\beyJ[A-Za-z0-9_\-]{10,}\.eyJ[A-Za-z0-9_\-]{10,}\.[A-Za-z0-9_\-]{10,}"),  # JWT
     re.compile(r"(?i)\bbearer\s+(?=[A-Za-z._\-]*\d)[A-Za-z0-9._\-]{24,}"),
+    re.compile(r"(?i)\bauthorization[\"']?\s*[:=]\s*[\"']?basic\s+(?=[A-Za-z+/]*[\d=])[A-Za-z0-9+/=]{12,}"),
     re.compile(r"\bapi\.render\.com/deploy/srv-[A-Za-z0-9]+\?key=[A-Za-z0-9_\-]{6,}"),
     # 連線字串裡的密碼；文件常見的佔位寫法（password、$變數、<密碼>）不算
     re.compile(r"(?i)\b[a-z][a-z0-9+.\-]*://[^\s:/@\"'<>]+:(?!pass(?:word|wd)?@|pwd?@|your|xxx|\*|\.\.\.)[^\s@/\"'<>${}]{6,}@"),
@@ -98,6 +117,17 @@ SECRET_PATTERNS = [
     re.compile(_SECRET_NAME + r"(?!\$|\{\{|<|your|xxx|\.\.\.)(?![A-Za-z0-9_\-/+=]*\()[A-Za-z0-9_\-/+=]{20,}"),
     # 密碼常常比較短：8 個字以上、英文和數字都有才算
     re.compile(r"(?i)passw(?:or)?d[\"']?\s*[:=]\s*[\"']?(?=[^\s\"']*\d)(?=[^\s\"']*[a-z])[^\s\"'$<>{}()\[\],;.]{8,}"),
+    # 說明文字裡的寫法。要有連續 10 個以上的英文和數字混在一起才算，不然用 - 和 _ 接起來的名稱（my-project-key-2026）都會被當成金鑰
+    re.compile(
+        r"(?i)(?:金鑰|密鑰|權杖|(?<![A-Za-z0-9_\-])[A-Za-z0-9_\-]*(?:secret|token|(?:api|" + _KEY_KINDS + r")[ _-]?key)[A-Za-z0-9_\-]*)"
+        + _LABEL_END + r"(?!your|xxx|/)(?![A-Za-z0-9_\-/+=]*\()"
+        r"(?=(?:[a-z0-9]*+[_\-/+=]++)*?(?=\d*+[a-z])(?=[a-z]*+\d)[a-z0-9]{10})[A-Za-z0-9_\-/+=]{20,}"
+    ),
+    # 密碼比較短，英文和數字都有就算。排除的後面幾個是加密方法的名稱
+    re.compile(
+        r"(?i)(?:密碼|passw(?:or)?d)" + _LABEL_END + r"(?!\$|your|xxx|argon2|bcrypt|pbkdf2|scrypt|(?:hmac-)?sha-?\d|(?:aes|rsa)-\d)(?![A-Za-z0-9_\-]*\()"
+        r"(?=[A-Za-z0-9!@#$%^&+=~?_\-]*\d)(?=[A-Za-z0-9!@#$%^&+=~?_\-]*[a-z])[A-Za-z0-9!@#$%^&+=~?_\-]{8,}"
+    ),
 ]
 
 # 光看檔名就不該外流的檔案；.env.example 這類範本照內容掃描
@@ -116,7 +146,7 @@ LOCAL_INFO_PATTERNS = {
 }
 
 # 信箱只擋「個人的」：個人信箱服務的網域，或這台電腦 git 設定的信箱。
-# 公司公開的信箱（例如職缺的投遞信箱）、範例信箱、git@github.com-別名 這類 SSH 位址都不算。
+# 公司公開的信箱（例如客服信箱）、範例信箱、git@github.com-別名 這類 SSH 位址都不算。
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,})\b")
 PERSONAL_EMAIL_DOMAINS = {
     "gmail.com", "googlemail.com", "hotmail.com", "outlook.com", "live.com", "msn.com",
@@ -179,17 +209,17 @@ def _is_link(path: Path) -> bool:
     return path.is_symlink() or path.is_junction()
 
 
+def _own_skill(name: str) -> bool:
+    """這個名稱的 skill 資料夾要不要備份。不收 synced、.trash，和舊的安裝包留下的 <名稱>.bak-時間。"""
+    return name != "synced" and not name.startswith(".") and not _skip_name(name)
+
+
 def own_skills(home: Path) -> list[str]:
-    """使用者自己寫的全域 skill：排除連結（指向 assistant-arthur，本體已在 repo）、synced、.trash。"""
+    """使用者自己寫的全域 skill：排除連結（指向 assistant-arthur，本體已在 repo）和不備份的名稱。"""
     folder = home / ".claude" / "skills"
     if not folder.is_dir():
         return []
-    return sorted(
-        p.name
-        for p in folder.iterdir()
-        if p.is_dir() and not _is_link(p) and p.name not in ("synced", ".trash") and not p.name.startswith(".")
-        and not _skip_name(p.name)  # 舊的安裝包會把原本的 skill 改名成 <名稱>.bak-時間 留在這裡
-    )
+    return sorted(p.name for p in folder.iterdir() if p.is_dir() and not _is_link(p) and _own_skill(p.name))
 
 
 def project_name(encoded: str, home: Path) -> tuple[str, str]:
@@ -201,7 +231,7 @@ def project_name(encoded: str, home: Path) -> tuple[str, str]:
     cb_prefix = _encode(codebase)
     if encoded == cb_prefix or encoded.startswith(cb_prefix + "-"):
         # 在 Codebase 資料夾底下的專案：記成 Codebase/<相對路徑>，還原時接到那台的 Codebase 資料夾。
-        # Windows 的專案在 I:\Codebase，不在家目錄底下，所以要先看這個。
+        # 專案資料夾不一定在家目錄底下，所以要先看這個。
         rest = encoded[len(cb_prefix):].lstrip("-")
         if not rest:
             return CODEBASE_PREFIX, CODEBASE_PREFIX
@@ -259,9 +289,9 @@ def _resolve(base: Path, parts: list[str]) -> str | None:
     return None
 
 
-def items(home: Path) -> list[Item]:
-    claude = home / ".claude"
-    result = [
+def _fixed_items() -> list[Item]:
+    """每台電腦都一樣的項目。備份照它收，還原也照它決定放回哪裡。"""
+    return [
         Item("claude-md", ".claude/CLAUDE.md", "claude/CLAUDE.md",
              "全域 CLAUDE.md：使用者在所有專案共用的開發原則，每個 session 開始都會讀。",
              "直接放回 ~/.claude/CLAUDE.md。"),
@@ -272,16 +302,9 @@ def items(home: Path) -> list[Item]:
         Item("hooks", ".claude/hooks", "claude/hooks",
              "全域 hook 程式（例如 pre_tool_guard.py，擋掉碰到禁區路徑與危險指令的動作）。settings.json 的 hooks 會呼叫它們。",
              "整個資料夾放回 ~/.claude/hooks/，並確認 settings.json 的 PreToolUse 有掛上。"),
-    ]
-    for name in own_skills(home):
-        result.append(Item(f"skill:{name}", f".claude/skills/{name}", f"claude/skills/{name}",
-                           f"使用者自己寫的全域 skill「{name}」，在任何專案都能用。",
-                           f"整個資料夾放回 ~/.claude/skills/{name}/。"))
-    if (claude / "scheduled-tasks").is_dir():
-        result.append(Item("scheduled-tasks", ".claude/scheduled-tasks", "claude/scheduled-tasks",
-                           "Claude 桌面 App 的排程任務內容（每個資料夾一個任務的 SKILL.md）。",
-                           "放回 ~/.claude/scheduled-tasks/。排程的時間表存在 App 裡，還原後在 App 的排程頁確認或重新建立。"))
-    result += [
+        Item("scheduled-tasks", ".claude/scheduled-tasks", "claude/scheduled-tasks",
+             "Claude 桌面 App 的排程任務內容（每個資料夾一個任務的 SKILL.md）。",
+             "放回 ~/.claude/scheduled-tasks/。排程的時間表存在 App 裡，還原後在 App 的排程頁確認或重新建立。"),
         Item("plugin-sources", ".claude/plugins/known_marketplaces.json", "claude/plugins/known_marketplaces.json",
              "plugin 市集的來源清單（只有清單，不含 plugin 本體）。",
              "不要直接覆蓋。在新電腦用 Claude Code 的 /plugin 依清單重新加入市集、重新安裝需要的 plugin。"),
@@ -292,7 +315,17 @@ def items(home: Path) -> list[Item]:
              "全域 git 設定（名字、信箱、excludesfile、認證方式）。",
              "放回 ~/.gitconfig；認證方式若是 gh，新電腦要先裝 gh 並 gh auth login。"),
     ]
-    projects = claude / "projects"
+
+
+def _skill_item(name: str) -> Item:
+    return Item(f"skill:{name}", f".claude/skills/{name}", f"claude/skills/{name}",
+                f"使用者自己寫的全域 skill「{name}」，在任何專案都能用。",
+                f"整個資料夾放回 ~/.claude/skills/{name}/。")
+
+
+def items(home: Path) -> list[Item]:
+    result = _fixed_items() + [_skill_item(name) for name in own_skills(home)]
+    projects = home / ".claude" / "projects"
     if projects.is_dir():
         seen: dict[str, int] = {}
         for folder in sorted(projects.iterdir()):
@@ -355,10 +388,32 @@ def _files_of(src: Path) -> list[Path]:
     return collect(src)[0]
 
 
+def _too_long(path: Path) -> bool:
+    """超過 Windows 預設的路徑上限：檔案 260 個字、資料夾 248 個字。"""
+    return state.IS_WINDOWS and (len(str(path)) >= 260 or len(str(path.parent)) >= 248)
+
+
+def _long(path: Path) -> Path:
+    """Windows 預設打不開太長的路徑，前面加上 \\\\?\\ 就可以。git 從別台電腦拿來的檔案，放到這台可能剛好超過。"""
+    return Path(f"\\\\?\\{path}") if state.IS_WINDOWS and not str(path).startswith("\\\\") else path
+
+
+def _save(dest: Path, text: str) -> bool:
+    """寫進備份工作區。路徑太長、這台寫不進去就回傳 False，只少這一個檔；其他錯誤（例如磁碟滿了）整次都要算失敗。"""
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        _write(dest, text)
+    except FileNotFoundError:  # Windows 對太長的路徑說的是找不到
+        if _too_long(dest):
+            return False
+        raise
+    return True
+
+
 def build(home: Path, out: Path) -> tuple[list[Item], list[str]]:
     """把備份寫到 out（整個重建）。回傳（項目, 跳過的原因清單）。"""
     if out.exists():
-        shutil.rmtree(out)
+        shutil.rmtree(_long(out))
     out.mkdir(parents=True)
     home_str = str(home)
     skipped: list[str] = []
@@ -385,8 +440,9 @@ def build(home: Path, out: Path) -> tuple[list[Item], list[str]]:
             if item.key == "gitconfig":  # git 自動產生的註解裡有這台電腦的主機名稱，不需要
                 text = "".join(l for l in text.splitlines(keepends=True) if not l.lstrip().startswith(("#", ";")))
             dest = out / item.dest / rel if src.is_dir() else out / item.dest
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            _write(dest, _hide_home(text, home))
+            if not _save(dest, _hide_home(text, home)):
+                skipped.append(f"{shown}：路徑太長，沒有備份")
+                continue
             if _executable(path):
                 dest.chmod(0o755)
             item.files.append(rel.as_posix())
@@ -464,7 +520,7 @@ def _write_readme(out: Path, done: list[Item]) -> None:
 - 備份裡所有家目錄路徑都換成了 `{HOME_TOKEN}`，編碼後的家目錄（`~/.claude/projects` 底下資料夾名稱的開頭，路徑裡英數字以外的字元換成 `-`）換成了 `{HOME_ENCODED_TOKEN}`，還原時會換回新電腦的值。手動複製時要自己換。
 - `settings.json` 若新電腦已經有，restore 會先備份舊檔再覆蓋；之後請比對 `.bak-` 檔，把新電腦特有的設定合併回來。
 - `claude/plugins/known_marketplaces.json` 不會被還原，只當清單參考，用 `/plugin` 重新加入、安裝。
-- 每個項目的來源、用途、還原方式也記在 `MANIFEST.json`，程式讀的是那一份。
+- 每個項目的來源、用途、還原方式也記在 `MANIFEST.json`，程式照它的檔案清單還原；放回哪裡由項目名稱決定，改 `source` 沒有用。
 
 ## 資料夾結構
 
@@ -524,22 +580,22 @@ def _require_private(url: str) -> None:
 NO_PLACE = "還沒選備份要放哪裡。打開助教阿蛇，到「設定」頁的「備份位置」登入 GitHub；沒有用 App 的話，登入 gh 之後執行 backupctl place。"
 
 
-GIT_TIMEOUT = 120  # 秒。網路斷掉時 fetch、push 會一直等，而備份鎖還握在手上
+def choose_place() -> dict:
+    """備份放在登入的 GitHub 帳號，並打開「備份」。回傳跟 github.connect 一樣。"""
+    done = github.connect()
+    features.set_enabled("backup", True)
+    if done["created"]:  # 新建的就是要用來備份，每天中午的也一起打開
+        features.set_enabled("global_backup", True)
+    return done
 
 
 class BackupError(RuntimeError):
     pass
 
 
-def _git(*args: str, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    try:
-        return state.run_limited(
-            # 備份要原封不動：Windows 的 git 預設會改寫換行，拿回來的檔案就跟原本的不一樣
-            ["git", "-C", str(cwd or _base()), "-c", "core.autocrlf=false", *github.git_options(), *args], timeout=GIT_TIMEOUT,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0"},  # 背景執行時沒有人能輸入帳號密碼，直接失敗
-        )
-    except subprocess.TimeoutExpired:
-        raise BackupError(f"git {args[0]} 超過 {GIT_TIMEOUT} 秒沒有回應") from None
+def _git(*args: str, cwd: Path | None = None, check: bool = False) -> subprocess.CompletedProcess:
+    """失敗時拋的 GitHubError，由 _backup_lock() 換成 BackupError。"""
+    return github.git(*args, cwd=cwd or _base(), check=check)
 
 
 def _ignored(ws: Path, target: str) -> list[str]:
@@ -565,10 +621,8 @@ def workspace() -> Path:
     """備份要寫進、提交的地方，已經對齊 GitHub 上最新的。"""
     url = origin()
     if not same_remote(_base(), url):
-        state.remove_tree(_base())
-        cloned = _git("clone", "-q", url, str(_base()), cwd=state.state_dir())
-        if cloned.returncode != 0:
-            raise BackupError(f"拿不到 GitHub 上的備份：{cloned.stderr.strip()[-200:]}")
+        state.remove_tree(_long(_base()))
+        github.start_clone(_base(), url)
     branch = _default_branch()
     fetched = _git("fetch", "-q", "origin", branch)
     if fetched.returncode != 0:
@@ -576,14 +630,10 @@ def workspace() -> Path:
     tree = _base() / WORKTREE
     if not (tree / ".git").exists():
         _git("worktree", "prune")
-        added = _git("worktree", "add", "-q", "--detach", str(tree), f"origin/{branch}")
-        if added.returncode != 0:
-            raise BackupError(f"建立備份工作區失敗：{added.stderr.strip()[:200]}")
+        _git("worktree", "add", "-q", "--detach", str(tree), f"origin/{branch}", check=True)
     else:
         # 這個工作區只放程式產生的備份，對齊遠端不會丟掉任何人的東西
-        reset = _git("reset", "-q", "--hard", f"origin/{branch}", cwd=tree)
-        if reset.returncode != 0:
-            raise BackupError(f"備份工作區對齊遠端失敗：{reset.stderr.strip()[:200]}")
+        _git("reset", "-q", "--hard", f"origin/{branch}", cwd=tree, check=True)
     return tree
 
 
@@ -625,9 +675,21 @@ def _push(ws: Path) -> subprocess.CompletedProcess:
     return pushed
 
 
+BUSY = "另一個備份正在執行，這次略過。"
+
+
+@contextlib.contextmanager
 def _backup_lock():
-    """排程、儀表板的按鈕、session 裡的 /arthur-backup 可能同時跑：一次只做一個，拿不到就略過。"""
-    return state.FileLock("backup.lock", wait=0)
+    """動備份工作區都要拿。排程、儀表板的按鈕、session 裡的 /arthur-backup 可能同時跑：一次只做一個，拿不到就略過（TimeoutError）。
+    git 的錯誤在這裡換成 BackupError。"""
+    with state.FileLock("backup.lock", wait=0), github.transfer_budget():
+        try:
+            github.clear_stale_locks(_base())  # 工作區自己的鎖定檔也在這個 clone 的 .git 裡
+            yield
+        except github.GitHubError as error:
+            raise BackupError(str(error)) from error
+        finally:
+            _forget_skipped()
 
 
 def _notify(message: str) -> None:
@@ -639,9 +701,9 @@ def run(push: bool = True) -> str:
         with _backup_lock():
             result, skipped = _run_locked(push)
     except TimeoutError:
-        result = "另一個備份正在執行，這次略過。"
-        _record(result)  # 正在跑的那個做完會蓋掉這一行；沒做完的話，畫面才不會一直停在更早的成功
-        return result
+        # 正在跑的那個做完會拿掉這一行（_forget_skipped）；沒做完的話，畫面才不會一直停在更早的成功
+        state.write_atomic(_last_file(), f"{time.strftime('%Y-%m-%d %H:%M:%S')} {BUSY}\n{_last_result()}")
+        return BUSY
     except Exception as error:  # 排程裡跑的：失敗一定要留紀錄、跳通知，不能讓上一次的「成功」一直掛著
         state.log_error("backup.run", error)
         result = f"備份失敗：{error}"
@@ -665,9 +727,9 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
     ws = workspace()
     out = ws / BACKUP_DIR
     done, skipped = build(home, out)
-    _git("add", "--", BACKUP_DIR, cwd=ws)
+    _git("add", "--", BACKUP_DIR, cwd=ws, check=True)
     skipped += [f"{name}：被 gitignore 擋掉，沒有進 git" for name in _ignored(ws, BACKUP_DIR)]
-    if _git("diff", "--cached", "--quiet", "--", BACKUP_DIR, cwd=ws).returncode == 0:
+    if not github.staged(ws, BACKUP_DIR):
         result = f"沒有變更（{len(done)} 個項目），不用提交。"
     else:
         message = f"全域設定備份（{state.platform_name()}）{time.strftime('%Y-%m-%d')}\n\n由 assistant_arthur/backup.py 自動產生。"
@@ -684,8 +746,28 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
     return result, skipped
 
 
+def _last_file() -> Path:
+    return state.state_dir() / "backup-last.txt"
+
+
 def _record(result: str) -> None:
-    _write(state.state_dir() / "backup-last.txt", f"{time.strftime('%Y-%m-%d %H:%M:%S')} {result}\n")
+    state.write_atomic(_last_file(), f"{time.strftime('%Y-%m-%d %H:%M:%S')} {result}\n")
+
+
+def _last_result() -> str:
+    """上次真的跑完的結果。最上面那一行如果是「這次略過」，不算。"""
+    try:
+        text = state.read_text(_last_file())
+    except FileNotFoundError:
+        return ""
+    first, _, rest = text.partition("\n")
+    return rest if first.endswith(BUSY) else text
+
+
+def _forget_skipped() -> None:
+    """備份專案或還原時，全域備份剛好輪到就會略過。做完了，畫面要回到上次的結果，不能一直停在「這次略過」。"""
+    if _last_file().exists() and (last := _last_result()) != state.read_text(_last_file()):
+        state.write_atomic(_last_file(), last)
 
 
 # ---- 專案備份（使用者叫了才跑） ----
@@ -750,8 +832,8 @@ def project_backup(project: Path, push: bool = True) -> str:
 def project_backup_times() -> dict[str, float]:
     """各專案上次備份成功的時間。內容沒變時不會有新的提交，所以不能只看 git 紀錄。"""
     try:
-        data = json.loads((state.state_dir() / PROJECT_TIMES).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(state.read_text(state.state_dir() / PROJECT_TIMES))
+    except (FileNotFoundError, ValueError):  # 讀不到的不算空的：再寫回去會蓋掉其他專案的時間
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -808,7 +890,8 @@ def project_changes(name: str) -> dict:
         for path in saved_at.rglob("*") if path.is_file() and path.relative_to(saved_at).as_posix() != "README.md"
     }
     files = sorted(rel for rel in contents.keys() | saved.keys()
-                   if contents.get(rel, "").replace("\r\n", "\n") != saved.get(rel, "") or (rel in contents) != (rel in saved))
+                   if (contents.get(rel, "").replace("\r\n", "\n") != saved.get(rel, "") or (rel in contents) != (rel in saved))
+                   and not (rel not in saved and _too_long(saved_at / rel)))  # 再備份一次也放不進去
     return {"name": name, "state": "changed" if files else "same", "files": files}
 
 
@@ -827,13 +910,10 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     ws = workspace()
     out = ws / PROJECT_DIR / name
     if out.exists():
-        shutil.rmtree(out)
+        shutil.rmtree(_long(out))
     contents, skipped, external = _project_contents(project, home)
-    for stored, text in contents.items():
-        dest = out / stored
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        _write(dest, text)
-    copied = list(contents)
+    copied = [stored for stored, text in contents.items() if _save(out / stored, text)]
+    skipped += [f"{stored}：路徑太長" for stored in contents if stored not in copied]
     if not copied and not skipped and not external:
         return f"{name} 沒有 CLAUDE.md 或專案層級 skill，沒有東西要備份。"
     codebase = state.codebase_dir().resolve()
@@ -873,11 +953,11 @@ def _project_backup_locked(project: Path, push: bool) -> str:
 """,
     )
     target = f"{PROJECT_DIR}/{name}"
-    _git("add", "-A", "--", target, cwd=ws)
+    _git("add", "-A", "--", target, cwd=ws, check=True)
     ignored = _ignored(ws, target)
     skipped += [f"{f}：被 gitignore 擋掉，沒有進 git" for f in ignored]
     saved = len(copied) - len(set(ignored) & set(copied))
-    if _git("diff", "--cached", "--quiet", "--", target, cwd=ws).returncode == 0:
+    if not github.staged(ws, target):
         _mark_project_backup(name)
         result = f"{name}：沒有變更（{saved} 個檔案）。"
     else:
@@ -885,10 +965,14 @@ def _project_backup_locked(project: Path, push: bool) -> str:
         if commit.returncode != 0:
             return f"提交失敗：{commit.stderr.strip()[:300]}"
         if push:
-            pushed = _push(ws)
-            if pushed.returncode != 0:  # 沒推上去就不算備份成功；提交也拿掉，畫面才不會把它當成有備份
+            try:
+                pushed = _push(ws)
+                problem = "" if pushed.returncode == 0 else pushed.stderr.strip()[:300] or "沒有說明原因"
+            except github.GitHubError as error:  # 等太久
+                problem = str(error)
+            if problem:  # 沒推上去就不算備份成功；提交也拿掉，畫面才不會把它當成有備份
                 _git("reset", "-q", "--hard", f"origin/{_default_branch()}", cwd=ws)
-                return f"{name}：備份失敗，沒有推上 GitHub，請稍後再備份一次：{pushed.stderr.strip()[:300]}"
+                return f"{name}：備份失敗，沒有推上 GitHub，請稍後再備份一次：{problem}"
         _mark_project_backup(name)
         result = f"{name}：已備份 {saved} 個檔案" + (f"（外部 skill {len(external)} 個只記來源）" if external else "") + (
             "並推上 GitHub。" if push else "（沒有推送）。")
@@ -932,26 +1016,79 @@ def _encode(path: Path) -> str:
     return re.sub(r"[^A-Za-z0-9-]", "-", str(path))
 
 
-def restore_plan(home: Path, backup: Path) -> list[tuple[Path, Path]]:
-    manifest = json.loads((backup / "MANIFEST.json").read_text(encoding="utf-8"))
-    return [pair for entry in manifest["items"] for pair in entry_plan(entry, home, backup)]
+def restore_plan(home: Path, backup: Path) -> tuple[list[tuple[Path, Path]], list[str]]:
+    plan: list[tuple[Path, Path]] = []
+    refused: list[str] = []
+    for entry in json.loads((backup / "MANIFEST.json").read_text(encoding="utf-8"))["items"]:
+        found, wrong = entry_plan(entry, home, backup)
+        plan += found
+        refused += wrong
+    return plan, refused
 
 
-def entry_plan(entry: dict, home: Path, backup: Path) -> list[tuple[Path, Path]]:
-    """MANIFEST 的一項：備份裡的檔案 → 這台要放的位置。"""
-    if entry["key"] == "plugin-sources":
-        return []
-    if entry["key"].startswith("memory:"):
+def _place_for(entry: dict, home: Path) -> Path | None:
+    """MANIFEST 的一項在這台的位置，由項目名稱決定，跟備份時收的是同一個地方。裡面寫的 source 只給人看：
+    照著它放，改過的備份就能寫到家目錄的任何地方。備份不會有的項目是 None。"""
+    kind, _, name = entry["key"].partition(":")
+    if kind == "memory":
         rel_project = entry.get("project", "~").removeprefix("~").lstrip("/")
-        target_dir = home / ".claude" / "projects" / _encode(_project_dir(rel_project, home)) / "memory"
-    else:
-        target_dir = home / entry["source"].removeprefix("~/")
+        return home / ".claude" / "projects" / _encode(_project_dir(rel_project, home)) / "memory"
+    if kind == "skill":
+        return home / _skill_item(name).source if name and Path(name).name == name and _own_skill(name) else None
+    return next((home / item.source for item in _fixed_items() if item.key == entry["key"]), None)
+
+
+def _linked(path: Path, home: Path) -> bool:
+    """在連結的 skill 裡（例如助教阿蛇自己的，指到程式）：跟著寫過去，改到的是別的地方的檔案。"""
+    skills = home / ".claude" / "skills"
+    return any(_is_link(part) for part in (path, *path.parents) if part != skills and part.is_relative_to(skills))
+
+
+def entry_plan(entry: dict, home: Path, backup: Path) -> tuple[list[tuple[Path, Path]], list[str]]:
+    """MANIFEST 的一項：（備份裡的檔案 → 這台要放的位置），以及不能放的和原因。"""
+    if entry["key"] == "plugin-sources":
+        return [], []
+    place = _place_for(entry, home)
+    if place is None:
+        return [], [f"{entry['key']}（位置不對）"]
     src_dir = backup / entry["backup"]
-    return [(src_dir / rel, target_dir / rel) if src_dir.is_dir() else (src_dir, target_dir) for rel in entry["files"]]
+    plan, refused = [], []
+    for rel in entry["files"]:
+        src, dst = (src_dir / rel, place / rel) if src_dir.is_dir() else (src_dir, place)
+        if ".." in dst.parts or not dst.is_relative_to(place) or not src.resolve().is_relative_to(backup.resolve()):
+            refused.append(f"{entry['key']} 的 {rel}（位置不對）")
+        elif _linked(dst, home):
+            refused.append(f"{entry['key']} 的 {rel}（這台的是連結）")
+        elif _too_long(dst):  # 照放會做到一半出錯，後面的都拿不回來
+            refused.append(f"{entry['key']} 的 {rel}（路徑太長）")
+        elif src.is_file():
+            plan.append((src, dst))
+    return plan, refused
+
+
+UNWRITABLE = "檔案是唯讀的，或正被別的程式使用"
+
+
+def _put_back(target: Path, text: str, executable: bool, keep: Path) -> None:
+    """換掉這台的一個檔案，原本的先留一份在 keep；沒有就新增。中途失敗時原本的還在，權限也照原本的。
+
+    唯讀或正被別的程式開著時拋 PermissionError：呼叫的地方只少放這一個，後面的照樣放。"""
+    real = _long(target.resolve())  # 有人把設定檔做成連結，指到自己管理的資料夾：換掉內容，不要換掉連結
+    real.parent.mkdir(parents=True, exist_ok=True)
+    mode = 0o644
+    if real.exists():
+        if not os.access(real, os.W_OK):  # Mac 上換檔案不管唯讀，要自己看
+            raise PermissionError(errno.EACCES, UNWRITABLE)
+        mode = stat.S_IMODE(real.stat().st_mode)
+        keep = _long(keep)
+        keep.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(real, keep)
+    state.write_atomic(real, text)
+    real.chmod(mode | (mode & 0o444) >> 2 if executable else mode)  # 可以讀的人才可以執行
 
 
 def _show_diff(old: str, new: str) -> None:
-    """settings.json 與 hook 會決定之後每個 session 執行什麼，還原前要看得到差在哪。"""
+    """settings.json、hook 和 git 設定都能決定之後執行什麼，還原前要看得到差在哪。"""
     lines = [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), "這台現在的", "備份裡的", lineterm="", n=1)]
     for line in lines[:80]:
         print("    " + ("（這一行疑似含金鑰，不顯示）" if find_secret(line) else line))
@@ -971,16 +1108,26 @@ def restore(apply: bool, source: str | None = None) -> int:
         print(f"--from {source} 只能預覽，不能 --apply：兩台的路徑與 hook 指令不同。要用的項目請手動挑出來改好再放。")
         return 1
     try:
-        workspace()  # 剛裝好時這台還沒有備份，先從 GitHub 拿
+        with _backup_lock():
+            return _restore_locked(home, source, apply)
+    except TimeoutError:
+        print("另一個備份正在執行，請稍後再試。")
     except BackupError as error:
         print(error)
-        return 1
-    backup = output_root() / BACKUP_ROOT / source  # 有備份工作區就讀它（跟遠端同步，最新）
+    return 1
+
+
+def _restore_locked(home: Path, source: str, apply: bool) -> int:
+    workspace()  # 剛裝好時這台還沒有備份，先從 GitHub 拿
+    backup = _long(output_root() / BACKUP_ROOT / source)  # 有備份工作區就讀它（跟遠端同步，最新）
     if not (backup / "MANIFEST.json").exists():
         print(f"找不到 {BACKUP_ROOT}/{source}/MANIFEST.json，沒有可以還原的備份。")
         return 1
-    stamp = time.strftime("%Y%m%d%H%M%S")
-    for src, dst in restore_plan(home, backup):
+    stamp, left = time.strftime("%Y%m%d%H%M%S"), 0
+    plan, refused = restore_plan(home, backup)
+    for what in refused:
+        print(f"略過：{what}")
+    for src, dst in plan:
         shown = f"~/{dst.relative_to(home).as_posix()}" if dst.is_relative_to(home) else str(dst)
         saved = src.read_text(encoding="utf-8")
         text = _show_home(saved, home)
@@ -990,18 +1137,19 @@ def restore(apply: bool, source: str | None = None) -> int:
             continue
         action = "覆蓋（原檔先備份）" if dst.exists() else "新增"
         print(f"{action}：{shown}")
-        if shown == "~/.claude/settings.json" or shown.startswith("~/.claude/hooks/"):
+        if shown in ("~/.claude/settings.json", "~/.gitconfig") or shown.startswith("~/.claude/hooks/"):
             _show_diff(here or "", text)
         if apply:
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            if dst.exists():
-                shutil.copy2(dst, dst.with_name(f"{dst.name}.bak-{stamp}"))
-            dst.write_text(text, encoding="utf-8", newline="\n")
-            if _executable(src):
-                dst.chmod(0o755)
+            try:
+                _put_back(dst, text, _executable(src), dst.with_name(f"{dst.name}.bak-{stamp}"))
+            except PermissionError:
+                left += 1
+                print(f"  沒有放回去：{UNWRITABLE}")
     if not apply:
         print("\n以上只是預覽，沒有寫入任何檔案。確認後加 --apply 執行。")
-    return 0
+    if left:
+        print(f"\n有 {left} 個檔案沒有放回去，處理好再執行一次。")
+    return 1 if left else 0
 
 
 # ---- 每天中午的排程（Mac：launchd；Windows：工作排程器） ----
@@ -1076,7 +1224,7 @@ def main(argv: list[str]) -> int:
             print(vault.daily())
     elif command == "status":
         try:
-            print((state.state_dir() / "backup-last.txt").read_text(encoding="utf-8").strip())
+            print(state.read_text(_last_file()).strip() or "還沒備份過。")
         except FileNotFoundError:
             print("還沒備份過。")
     elif command == "restore":
@@ -1088,11 +1236,15 @@ def main(argv: list[str]) -> int:
             print(project_backup(target, push="--no-push" not in argv))
     elif command == "place":
         try:
-            chosen = github.connect()
+            chosen = choose_place()
         except github.GitHubError as error:
             print(error)
             return 1
         print(f"備份放在 {chosen['owner']} 的 {'、'.join(chosen['repos'])}" + ("（剛建立的私人 repo）。" if chosen["created"] else "。"))
+        if features.enabled("global_backup"):
+            print("「備份」和「全域備份」已經打開，每天中午 12:00 自動備份。要關掉的話，在 Claude Code 說「/arthur off 全域備份」或「/arthur off 備份」。")
+        else:
+            print("「備份」已經打開，要關掉的話，在 Claude Code 說「/arthur off 備份」。要每天中午自動備份全域設定，再說「/arthur on 全域備份」。")
     elif command == "manual":
         return manual(argv[1:])
     elif command == "install-schedule":

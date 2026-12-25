@@ -24,13 +24,10 @@ record AppState
 
 static class App
 {
-    /// <summary>背景裡的對話閒置這麼久（秒）就放掉，下次說話再叫醒。</summary>
-    private const double Hold = 600;
-
     public static readonly string Version = typeof(App).Assembly.GetName().Version!.ToString(3);
     private static readonly Chat chat = new(() => Now);
-    /// <summary>由這個 App 在背景開著的對話，以及從什麼時候開始沒事做。</summary>
-    private static readonly Dictionary<string, double?> held = [];
+    private static readonly Held held = new(() => Now);
+    private static Loading loading = new(null);
     private static Preferences preferences = new();
     private static List<Avatar> avatars = [];
     private static Performer performer = null!;
@@ -43,14 +40,16 @@ static class App
     public static AppState State { get; private set; } = new();
     /// <summary>這台電腦上的對話，最近用過的排前面。</summary>
     public static List<Conversation> Library { get; private set; } = [];
+    /// <summary>清單讀完過一次。在那之前找不到對話，不代表它不在了。</summary>
+    public static bool Browsed { get; private set; }
 
     private static double Now => Environment.TickCount64 / 1000.0;
 
 #if DEBUG
     /// <summary>截圖用的假資料。</summary>
-    public static void Pretend(AppState state, List<Conversation> library)
+    public static void Pretend(AppState state, List<Conversation> library, bool browsed = true)
     {
-        (State, Library) = (state, library);
+        (State, Library, Browsed) = (state, library, browsed);
         Ui.Refresh();
     }
 #endif
@@ -81,6 +80,8 @@ static class App
 
         preferences = Store.Preferences();
         chat.Restore(Store.Queue<Queued>());
+        held.Restore(Store.Held());
+        loading = new(Store.Loading());
         Stage = new(preferences);
         performer = new(Stage.Figure)
         {
@@ -120,6 +121,7 @@ static class App
         }
         finally
         {
+            Mark(l => l.End());
             timer.Stop();
             watch.Dispose();
             tray.Dispose();
@@ -129,13 +131,11 @@ static class App
     [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(uint process);
     private static void Allow(uint process) => AllowSetForegroundWindow(process);
 
-    /// <summary>要移除了：不再看著狀態資料夾，也不再寫。沒移除成就恢復。</summary>
-    public static void Quiet(bool on)
+    /// <summary>要移除了：不再看著狀態資料夾，也不再寫。</summary>
+    public static void Quiet()
     {
-        if (Store.Closed == on) return;
-        Store.Closed = on;
-        if (on) watch?.Dispose();
-        else watch = new();
+        Store.Closed = true;
+        watch?.Dispose();
     }
 
     /// <summary>在檔案總管點兩下角色檔案，就打開「建模」頁並匯入。</summary>
@@ -147,9 +147,11 @@ static class App
         Ui.Run(() => Modeling.BringIn(files));
     }
 
-    public static void Quit()
+    /// <summary>結束。念到一半和剛念完的，都要等「播完了」送出去：對方沒收到的話，會用系統的聲音把同一段從頭再念一次。正忙著載入角色時不會一直等。</summary>
+    public static async void Quit()
     {
-        performer.Stop();
+        var stopped = performer.End();
+        if (await Task.WhenAny(stopped, Task.Delay(1000)) == stopped) await Task.Delay(200); // 通道把回覆寫出去的時間
         Application.Current.Shutdown();
     }
 
@@ -173,7 +175,9 @@ static class App
     {
         State = new()
         {
-            Avatars = [.. avatars.Select(a => new AvatarItem(a.Id, a.Name, new Faces(a.Profile).AllNames()))], Avatar = preferences.Avatar, Visible = preferences.Visible, OnTop = preferences.OnTop,
+            Avatars = [.. avatars.Select(a => new AvatarItem(a.Id, a.Name, new Faces(a.Profile).AllNames()))],
+            Avatar = preferences.Avatar == loading.Stuck ? "" : preferences.Avatar, // 沒有載入的不算使用中，才有得選
+            Visible = preferences.Visible, OnTop = preferences.OnTop,
             Login = Login.Enabled, Error = error, Sessions = chat.Sessions(), Asks = chat.Asks(), Queue = [.. chat.Queue],
             Connected = File.Exists(Path.Combine(Store.Home, ".claude", "skills", "assistant-arthur-desktop", "hooks", "register.ts")), // Claude Code 靠這個連結載入外掛
         };
@@ -223,12 +227,31 @@ static class App
         }
     }
 
-    public static void SetAvatar(string id)
+    public static async void SetAvatar(string id)
     {
         if (avatars.Find(a => a.Id == id) is not { } avatar) return;
         error = null;
+        Mark(l => l.Begin(avatar.Id));
         Change(p => p with { Avatar = avatar.Id });
         performer.Load(avatar);
+        await performer.Report(); // 照順序做的：輪到它，前面的就載入完了，成功或失敗都算
+        Mark(l => l.Done(avatar.Id));
+    }
+
+    /// <summary>不是使用者選的，是 App 自己要載入：上次載入到一半就不見了的先不載入。</summary>
+    private static void Wear(string id)
+    {
+        if (id != loading.Stuck) SetAvatar(id);
+        else if (avatars.Find(a => a.Id == id) is { } avatar) Fail(Loading.Told(avatar.Name));
+    }
+
+    /// <summary>正在載入哪一個有變就存起來，載入到一半 App 不見了，下次打開才知道。</summary>
+    private static void Mark(Action<Loading> work)
+    {
+        var before = loading.Id;
+        work(loading);
+        try { if (loading.Id != before) Store.SaveLoading(loading.Id); }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { Log(problem); }
     }
 
     /// <summary>讓人物當場試做一種表情。</summary>
@@ -249,7 +272,9 @@ static class App
     public static void Reload()
     {
         var before = avatars.Find(a => a.Id == preferences.Avatar);
-        avatars = Store.List();
+        var fresh = Store.List();
+        foreach (var problem in Store.Problems(fresh, avatars)) Log(problem);
+        avatars = fresh;
         var chosen = avatars.Find(a => a.Id == preferences.Avatar) ?? avatars.FirstOrDefault();
         if (chosen is null || (before is not null && before.Id == chosen.Id && before.Stamp == chosen.Stamp))
         {
@@ -257,7 +282,7 @@ static class App
             Refresh();
             return;
         }
-        SetAvatar(chosen.Id);
+        Wear(chosen.Id);
     }
 
     /// <summary>設定檔被換成備份裡的：照著擺好，跟重新打開 App 一樣。</summary>
@@ -266,7 +291,7 @@ static class App
         preferences = Store.Preferences();
         Settle();
         Reload();
-        SetAvatar(preferences.Avatar); // 角色本來就在、只是沒在畫面上時，重新讀不會換過去
+        Wear(preferences.Avatar); // 角色本來就在、只是沒在畫面上時，重新讀不會換過去
         SetOnTop(preferences.OnTop);
         SetVisible(preferences.Visible);
         SetLogin(login);
@@ -306,8 +331,15 @@ static class App
         Flush();
     }
 
-    /// <summary>還在排隊的不送了。</summary>
+    /// <summary>還在排隊的、不確定有沒有送到的，不送了。</summary>
     public static void Cancel(long id) => With(c => c.Cancel(id));
+
+    /// <summary>不確定有沒有送到的，再送一次。</summary>
+    public static void Again(long id)
+    {
+        With(c => c.Again(id));
+        Flush();
+    }
 
     /// <summary>送不進去的再試一次。</summary>
     public static void Retry(string session)
@@ -325,59 +357,67 @@ static class App
         if (chat.Unreachable() is not { Length: > 0 } waiting) return;
         var running = Conversations.Running(Store.Home).Select(r => r.Id).ToHashSet();
         foreach (var session in waiting)
-            if (!running.Contains(session) && Library.Find(c => c.Id == session) is { } conversation) Wake(conversation);
+            if (!running.Contains(session) && Library.Find(c => c.Id == session) is { } conversation) Wake(conversation, Known(running));
     }
 
-    private static async void Wake(Conversation conversation)
+    /// <summary>現在已經有的對話：清單上的，加上正在執行、不一定在清單上的。</summary>
+    private static HashSet<string> Known(IEnumerable<string> running) => [.. running, .. Library.Select(c => c.Id)];
+
+    private static async void Wake(Conversation conversation, HashSet<string> known)
     {
         var text = With(c =>
         {
             var words = c.Take(conversation.Id);
-            if (words is not null) c.Starting(words, conversation.Title, conversation.Cwd);
+            if (words is not null) c.Starting(conversation.Id, words, conversation.Title, conversation.Cwd, known);
             return words;
         });
         if (text is null) return;
         try
         {
             await Claude.Wake(conversation, text);
+            chat.Launched(conversation.Id);
         }
         catch (Exception problem)
         {
-            With(c =>
-            {
-                c.CouldNotStart(text);
-                c.PutBack(conversation.Id, problem.Message);
-            });
+            With(c => c.CouldNotStart(conversation.Id, problem.Message));
         }
     }
 
     /// <summary>開一個新對話；送不出去就告訴使用者，並把那句話還給他。</summary>
     public static async void Start(string folder, string text)
     {
-        With(c => c.Starting(text, Claude.Name(text), folder));
+        var known = Known(Conversations.Running(Store.Home).Select(r => r.Id));
+        var session = With(c => c.Start(text, Claude.Name(text), folder, known));
         try
         {
             await Claude.Start(folder, text);
+            chat.Launched(session);
         }
         catch (Exception problem)
         {
-            With(c => c.CouldNotStart(text));
-            Stage.Note(problem.Message);
-            Talk.GiveBack(text);
+            With(c => c.CouldNotStart(session, problem.Message));
+            GiveBack(session, problem.Message);
         }
+    }
+
+    /// <summary>新對話沒有開成。輸入框放不回去的，那句話就留在排隊裡，在選分類的那一頁看得到。</summary>
+    private static void GiveBack(string session, string reason)
+    {
+        Stage.Note(reason);
+        if (chat.Queue.FirstOrDefault(q => q.Session == session) is { } first && Talk.GiveBack(first.Text)) With(c => c.Cancel(first.Id));
     }
 
     /// <summary>從 App 開始的對話真的動起來了。</summary>
     private static void Began()
     {
         if (chat.TakeStarted() is not { } started) return;
-        held[started.Id] = null;
+        Holding(h => h.Add(started.Id));
         if (Library.All(c => c.Id != started.Id))
         {
             try { Conversations.Remember(Store.Folder, new(started.Id, started.Title, started.Folder, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())); }
             catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { Log(problem); }
         }
-        Talk.Began(started.Id);
+        if (started.First is { } words) Talk.Began(started.Id, words);
         Browse();
     }
 
@@ -395,7 +435,9 @@ static class App
             while (again)
             {
                 again = false;
-                Library = await Task.Run(() => Conversations.Read(Store.Home, Store.Folder));
+                var (all, archived) = await Task.Run(() => Conversations.Read(Store.Home, Store.Folder));
+                (Library, Browsed) = (all, true);
+                With(c => c.Shelve(archived)); // 介面也在這裡更新：「跟人物對話」剛打開時，畫面也要跟著變
             }
         }
         finally
@@ -403,36 +445,38 @@ static class App
             browsing = false; // 這次讀不了，下次照樣能再讀
         }
         Flush();
-        Refresh(); // 「跟人物對話」剛打開時，畫面也要跟著變
     }
 
-    /// <summary>放掉不需要再佔著的背景對話：閒置太久，或使用者已經在 Claude 裡打開同一個。</summary>
+    /// <summary>名單有變就存起來，重開之後才記得要放手。</summary>
+    private static T Holding<T>(Func<Held, T> work)
+    {
+        var before = held.Ids;
+        var result = work(held);
+        try { if (!held.Ids.SequenceEqual(before)) Store.SaveHeld(held.Ids); }
+        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { Log(problem); }
+        return result;
+    }
+
+    private static void Holding(Action<Held> work) => Holding(h =>
+    {
+        work(h);
+        return true;
+    });
+
+    /// <summary>整理：送到一陣子的不再顯示，太久沒回報的讓使用者決定，不需要再佔著的背景對話就放手。</summary>
     private static void Tidy()
     {
         if (chat.ForgetDelivered()) Refresh();
-        Flush();
-        if (held.Count == 0) return;
-        var running = Conversations.Running(Store.Home);
-        foreach (var (id, idle) in held.ToArray())
+        foreach (var session in chat.Late())
         {
-            if (running.All(r => r.Id != id))
-            {
-                held.Remove(id); // 已經自己結束了
-            }
-            else if (chat.Status(id) is { } status && status != "idle")
-            {
-                held[id] = null;
-            }
-            else if (running.Any(r => r.Id == id && r.Desktop) || Now - (idle ?? Now) > Hold)
-            {
-                held.Remove(id);
-                Release(id);
-            }
-            else
-            {
-                held[id] = idle ?? Now;
-            }
+            With(c => c.GiveUp(session));
+            if (session.StartsWith(Queued.New)) GiveBack(session, "新對話等了一陣子還沒有開始，不確定剛才那句話有沒有送到。要不要再送一次，由你決定。");
+            else Holding(h => h.Add(session)); // 沒認出來，但背景那一個可能真的開了，一樣要記得放手
         }
+        Flush();
+        if (held.Ids.Length == 0) return;
+        var running = Conversations.Running(Store.Home);
+        foreach (var id in Holding(h => h.Done(running, chat.Working))) Release(id);
 
         static async void Release(string id)
         {
@@ -445,14 +489,14 @@ static class App
     public static async void Reveal(string id)
     {
         if (Library.Find(c => c.Id == id) is not { } conversation) return;
-        if (held.ContainsKey(id) && chat.Status(id) is { } status && status != "idle")
+        if (held.Has(id) && chat.Working(id))
         {
             Stage.Note("Claude 還在忙，等它說完再打開。");
             return;
         }
         try
         {
-            if (held.Remove(id)) await Claude.Release(id); // 先放手，再交給 Claude
+            if (Holding(h => h.Remove(id, Conversations.Running(Store.Home)))) await Claude.Release(id); // 先放手，再交給 Claude
             await Claude.Reveal(conversation);
         }
         catch (Exception problem)

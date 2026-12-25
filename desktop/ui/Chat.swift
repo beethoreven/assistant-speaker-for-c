@@ -25,6 +25,11 @@ struct Category: Identifiable, Hashable {
     let folder: String?
 }
 
+extension QueueItem {
+    /// 沒有送到的原因。
+    var reason: String { problem.isEmpty && state == "unsure" ? "不確定有沒有送到" : problem }
+}
+
 @MainActor @Observable final class Talk {
     enum Target: Equatable {
         case new(folder: String)
@@ -42,10 +47,18 @@ struct Category: Identifiable, Hashable {
     var text = ""
     var note = ""
     var focus = 0
-    var place = Place.categories { didSet { note = "" } }
-    var library: [Conversation] = []
+    var place = Place.categories {
+        didSet {
+            note = ""
+            sent = nil
+        }
+    }
+    var library: [Conversation] = [] { didSet { browsed = true } }
+    /// 清單讀完過一次。在那之前找不到對話，不代表它不在了。
+    private var browsed = false
     /// Claude Code 已經信任的資料夾；新對話只能開在這些地方。
     private(set) var trusted: Set<String> = []
+    /// 剛才開新對話送出的那句話。離開那個畫面就清掉：之後才開始或沒開成，都不能動到使用者現在的畫面。
     private var sent: String?
 
     /// 每次打開都重新讀，清單永遠是最新的。
@@ -79,6 +92,15 @@ struct Category: Identifiable, Hashable {
     func status(_ id: String) -> String {
         if let session = App.shared.state.sessions.first(where: { $0.id == id }) { return session.status }
         return conversation(id)?.live == true ? "elsewhere" : "asleep"
+    }
+
+    /// 沒有地方送的話：對話封存或刪掉了，或新對話沒有開成。清單還沒讀完之前不判斷。
+    var stranded: [QueueItem] {
+        guard browsed else { return [] }
+        let state = App.shared.state
+        return state.queue.filter { item in
+            (item.state == "waiting" || item.state == "unsure") && conversation(item.session) == nil && !state.sessions.contains { $0.id == item.session }
+        }
     }
 
     private func readFolders() {
@@ -123,19 +145,24 @@ struct Category: Identifiable, Hashable {
         note = message
     }
 
-    /// 剛才送出的那句話真的開始了：之後就對著這個對話說。
+    /// 新對話開始了。是剛才送出的那一個，之後就對著它說。
     func began(_ id: String) {
-        guard sent != nil, case .compose(let target, let category) = place else { return }
-        sent = nil
-        if case .new = target {
-            place = .compose(.existing(id), from: category)
-            note = "新對話開始了，\(how)"
-        }
+        guard case .compose(let target, let category) = place, case .new = target,
+              App.shared.state.queue.contains(where: { $0.session == id && $0.text == sent }) else { return }
+        place = .compose(.existing(id), from: category)
+        note = "新對話開始了，\(how)"
     }
 
+    /// 沒送出去的話，還給使用者。已經離開那個畫面，或正在打別的，就不放回去，留在排隊裡。
     func giveBack(_ words: String) {
-        sent = nil
-        if text.isEmpty { text = words }
+        if sent == words, text.isEmpty,
+           let item = App.shared.state.queue.first(where: { $0.text == words && $0.session.hasPrefix("new-") && $0.state != "sending" }) {
+            text = words
+            App.shared.send("cancel", ["id": item.id])
+        } else {
+            note += "\n那句話留在選分類的那一頁。"
+        }
+        if sent == words { sent = nil }
     }
 }
 
@@ -227,6 +254,7 @@ private struct Height: PreferenceKey {
 
 /// 清單最多這麼高，超過就捲動；少的時候框跟著變矮。
 private struct Scrolling<Content: View>: View {
+    var limit: CGFloat = 330
     @ViewBuilder let content: () -> Content
     @State private var height: CGFloat = 60
 
@@ -235,7 +263,7 @@ private struct Scrolling<Content: View>: View {
             VStack(spacing: 1, content: content)
                 .background(GeometryReader { area in Color.clear.preference(key: Height.self, value: area.size.height) })
         }
-        .frame(height: min(height, 330))
+        .frame(height: min(height, limit))
         .onPreferenceChange(Height.self) { new in MainActor.assumeIsolated { height = new } }
     }
 }
@@ -257,6 +285,8 @@ private struct CategoryList: View {
                     }
                 }
             }
+            let stranded = talk.stranded
+            if !stranded.isEmpty { Stranded(talk: talk, items: stranded) }
         }
     }
 
@@ -266,6 +296,42 @@ private struct CategoryList: View {
         return ["waiting", "busy"].first(where: all.contains)
     }
 }
+
+/// 沒有地方送的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。
+private struct Stranded: View {
+    let talk: Talk
+    let items: [QueueItem]
+
+    var body: some View {
+        Divider()
+        VStack(alignment: .leading, spacing: 1) {
+            Text("沒有地方送的話").font(.callout)
+            Text("對話封存或刪掉了，或新對話沒有開成。").font(.caption).foregroundStyle(.secondary)
+        }
+        Scrolling(limit: 150) {
+            ForEach(items) { item in
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(line(item.text)).lineLimit(1)
+                        if !item.reason.isEmpty { Text(item.reason).font(.caption2).foregroundStyle(.orange).lineLimit(1) }
+                    }
+                    .help(item.reason.isEmpty ? item.text : "\(item.text)\n\n\(item.reason)")
+                    Spacer(minLength: 4)
+                    Button("複製") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(item.text, forType: .string)
+                        talk.note = "已複製，貼到要說的對話裡。"
+                    }
+                    Button("不送了") { App.shared.send("cancel", ["id": item.id]) }
+                }
+                .font(.caption).buttonStyle(.link)
+            }
+        }
+    }
+}
+
+/// 換行都變成空白，在清單裡只佔一行。
+private func line(_ text: String) -> String { text.split(whereSeparator: \.isNewline).joined(separator: " ") }
 
 // MARK: - 第二步：開新對話或既有的對話
 
@@ -302,10 +368,12 @@ private struct ConversationList: View {
     }
 }
 
-/// 這個對話還有幾句在排隊。
+/// 這個對話還有幾句在排隊，幾句要使用者決定。
 @MainActor private func waiting(_ session: String) -> String {
-    let count = App.shared.state.queue.filter { $0.session == session && $0.state != "delivered" }.count
-    return count == 0 ? "" : "\(count) 句排隊中"
+    let items = App.shared.state.queue.filter { $0.session == session && $0.state != "delivered" }
+    let unsure = items.filter { $0.state == "unsure" }.count
+    let parts = [items.count > unsure ? "\(items.count - unsure) 句排隊中" : "", unsure > 0 ? "\(unsure) 句等你決定" : ""]
+    return parts.filter { !$0.isEmpty }.joined(separator: "　")
 }
 
 /// 送出去的每一句到哪裡了。還沒送到的一定留著，連 App 重開都在。
@@ -315,9 +383,11 @@ private struct QueueList: View {
 
     var body: some View {
         let items = app.state.queue.filter { $0.session == session }
+        // 等使用者決定的一定要看得到
+        let shown = items.enumerated().filter { $0.offset >= items.count - 6 || $0.element.state == "unsure" }.map { $0.element }
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 5) {
-                ForEach(items.suffix(6)) { item in
+                ForEach(shown) { item in
                     HStack(spacing: 7) {
                         Image(systemName: icon(item)).foregroundStyle(color(item)).frame(width: 14)
                         Text(short(item.text)).lineLimit(1)
@@ -329,9 +399,18 @@ private struct QueueList: View {
                         }
                     }
                     .font(.caption).help(item.text)
+                    if item.state == "unsure" {
+                        HStack(alignment: .firstTextBaseline, spacing: 10) {
+                            Text(item.problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
+                            Button("再送一次") { app.send("again", ["id": item.id]) }
+                            Button("不送了") { app.send("cancel", ["id": item.id]) }
+                        }
+                        .font(.caption).buttonStyle(.link)
+                    }
                 }
-                if items.count > 6 { Text("前面還有 \(items.count - 6) 句").font(.caption2).foregroundStyle(.secondary) }
-                if let problem = items.first(where: { !$0.problem.isEmpty })?.problem {
+                if items.count > shown.count { Text("前面還有 \(items.count - shown.count) 句").font(.caption2).foregroundStyle(.secondary) }
+                if let problem = items.first(where: { $0.state == "waiting" && !$0.problem.isEmpty })?.problem {
                     HStack(alignment: .firstTextBaseline) {
                         Text(problem).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                         Button("再試一次") { app.send("retry", ["session": session]) }.buttonStyle(.link)
@@ -345,14 +424,15 @@ private struct QueueList: View {
     }
 
     private func short(_ text: String) -> String {
-        let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
-        return line.count > 10 ? line.prefix(10) + "……" : line
+        let text = line(text)
+        return text.count > 10 ? text.prefix(10) + "……" : text
     }
 
     private func label(_ item: QueueItem) -> String {
         switch item.state {
         case "delivered": "已送達"
         case "sending": "正在送"
+        case "unsure" where item.problem.isEmpty: "不確定有沒有送到"
         default: item.problem.isEmpty ? "排隊中" : "還沒送到"
         }
     }
@@ -361,6 +441,7 @@ private struct QueueList: View {
         switch item.state {
         case "delivered": "checkmark.circle.fill"
         case "sending": "paperplane.fill"
+        case "unsure" where item.problem.isEmpty: "questionmark.circle.fill"
         default: item.problem.isEmpty ? "clock" : "exclamationmark.triangle.fill"
         }
     }
@@ -369,6 +450,7 @@ private struct QueueList: View {
         switch item.state {
         case "delivered": .green
         case "sending": .blue
+        case "unsure": .orange
         default: item.problem.isEmpty ? .secondary : .orange
         }
     }

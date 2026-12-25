@@ -137,7 +137,7 @@ def resolve(name: str) -> str | None:
 
 def _read(filename: str) -> dict:
     try:
-        data = json.loads((state.state_dir() / filename).read_text(encoding="utf-8"))
+        data = json.loads(state.read_text(state.state_dir() / filename))
         return data if isinstance(data, dict) else {}
     except (FileNotFoundError, ValueError):
         return {}
@@ -174,10 +174,15 @@ def blocked(key: str) -> str:
     """現在為什麼不能打開；可以開就是空字串。"""
     if parent := locked_by(key):
         return f"要先打開「{parent.name}」。"
-    if key == "backup":
-        from assistant_arthur import backup
+    return _missing(key)
 
-        return "" if backup.origin() else backup.NO_PLACE
+
+def _missing(key: str) -> str:
+    """不管上一層，這個功能自己還缺什麼；不缺就是空字串。"""
+    if key in ("backup", "global_backup", "records_backup"):
+        from assistant_arthur import backup, github
+
+        return "" if github.place() else backup.NO_PLACE
     return ""
 
 
@@ -208,12 +213,20 @@ def set_enabled(key: str, on: bool) -> None:
         _apply_skills()
 
 
-def set_all(on: bool) -> None:
+def set_all(on: bool) -> dict[str, str]:
+    """全部打開或關掉。還不能開的，連同它底下的，維持原本的設定；回傳這些的 key 和原因。"""
+    skipped: dict[str, str] = {}
+    for f in FEATURES if on else ():  # 上一層都排在前面
+        if f.parent in skipped:
+            skipped[f.key] = f"要先打開「{BY_KEY[f.parent].name}」。"
+        elif reason := _missing(f.key):
+            skipped[f.key] = reason
     with _lock(5):
-        _write("features.json", {f.key: on for f in FEATURES})
+        _write("features.json", {**_read("features.json"), **{f.key: on for f in FEATURES if f.key not in skipped}})
     _apply("avatar", on)
     _apply("avatar_chat", on)
     _apply_skills()
+    return skipped
 
 
 def _apply(key: str, on: bool) -> None:
@@ -224,7 +237,7 @@ def _apply(key: str, on: bool) -> None:
         result = avatar.apply(on) if key == "avatar" else avatar.apply_chat(on)
         if "失敗" in result or "還沒安裝" in result:
             state.log_error("avatar", RuntimeError(result))
-    except OSError as error:
+    except (OSError, ValueError) as error:  # ValueError：Claude Code 的設定檔看不懂，沒有改
         state.log_error("avatar", error)
 
 

@@ -27,9 +27,9 @@ sealed class Tray : IDisposable
     {
         if (menu is not null) menu.IsOpen = false;
         menu = new() { Style = (Style)Kit.Styles["Menu"], Placement = PlacementMode.MousePoint };
-        void Add(string name, Action? act, bool? on = null)
+        void Add(string name, Action? act)
         {
-            var item = new MenuItem { Header = name, Style = (Style)Kit.Styles["MenuRow"], IsEnabled = act is not null, IsCheckable = on is not null, IsChecked = on == true };
+            var item = new MenuItem { Header = name, Style = (Style)Kit.Styles["MenuRow"], IsEnabled = act is not null };
             item.Click += (_, _) => act?.Invoke();
             menu.Items.Add(item);
         }
@@ -41,19 +41,33 @@ sealed class Tray : IDisposable
             Add(error, null);
             Line();
         }
-        Add("永遠在最上面", () => App.SetOnTop(!state.OnTop), state.OnTop);
-        Add("顯示人物", () => App.SetVisible(!state.Visible), state.Visible);
+        menu.Items.Add(Check("永遠在最上面", state.OnTop, App.SetOnTop));
+        menu.Items.Add(Check("顯示人物", state.Visible, App.SetVisible));
         Line();
         if (state.Avatars.Length == 0) Add("還沒有角色", null);
-        foreach (var avatar in state.Avatars) Add(avatar.Name, () => App.SetAvatar(avatar.Id), avatar.Id == state.Avatar);
+        foreach (var avatar in state.Avatars)
+            menu.Items.Add(Check(avatar.Name, avatar.Id == state.Avatar, _ =>
+            {
+                menu.IsOpen = false; // 只能選一個：開著的話，勾會停在兩個角色上，或一個都沒有
+                App.SetAvatar(avatar.Id);
+            }));
         Line();
         Add("打開控制台", () => Dashboard.Open());
-        Add("登入時自動打開", () => App.SetLogin(!state.Login), state.Login);
+        menu.Items.Add(Check("登入時自動打開", state.Login, App.SetLogin));
         Line();
         Add("結束", App.Quit);
         menu.IsOpen = true;
         // 選單要是使用中的視窗，點別的地方才會自己關掉
         if (PresentationSource.FromVisual(menu) is HwndSource source) SetForegroundWindow(source.Handle);
+    }
+
+    /// <summary>可以打勾的一列。看的是勾有沒有變，不是有沒有點：螢幕報讀程式的「切換」只改勾，不算點。</summary>
+    internal static MenuItem Check(string name, bool on, Action<bool> act)
+    {
+        var item = new MenuItem { Header = name, Style = (Style)Kit.Styles["MenuRow"], IsCheckable = true, IsChecked = on };
+        item.Checked += (_, _) => act(true);
+        item.Unchecked += (_, _) => act(false);
+        return item;
     }
 
     public void Dispose()

@@ -1,7 +1,7 @@
 """Claude Code 的全域 Stop hook：Claude 每次回完話時執行。
 
 1. 語言檢查：回覆主要是英文或簡體時，退回去請 Claude 用繁體中文重寫（最多一次）。
-2. 交接紀錄：每次回完話覆寫這個 session 的精簡交接檔（見 assistant_arthur/handoff.py）。
+2. 交接紀錄：每次回完話覆寫這個 session 的精簡交接檔，和今天的那一份（見 assistant_arthur/handoff.py）。
 3. 桌面人物：告訴它 Claude 做完了，或需要使用者處理（不花額度）。
 4. 朗讀：這個 session 開了朗讀（/speak）就在背景念出回覆裡的三個固定區段。
    在人物旁邊問的，不管有沒有 /speak 都由人物說出來；朗讀的總開關關著時，只用字幕顯示。
@@ -42,8 +42,9 @@ def main() -> None:
     if session_id and transcript_path:
         state.remember_transcript(session_id, transcript_path)
 
-    # 已經是被退回後的重寫，就不再檢查，避免無限循環。
-    if not data.get("stop_hook_active") and features.enabled("langcheck"):
+    # 已經是被退回後的重寫，就不再檢查，避免無限循環。沒有人在看的自動執行（claude -p）也不檢查：輸出是給腳本讀的。
+    watched = os.environ.get("CLAUDE_CODE_SESSION_ATTENDED") != "0"
+    if watched and not data.get("stop_hook_active") and features.enabled("langcheck"):
         features.mark_run("langcheck")
         reason = None
         try:

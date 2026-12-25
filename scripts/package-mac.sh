@@ -3,6 +3,7 @@
 # 裡面只有一個 App，背景程式、Python、套件和 uv 都放在 App 的 Contents/Resources/backend，不用另外安裝，也不用 clone repo。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+. scripts/fetch.sh
 ROOT=$PWD
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)
 ARCH=$(uname -m)
@@ -30,16 +31,19 @@ cp -R "$(cd "$(dirname "$(realpath "$PYTHON")")/.." && pwd)" "$BACKEND/.venv"
 VENV="$BACKEND/.venv"
 [ -x "$VENV/bin/python" ]
 rm -f "$VENV"/lib/python3.*/EXTERNALLY-MANAGED
-uv export -q --frozen --no-dev --no-hashes > "$WORK/requirements.txt"
-uv pip install -q --python "$VENV/bin/python" --link-mode copy --only-binary :all: -r "$WORK/requirements.txt"
+uv export -q --frozen --no-dev > "$WORK/requirements.txt"
+uv pip install -q --require-hashes --python "$VENV/bin/python" --link-mode copy --only-binary :all: -r "$WORK/requirements.txt"
 # uv 用 PyPI 上的官方版本：Homebrew 可能在這台編譯，會帶著家目錄路徑
-uv pip install -q --python "$VENV/bin/python" --target "$WORK/uv" --only-binary :all: "uv==$(uv --version | cut -d' ' -f2)"
+uv pip install -q --require-hashes --python "$VENV/bin/python" --target "$WORK/uv" --only-binary :all: -r scripts/uv_requirements.txt
 cp "$WORK/uv/bin/uv" "$VENV/bin/uv"
 # GitHub 的登入工具，備份用。授權條款要一起附上
-GH=$(realpath "$(command -v gh)")
-cp "$GH" "$VENV/bin/gh"
-chmod u+w "$VENV/bin/gh"
-cp "$(dirname "$GH")/../LICENSE" "$VENV/bin/gh.LICENSE"
+fetch_gh "macOS_${ARCH/x86_64/amd64}"
+PROGRAM=$(find "$FETCHED" -type f -path '*/bin/gh')
+TERMS="$(dirname "$PROGRAM")/../LICENSE"
+[ -f "$PROGRAM" ] && [ -f "$TERMS" ] || { echo "下載的 gh 裡找不到執行檔或授權條款" >&2; exit 1; }
+cp "$PROGRAM" "$VENV/bin/gh"
+cp "$TERMS" "$VENV/bin/gh.LICENSE"
+"$VENV/bin/gh" --version > /dev/null
 # 不讀使用者自己用 pip install --user 裝的套件：版本對不上時背景服務會起不來
 cat > "$(echo "$VENV"/lib/python3.*/site-packages)/sitecustomize.py" <<'PY'
 import site
@@ -65,7 +69,7 @@ done
 # 先編譯好，執行時就不會再寫檔案進 App：App 的內容一變，簽章就對不上
 "$VENV/bin/python" -m compileall -q -j 0 --invalidation-mode unchecked-hash "$BACKEND"
 "$VENV/bin/python" -P -c "import sys; sys.path.insert(0, '$BACKEND')
-import anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup"
+import compression.zstd, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup"
 
 "$VENV/bin/python" -P scripts/licenses.py "$VENV" "$WORK/uv" "$APP" "$BUNDLE/Contents/Resources/licenses.txt"
 

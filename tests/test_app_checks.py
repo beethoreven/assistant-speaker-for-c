@@ -4,10 +4,11 @@ import io
 import json
 import subprocess
 import time
+from pathlib import Path
 
 import pytest
 
-from assistant_arthur import app_setup, claude_code, dashboard, state, updates
+from assistant_arthur import app_setup, claude_code, dashboard, features, install, speech, state, updates, winsched
 
 
 @pytest.fixture
@@ -82,6 +83,14 @@ def release(mac, monkeypatch):
             raise box["answer"]
         return io.BytesIO(json.dumps(box["answer"]).encode())
 
+    class Later:
+        def __init__(self, seconds, what, args):
+            box["later"] = lambda: what(*args)
+
+        def start(self):
+            pass
+
+    monkeypatch.setattr(updates.threading, "Timer", Later)
     monkeypatch.setattr(updates.urllib.request, "urlopen", urlopen)
     monkeypatch.setattr(state, "packaged", lambda: {"version": "0.1.10", "build": "b"})
     return box
@@ -97,6 +106,20 @@ def test_a_newer_release_is_shown_and_asked_once_a_day(release, monkeypatch):
     release["answer"] = OSError("沒有網路")
     updates.check()
     assert release["asked"] == 2 and updates.newer()["version"] == "0.2.0"  # 這次查不到，上次的還在
+
+
+@pytest.mark.parametrize("trouble", [OSError("沒有網路"), updates.http.client.IncompleteRead(b"")])
+def test_no_answer_does_not_count_as_checked(release, trouble):
+    answer, release["answer"] = release["answer"], trouble
+    updates.check()
+    again = release.pop("later")  # 剛開機網路還沒好：過幾分鐘單獨再試一次
+    again()
+    assert release["asked"] == 2 and "later" not in release and updates.newer() is None  # 只多試一次，不會一直問
+    release["answer"] = answer
+    updates.check()  # 背景工作的下一輪，還不到一天
+    assert release["asked"] == 3 and updates.newer()["version"] == "0.2.0"
+    updates.check()
+    assert release["asked"] == 3
 
 
 @pytest.mark.parametrize("answer", [
@@ -117,3 +140,61 @@ def test_running_from_the_repo_never_asks(release, monkeypatch):
     monkeypatch.setattr(state, "packaged", lambda: None)
     updates.check()
     assert release["asked"] == 0 and updates.newer() is None
+
+
+@pytest.mark.parametrize("read, expected", [
+    (lambda: features.switched_on("langcheck"), False),
+    (lambda: features.last_run("handoff"), 5),
+    (lambda: updates._read()["version"], "9"),
+    (install.in_use, True),
+    (app_setup._in_use, str(state.REPO)),
+    (state.codebase_dir, Path(__file__).parent),
+    (state.speech_rate, "+15%"),
+    (state.pause_ms, 300),
+])
+def test_a_file_being_replaced_is_read_again(mac, monkeypatch, read, expected):
+    """Windows 上，別的程式正在換掉這個檔案的那一瞬間，讀它會 PermissionError。"""
+    monkeypatch.delenv("ASSISTANT_ARTHUR_CODEBASE", raising=False)
+    for name, text in {"features.json": '{"langcheck": false}', "runs.json": '{"handoff": 5}', updates.FILE: '{"version": "9"}',
+                       "installed.json": json.dumps({"program": str(state.REPO)}), "codebase.txt": f"{Path(__file__).parent}\n", "rate": "+15%", "pause": "300"}.items():
+        (state.state_dir() / name).write_text(text, encoding="utf-8")
+    real, busy = Path.read_text, [PermissionError(), PermissionError()]
+
+    def read_text(self, *args, **kwargs):
+        if busy:
+            raise busy.pop()
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert read() == expected and not busy
+
+
+def test_the_error_log_never_holds_the_text_that_could_not_be_read(mac):
+    secret = "".join(["不能", "外流"])
+    for wrong in (lambda: secret.encode("ascii"), lambda: secret.encode("utf-16").decode("utf-8")):
+        with pytest.raises(UnicodeError) as error:
+            wrong()
+        state.log_error("test", error.value)
+    state.log_error("test", ValueError("一般的錯誤"))
+    log = (state.state_dir() / "error.log").read_text(encoding="utf-8")
+    assert "UnicodeEncodeError: " in log and "UnicodeDecodeError: " in log and "ValueError('一般的錯誤')" in log
+    assert secret not in log and repr(secret.encode("utf-16")) not in log
+
+
+@pytest.mark.skipif(not state.IS_WINDOWS, reason="Mac 沒有這些程式")
+def test_windows_tools_are_never_looked_up_in_the_current_folder(mac, monkeypatch):
+    used = [winsched.POWERSHELL[0]]
+
+    def run(args, **kwargs):
+        used.append(args[0])
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(state, "run_hidden", run)
+    state.notify("標題", "內容")
+    speech._builtin("一句話")
+    monkeypatch.setattr(state, "pid_alive", lambda pid: False)
+    speech._kill(1)
+    with pytest.raises(subprocess.TimeoutExpired):
+        state.run_limited([str(state.venv_python()), "-c", "import time; time.sleep(1)"], timeout=0.1)
+    assert [Path(program).name for program in used] == ["powershell.exe", "powershell.exe", "powershell.exe", "taskkill.exe", "taskkill.exe"]
+    assert all(Path(program).is_absolute() and Path(program).is_file() for program in used)

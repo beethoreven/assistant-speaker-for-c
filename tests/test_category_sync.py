@@ -1,6 +1,7 @@
 """skill 分類在兩台電腦之間同步。遠端是暫存資料夾裡的 bare repo。"""
 
 import json
+import os
 import subprocess
 import time
 
@@ -205,6 +206,142 @@ def test_a_failed_push_is_tried_again_without_losing_either_side(at, monkeypatch
     assert skills.category_of("beta") == ("工作", "檢查") and skills.category_of("gamma") == ("其他", "外面的") and category_sync.status()["apart"] == []
 
 
+def stuck(seconds):
+    """git 寫到一半當機留下的鎖定檔。"""
+    path = vault.folder() / ".git" / "index.lock"
+    path.touch()
+    os.utime(path, (time.time() - seconds,) * 2)
+    return path
+
+
+def on_github(tmp_path):
+    return json.loads(git("--git-dir", tmp_path / "characters.git", "show", "main:shared/skill-categories.json"))
+
+
+def test_a_git_failure_is_reported_and_the_change_is_sent_next_time(at, tmp_path, monkeypatch):
+    skills.place("beta", ("工作", "檢查"))
+    lock = stuck(seconds=60)
+    with pytest.raises(BackupError, match="自動清掉"):
+        category_sync.sync()
+    lock.unlink()
+    real, failed = state.run_limited, []
+
+    def run(args, timeout, env=None):  # add 失敗一次
+        if "add" in args and not failed:
+            failed.append(1)
+            return subprocess.CompletedProcess(args, 128, "", "fatal")
+        return real(args, timeout, env)
+
+    monkeypatch.setattr(state, "run_limited", run)
+    with pytest.raises(BackupError):
+        category_sync.sync()
+    category_sync.sync()
+    assert on_github(tmp_path)["工作"]["檢查"] == ["gamma", "beta"] and skills.category_of("beta") == ("工作", "檢查") and news() is None
+
+
+def test_what_was_recorded_while_git_was_stuck_is_not_trusted(at):
+    skills.place("beta", ("工作", "檢查"))
+    path = state.state_dir() / category_sync.FILE
+    data = json.loads(path.read_text(encoding="utf-8"))  # 以前的版本：其實沒推上去，卻記成兩邊一致
+    path.write_text(json.dumps({**data, "data": skills.categories()}), encoding="utf-8")
+    lock = stuck(seconds=3600)
+    category_sync.sync()
+    assert not lock.exists() and skills.category_of("beta") == ("工作", "檢查") and news() is None
+    assert category_sync.status()["apart"] == [{"skill": "beta", "here": "檢查", "there": "寫程式"}]
+
+
+@pytest.mark.parametrize("skill, where, shown", [("speak", ("助教阿蛇", "控制與說話"), "控制與說話"), ("beta", None, "未分類")])
+def test_a_doubtful_record_never_undoes_a_change(at, skill, where, shown):
+    skills.place(skill, ("我的", "常用"))
+    category_sync.sync()
+    skills.place(skill, where)  # 放回預設的位置，或改成未分類
+    stuck(seconds=3600)
+    category_sync.sync()
+    assert skills.category_of(skill) == (where or ("未分類", "")) and news() is None
+    assert category_sync.status()["apart"] == [{"skill": skill, "here": shown, "there": "常用"}]
+    category_sync.choose(skill, "here")
+    category_sync.sync()
+    assert skills.category_of(skill) == (where or ("未分類", "")) and category_sync.status()["apart"] == []
+
+
+@pytest.mark.parametrize("change", ["換一個 skill", "整理分類"])
+def test_a_new_computer_only_sends_what_the_user_changed(at, tmp_path, change):
+    moved = {"我的": {"工具": [name for names in skills.DEFAULT_CATEGORIES["助教阿蛇"].values() for name in names]}, **START}
+    skills.write_categories(moved)
+    category_sync.sync()
+    at("windows")  # 還沒同步過，畫面上是預設的分類
+    if change == "換一個 skill":
+        skills.place("epsilon", ("新的", "剛裝的"))
+    else:
+        skills.save_categories([*skills.editable_categories(), {"name": "新的", "subs": [{"name": "剛裝的", "skills": []}]}])
+    category_sync.sync()
+    after = {**moved, "新的": {"剛裝的": ["epsilon"] if change == "換一個 skill" else []}}
+    assert category_sync.status()["apart"] == [] and skills.categories() == after and on_github(tmp_path) == after
+    at("mac")
+    category_sync.sync()
+    assert skills.categories() == after
+
+
+def test_a_new_computer_keeps_built_in_skills_the_user_moved(at):
+    skills.write_categories({**START, **skills.DEFAULT_CATEGORIES})
+    category_sync.sync()
+    at("windows")
+    skills.place("speak", ("我的", "常用"))
+    category_sync.sync()
+    assert skills.category_of("speak") == ("我的", "常用") and category_sync.status()["apart"] == []
+
+
+def test_two_open_questions_do_not_keep_sending_the_order_back_and_forth(at, tmp_path):
+    at("windows")
+    category_sync.sync()
+    skills.place("alpha", ("其他", "外面的"))
+    category_sync.sync()
+    at("mac")
+    skills.place("alpha", ("工作", "檢查"))
+    category_sync.sync()
+    skills.place("beta", ("其他", "外面的"))
+    category_sync.sync()
+    at("windows")
+    skills.place("beta", ("工作", "檢查"))
+    commits = lambda: git("--git-dir", tmp_path / "characters.git", "rev-list", "--count", "main")
+    category_sync.sync()
+    before = commits()
+    for computer in ("mac", "windows") * 2:
+        at(computer)
+        category_sync.sync()
+        assert len(category_sync.status()["apart"]) == 1
+    assert commits() == before
+
+
+def test_a_choice_that_could_not_be_saved_can_be_made_again(at, monkeypatch):
+    at("windows")
+    category_sync.sync()
+    skills.place("beta", ("其他", "外面的"))
+    category_sync.sync()
+    at("mac")
+    skills.place("beta", ("工作", "檢查"))
+    category_sync.sync()
+
+    def locked(data):
+        raise PermissionError(13, "Access is denied")
+
+    with monkeypatch.context() as patch, pytest.raises(PermissionError):
+        patch.setattr(skills, "write_categories", locked)
+        category_sync.choose("beta", "there")
+    category_sync.sync()
+    assert [item["skill"] for item in category_sync.status()["apart"]] == ["beta"]
+    category_sync.choose("beta", "there")
+    category_sync.sync()
+    assert skills.category_of("beta") == ("其他", "外面的")
+
+
+def test_waiting_for_a_backup_is_explained_without_file_names(at, monkeypatch):
+    monkeypatch.setattr(vault, "LOCK_WAIT", 0)
+    with vault._lock(), pytest.raises(BackupError, match="正在備份或還原") as told:
+        category_sync.sync()
+    assert "lock" not in str(told.value)
+
+
 def test_arranging_does_not_undo_what_arrived_meanwhile(at):
     before = skills.editable_categories()
     skills.place("beta", ("工作", "檢查"))  # 開著整理視窗時，另一台的修改同步進來
@@ -242,6 +379,16 @@ def test_the_page_never_waits_and_changes_made_meanwhile_are_not_missed(tmp_path
     assert len(ran) == 2 and category_sync.status()["problem"] == "連不上 GitHub"
     category_sync.start(every=60)
     assert len(ran) == 2  # 剛試過
+    category_sync._job["tried"] -= category_sync.RETRY + 1  # 失敗的不用等滿 60 秒
+    category_sync.start(every=60)
+    for _ in range(100):
+        if not category_sync.status()["running"]:
+            break
+        time.sleep(.02)
+    assert len(ran) == 3 and category_sync.status()["problem"] == ""
+    category_sync._job["tried"] -= category_sync.RETRY + 1
+    category_sync.start(every=60)
+    assert len(ran) == 3  # 成功的還是 60 秒
     features.set_enabled("backup", False)
     assert category_sync.status()["on"] is False
 

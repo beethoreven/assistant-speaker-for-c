@@ -3,7 +3,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from assistant_arthur import azure_tts, speech, voices
+from assistant_arthur import azure_tts, speech, state, voices
 
 
 def test_split_chunks_keeps_all_text_and_starts_short():
@@ -12,6 +12,30 @@ def test_split_chunks_keeps_all_text_and_starts_short():
     assert "".join(chunks) == text.replace("\n", "")
     assert len(chunks[0]) <= 80
     assert all(len(c) <= 220 for c in chunks)
+
+
+def test_split_chunks_separates_list_items_without_punctuation():
+    assert azure_tts.split_chunks("修好登入頁\n新增 build\ntest 全部通過\n1. 打開設定頁\n2. 按「更新」\n3. 回來") == [
+        "修好登入頁。新增 build。test 全部通過。1. 打開設定頁。2. 按「更新」。3. 回來"]
+    assert azure_tts.split_chunks("改好了：\n第一項，\n（略過。）\nAll done.\nIs it ok? Yes") == ["改好了：第一項，（略過。）All done. Is it ok? Yes"]
+
+
+def test_config_text_with_bom_or_wrong_encoding():
+    text = "AZURE_SPEECH_KEY=fakekey1234\nAZURE_SPEECH_REGION=japaneast\n"
+    assert azure_tts._parse(("\ufeff" + text).encode()) == {"AZURE_SPEECH_KEY": "fakekey1234", "AZURE_SPEECH_REGION": "japaneast"}
+    assert azure_tts._parse(text.encode("utf-16")) is None  # 不拋例外：解碼的例外會帶著檔案內容
+
+
+@pytest.mark.parametrize("bad", ["\u200b", "\ufffd", "\x7f"])
+def test_key_with_stray_characters_never_reaches_the_error_log(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setattr(azure_tts.urllib.request, "urlopen", lambda *a, **k: pytest.fail("不能送出去"))
+    config = {"AZURE_SPEECH_KEY": "fakekey1234" + bad, "AZURE_SPEECH_REGION": "japaneast"}
+    for call in (lambda: azure_tts.synthesize("你好", config, "zh-TW-HsiaoYuNeural"), lambda: azure_tts.list_voices(config)):
+        with pytest.raises(RuntimeError, match="重新貼一次") as caught:
+            call()
+        state.log_error("test", caught.value)
+    assert "fake" not in (state.state_dir() / "error.log").read_text(encoding="utf-8")
 
 
 def test_load_config_requires_both_fields(tmp_path, monkeypatch):

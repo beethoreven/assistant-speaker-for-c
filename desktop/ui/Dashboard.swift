@@ -6,6 +6,9 @@ import SwiftUI
     static let shared = Dashboard()
     var page = Page.overview
     @ObservationIgnored private var window: NSWindow?
+    @ObservationIgnored private var resting: Set<Task<Void, Never>> = []
+    /// 有沒有人可能在看：沒打開、縮到最小、藏起來、整個被蓋住都不算。
+    var seen: Bool { window?.occlusionState.contains(.visible) == true }
 
     func open(_ page: Page? = nil) {
         if Setup.shared.refuse() { return }
@@ -37,6 +40,24 @@ import SwiftUI
         window?.contentViewController = nil
         window = nil
     }
+
+    func windowDidChangeOcclusionState(_ notification: Notification) { if seen { wake() } }
+
+    /// 多久更新一次（秒），跟網頁版一樣：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。
+    static func pace(busy: Bool, seen: Bool, page: Page, offline: Bool) -> Int {
+        if busy { return 1 }
+        return seen && (offline || page == .overview || page == .interaction) ? 5 : 60
+    }
+
+    /// 等到下次該更新的時候。換頁、從縮小回來時會提早結束，視窗關掉也是。
+    func rest(_ seconds: Int) async {
+        let nap = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
+        resting.insert(nap)
+        await withTaskCancellationHandler { await nap.value } onCancel: { nap.cancel() }
+        resting.remove(nap)
+    }
+
+    func wake() { resting.forEach { $0.cancel() } }
 }
 
 enum Page: String, CaseIterable, Identifiable {
@@ -101,10 +122,11 @@ private struct DashboardView: View {
                 let running = service.state?.backup.job.running ?? false
                 if backingUp, !running { await service.checkProjects() } // 剛備份完，重新看一次
                 backingUp = running
-                try? await Task.sleep(for: .seconds(running || service.state?.speech.speaking == true ? 1 : 5))
+                await dashboard.rest(Dashboard.pace(busy: running || service.state?.speech.speaking == true, seen: dashboard.seen, page: dashboard.page, offline: service.offline != nil))
                 await service.refresh()
             }
         }
+        .onChange(of: dashboard.page) { dashboard.wake() }
     }
 
     private var sidebar: some View {
@@ -276,8 +298,14 @@ private struct OverviewPage: View {
         }
     }
 
+    /// 開關關著的話，排程有裝也不會備份。
+    private func daily(_ scheduled: Bool) -> String {
+        if !service.on("global_backup") { return "每天的自動備份沒有打開，要用的話到上面的「功能開關」打開「全域備份」。" }
+        return scheduled ? "每天中午 12:00 自動備份，有變更才推上 GitHub。" : "還沒設定每天的自動備份。"
+    }
+
     private func global(_ backup: Backup) -> some View {
-        Card(title: "全域備份", note: backup.scheduled ? "每天中午 12:00 自動備份，有變更才推上 GitHub。" : "還沒設定每天的自動備份。") {
+        Card(title: "全域備份", note: daily(backup.scheduled)) {
             Button("立刻備份") { Task { await service.act("/api/backup", ["what": "global"], done: "開始備份全域設定") } }.disabled(backup.job.running)
         } content: {
             Label(backup.last.isEmpty ? "還沒備份過。" : backup.last, systemImage: backup.ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")

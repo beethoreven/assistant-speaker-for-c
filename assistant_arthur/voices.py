@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import time
 from dataclasses import asdict, dataclass
 
@@ -119,7 +120,7 @@ LOCAL: tuple[Voice, ...] = (
     Voice("prime:anchen", "安辰", "男聲・免費可商用", "prime", prime_tts.NAME),
     Voice("prime:bowen", "博文", "男聲・免費可商用", "prime", prime_tts.NAME),
 )
-DEFAULT = VOICES[0]  # 使用者試聽後選的
+DEFAULT = VOICES[0]  # 台灣華語專用的聲音，不用像多語聲音那樣另外標語言
 
 
 def _match(name: str, among) -> Voice | None:
@@ -160,7 +161,8 @@ def sample(voice: Voice) -> str:
 _VOICE_ID = re.compile(r"[a-z]{2,3}-[A-Z]{2}(?:-[A-Za-z]+)?-[A-Za-z0-9]+Neural")  # 會放進送給微軟的 SSML，不能有別的字元
 _GROUPS = list(dict.fromkeys(v.group for v in (*VOICES, *LOCAL)))
 _CHECK_SECONDS = 600
-_checked: dict = {"time": 0.0, "rows": []}  # 跟來源查到的聲音，留 10 分鐘
+_checked: dict = {"time": 0.0, "rows": [], "error": ""}  # 跟來源查到的聲音，留 10 分鐘；error 是上一次查不到的原因
+_downloading = threading.Event()  # 正在下載本機聲音的檔案
 
 
 def catalog() -> tuple[Voice, ...]:
@@ -171,7 +173,7 @@ def catalog() -> tuple[Voice, ...]:
 def menu() -> list[Voice]:
     """選單上的聲音。"""
     try:
-        rows = json.loads((state.state_dir() / "voices.json").read_text(encoding="utf-8"))
+        rows = json.loads(state.read_text(state.state_dir() / "voices.json"))
         voices = [_match(row["id"], catalog()) or Voice(**row) for row in rows]
     except (FileNotFoundError, ValueError, TypeError, KeyError):
         voices = []
@@ -191,10 +193,16 @@ def _available() -> list[dict]:
         config = azure_tts.load_config()
         if not config:
             raise RuntimeError(azure_tts.MISSING)
-        rows = azure_tts.list_voices(config)
-        if not any(row["taiwanese"] for row in rows):
-            raise RuntimeError("微軟回傳的清單裡沒有會講台灣國語的聲音")
-        _checked.update(time=time.time(), rows=rows)
+        if _downloading.is_set() and _checked["error"]:  # 下載時畫面每兩秒重讀一次看進度，查不到不能每次都重查
+            raise RuntimeError(_checked["error"])
+        try:
+            rows = azure_tts.list_voices(config)
+            if not any(row["taiwanese"] for row in rows):
+                raise RuntimeError("微軟回傳的清單裡沒有會講台灣國語的聲音")
+        except Exception as error:
+            _checked["error"] = str(error) or type(error).__name__
+            raise
+        _checked.update(time=time.time(), rows=rows, error="")
     return _checked["rows"]
 
 
@@ -231,7 +239,11 @@ def download_size(voice: Voice) -> str:
 def add(voice: Voice) -> None:
     """加進選單；要下載檔案的會先下載完（可能要一兩分鐘），失敗時拋出例外、選單不變。"""
     if download_size(voice):
-        SOURCES[voice.source].install()
+        _downloading.set()
+        try:
+            SOURCES[voice.source].install()
+        finally:
+            _downloading.clear()
     with state.FileLock("voice.lock", wait=5):
         now = menu()
         if voice.id not in {v.id for v in now}:
@@ -265,7 +277,7 @@ def remove(voice: Voice) -> Voice:
 
 def _read() -> dict:
     try:
-        data = json.loads((state.state_dir() / "voice.json").read_text(encoding="utf-8"))
+        data = json.loads(state.read_text(state.state_dir() / "voice.json"))
     except (FileNotFoundError, ValueError):
         data = {}
     data = data if isinstance(data, dict) else {}

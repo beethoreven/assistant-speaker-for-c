@@ -5,7 +5,7 @@ import socket
 import subprocess
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -17,7 +17,7 @@ from PIL import Image, ImageDraw
 
 from assistant_arthur.modeling import ask, ask_api, build, characters, finished, mouth, projects, prompts, psd, rig, secret, seethrough, style, vault
 
-REAL = {"describe": prompts.describe, "check": prompts.check, "check_second": prompts.check_second}  # 下面會換成假的
+REAL = {"describe": prompts.describe, "check": prompts.check, "check_second": prompts.check_second, "cut": seethrough.cut}  # 下面會換成假的
 
 @pytest.fixture(autouse=True)
 def isolated(monkeypatch, tmp_path):
@@ -27,7 +27,8 @@ def isolated(monkeypatch, tmp_path):
     monkeypatch.setattr(prompts, "describe", lambda *a: {"appearance": "金色長髮", "adjust": "披風放後面", "background": "淺藍色", "name": "小金"})
     monkeypatch.setattr(prompts, "check", lambda image: {"mouth_open": True, "problems": [], "fix": ""})
     monkeypatch.setattr(prompts, "check_second", lambda first, second: {"eyes_closed": True, "mouth_closed": True, "same": True})
-    monkeypatch.setattr(seethrough, "cut", lambda image, target: target.write_bytes(b"8BPS"))
+    monkeypatch.setattr(seethrough, "cut", lambda image, check: b"8BPS")
+    monkeypatch.setattr(projects, "AGAIN", 0.01)
     monkeypatch.setattr(projects, "_image_step", lambda kind, source, target, *rest: target.write_bytes(b"x") and "")
 
     def make(source, folder, say=None, blush=True):
@@ -113,7 +114,7 @@ def steps(monkeypatch):
         return ""
 
     monkeypatch.setattr(projects, "_image_step", step)
-    monkeypatch.setattr(seethrough, "cut", lambda image, target: done.append(("cut",)) or target.write_bytes(b"8BPS"))
+    monkeypatch.setattr(seethrough, "cut", lambda image, check: done.append(("cut",)) or b"8BPS")
     return done
 
 
@@ -269,7 +270,7 @@ def test_only_characters_made_here_can_get_a_second_picture():
 
 
 def test_out_of_quota_waits_and_continues_or_takes_a_psd(picture, monkeypatch, tmp_path):
-    def busy(image, target):
+    def busy(image, check):
         raise seethrough.Busy(time.time() + 3600, anonymous=True)
 
     monkeypatch.setattr(seethrough, "cut", busy)
@@ -294,7 +295,7 @@ def test_cutting_never_starts_by_itself(picture, monkeypatch):
     """額度恢復了也不自己切；服務重開時，切到一半的也停下來等使用者按。"""
     calls = []
 
-    def busy(image, target):
+    def busy(image, check):
         calls.append(1)
         raise seethrough.Busy(time.time() - 1)  # 恢復時間已經過了
 
@@ -318,6 +319,286 @@ def test_cutting_never_starts_by_itself(picture, monkeypatch):
     assert now["乙"]["step"] == "failed" and "中斷" in now["乙"]["message"]
 
 
+def until(ready, seconds=10):
+    end = time.time() + seconds
+    while not ready():
+        assert time.time() < end, "等太久了"
+        time.sleep(0.01)
+
+
+@pytest.fixture
+def worker(monkeypatch):
+    """真的開背景執行緒，跑完這個測試就停下來。"""
+    class Over(BaseException):
+        pass
+
+    threads, real = [], projects._all
+
+    def begin():
+        threads.append(threading.Thread(target=projects._work, daemon=True))
+        threads[0].start()
+        return threads[0]
+
+    yield begin
+
+    def over():
+        raise Over
+
+    projects._all = over
+    projects._wake.set()
+    monkeypatch.setattr(threading, "excepthook", lambda _: None)
+    for thread in threads:
+        thread.join(10)
+    assert not any(thread.is_alive() for thread in threads)
+    projects._all = real
+
+
+@pytest.mark.parametrize("full", ["project.json", "cut.psd"])
+def test_a_full_disk_waits_and_never_cuts_twice(picture, steps, monkeypatch, worker, full):
+    """切好之後存不進去：只重試存檔，不重切。有空間之後接著做完，其他角色也照常做。"""
+    write, room = state.write_atomic, threading.Event()
+
+    def limited(path, content):
+        if ("cut",) in steps and path.name == full and not room.is_set():
+            raise OSError(28, "No space left on device")
+        write(path, content)
+
+    monkeypatch.setattr(state, "write_atomic", limited)
+    project = projects.create(picture, "甲")
+    projects.draw(project, picture)
+    thread = worker()
+    until(lambda: "存不進去" in only()["message"])
+    time.sleep(0.1)
+    assert steps.count(("cut",)) == 1 and thread.is_alive() and only()["step"] == "cutting"
+    room.set()
+    until(lambda: only()["step"] == "done")
+    assert steps.count(("cut",)) == 1 and "存不進去" not in only()["message"]
+    other = projects.create(picture, "乙")
+    until(lambda: projects._read(other)["step"] == "ready")
+
+
+def test_a_picture_that_was_cut_before_the_restart_is_not_cut_again(picture, steps, worker):
+    """圖切好、也存了，只是服務重開之前進度沒存到。"""
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects._next(project, "cutting")
+    (projects._path(project) / "cut.psd").write_bytes(b"8BPS")
+    worker()
+    until(lambda: only()["step"] == "done")
+    assert ("cut",) not in steps
+
+
+def test_the_worker_survives_a_file_that_cannot_be_read(picture, steps, monkeypatch, worker):
+    """讀不到的那一個先跳過；上次切到一半的，讀得到之後也是停下來，不自己切。"""
+    monkeypatch.setattr(projects, "LOOK_AGAIN", 0.05)
+    broken, fine = projects.create(picture, "甲"), projects.create(picture, "乙")
+    projects._next(broken, "cutting")
+    read, held = state.read_text, threading.Event()
+    held.set()
+
+    def locked(path, *wait):
+        if held.is_set() and path.parent.name == broken:
+            raise PermissionError(13, "檔案正被使用")
+        return read(path, *wait)
+
+    monkeypatch.setattr(state, "read_text", locked)
+    thread = worker()
+    until(lambda: projects._read(fine)["step"] == "ready")
+    assert [item["name"] for item in projects.listing()] == ["乙"]
+    held.clear()
+    until(lambda: projects._read(broken)["step"] == "failed")
+    assert "中斷" in projects._read(broken)["message"] and ("cut",) not in steps
+    projects.retry(broken)  # 使用者按了才切
+    (projects._path(broken) / "drawn.png").write_bytes(b"x")
+    until(lambda: projects._read(broken)["step"] == "done")
+    assert steps.count(("cut",)) == 1 and thread.is_alive()
+
+
+def test_the_worker_starts_over_after_an_unexpected_error(picture, steps, monkeypatch, worker):
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    run, broken = projects.run, []
+
+    def once(name):
+        if not broken:
+            broken.append(name)
+            projects._next(name, "cutting")
+            raise KeyError("沒想到的錯")
+        run(name)
+
+    monkeypatch.setattr(projects, "run", once)
+    worker()
+    until(lambda: only()["step"] == "failed")
+    assert "中斷" in only()["message"] and ("cut",) not in steps  # 不知道切了沒有，所以等使用者按
+    projects.retry(project)
+    until(lambda: only()["step"] == "done")
+    assert steps.count(("cut",)) == 1
+
+
+@pytest.mark.parametrize("before", ["waiting", "failed", "rejected"])
+def test_pressing_twice_cuts_only_once(picture, monkeypatch, before):
+    """第二下在切圖的時候才進來，像是畫面還沒更新。"""
+    cuts, answers = [], {"waiting": seethrough.Busy(time.time()), "failed": RuntimeError("切圖失敗")}
+
+    def press():
+        projects.draw(project, "", anyway=True) if before == "rejected" else projects.retry(project)
+
+    def cut(image, check):
+        cuts.append(1)
+        if len(cuts) == 1 and before in answers:
+            raise answers[before]
+        if len(cuts) < 5:
+            press()
+        return b"8BPS"
+
+    monkeypatch.setattr(seethrough, "cut", cut)
+    if before == "rejected":
+        monkeypatch.setattr(prompts, "check", lambda image: {"mouth_open": False, "problems": ["側臉"], "fix": "請改成正面"})
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    assert only()["step"] == before
+    cuts[1:] = []
+    press()
+    press()
+    projects.run(project)
+    assert only()["step"] == "done" and len(cuts) == (1 if before == "rejected" else 2)
+    projects.draw(project, "", anyway=True)  # 已經做好了，晚到的那一下不算
+    assert only()["step"] == "done"
+
+
+def test_a_picture_replaced_while_cutting_never_mixes_with_the_old_one(picture, tmp_path, monkeypatch):
+    """切圖途中換了新圖：舊圖切好的不能留下來，不然新圖會配到舊的圖層。"""
+    cuts = []
+
+    def cut(image, check):
+        cuts.append(1)
+        if len(cuts) > 1:
+            raise seethrough.Busy(time.time() + 3600)
+        check()  # 還是同一張圖，繼續等
+        projects.draw(project, picture)
+        with pytest.raises(projects.Stale):
+            check()  # 換過圖了，不用再等
+        return b"8BPS old"
+
+    monkeypatch.setattr(seethrough, "cut", cut)
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    assert only()["step"] == "waiting" and not (projects._path(project) / "cut.psd").exists()
+
+
+def test_a_picture_replaced_just_before_cutting_is_not_sent(picture, steps, monkeypatch):
+    """準備切圖的時候換了圖：舊的不用再送去切，做到一半的也不能留給新圖用。"""
+    step, checks = projects._image_step, []
+
+    def replaced(kind, source, target, *rest):
+        if not steps:
+            projects.draw(project, picture)
+        return step(kind, source, target, *rest)
+
+    monkeypatch.setattr(projects, "_image_step", replaced)
+    monkeypatch.setattr(prompts, "check", lambda image: checks.append(1) or {"mouth_open": True, "problems": ["側臉"] * (len(checks) - 1), "fix": ""})
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    assert only()["step"] == "rejected" and steps == [("prepare",)] and not (projects._path(project) / "square.png").exists()
+
+
+def test_replacing_a_picture_while_a_file_is_held_by_another_program(picture, tmp_path, monkeypatch):
+    """圖換不掉：切好的圖層要留著，不然得多切一次。圖換了、舊的圖層刪不掉：照樣從頭做，不能拿舊的來用。"""
+    cuts = []
+    monkeypatch.setattr(seethrough, "cut", lambda image, check: cuts.append(1) or b"8BPS")
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    folder, move, unlink = projects._path(project), state.move, Path.unlink
+    old, new = (folder / "drawn.png").read_bytes(), tmp_path / "新圖.png"
+    Image.new("RGB", (640, 800), "red").save(new)
+
+    def held(work, name):
+        def attempt(path, *rest, **kind):
+            if name in (path.name, *(getattr(other, "name", "") for other in rest)):
+                raise PermissionError(13, "檔案正被使用")
+            return work(path, *rest, **kind)
+        return attempt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(state, "move", held(move, "drawn.png"))
+        with pytest.raises(PermissionError):
+            projects.draw(project, str(new))
+    assert (folder / "drawn.png").read_bytes() == old and (folder / "cut.psd").exists() and only()["step"] == "done"
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", held(unlink, "cut.psd"))
+        projects.draw(project, str(new))
+    assert (folder / "drawn.png").read_bytes() != old and only()["step"] == "checking"
+    projects.run(project)
+    assert len(cuts) == 2 and only()["step"] == "done"
+
+
+def test_a_character_can_be_deleted_while_its_progress_is_being_read(picture, monkeypatch):
+    """等切圖的時候一直在讀進度檔。Windows 上讀到一半的檔案刪不掉，所以要等讀完再刪。"""
+    project, reading = projects.create(picture), threading.Event()
+
+    def slow(path, *wait):
+        with open(path, encoding="utf-8") as file:
+            if not reading.is_set():  # 只有第一次讀得慢
+                reading.set()
+                time.sleep(0.5)
+            return file.read()
+
+    monkeypatch.setattr(state, "read_text", slow)
+    reader = threading.Thread(target=projects._read, args=[project])
+    reader.start()
+    reading.wait(10)
+    projects.remove(project)
+    reader.join()
+    assert not (projects._path(project) / "project.json").exists()
+
+
+def test_a_half_restored_folder_is_not_a_character(picture):
+    folder = projects._path(projects.create(picture))
+    folder.rename(folder.with_name(f".{folder.name}.new"))
+    assert projects.listing() == []  # 算進去的話，背景執行緒會一直找它，停不下來
+
+
+def test_a_new_picture_removes_what_was_made_from_the_old_one(picture):
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    folder = projects._path(project)
+    assert (folder / "square.png").exists() and (folder / "cut.psd").exists()
+    projects.draw(project, picture)
+    assert not (folder / "square.png").exists() and not (folder / "cut.psd").exists()
+
+
+def test_a_character_replaced_or_deleted_while_rigging_is_not_added(picture, monkeypatch):
+    works = rig.build
+
+    def make(change):
+        def build(*a, **k):
+            made = works(*a, **k)
+            monkeypatch.setattr(rig, "build", works)
+            change()
+            return made
+        return build
+
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    seen = []
+    monkeypatch.setattr(prompts, "check", lambda image: seen.append(len(characters.listing())) or {"mouth_open": True, "problems": [], "fix": ""})
+    monkeypatch.setattr(rig, "build", make(lambda: projects.draw(project, picture)))
+    projects.run(project)
+    assert seen == [0, 0] and only()["step"] == "done"  # 第二張開始檢查時，舊圖做的還沒進清單
+
+    gone = projects.create(picture)
+    projects.draw(gone, picture)
+    monkeypatch.setattr(rig, "build", make(lambda: (projects._path(gone) / "project.json").unlink()))
+    projects.run(gone)
+    assert [item["id"] for item in characters.listing()] == [project]
+
+
 def test_what_is_left_alone_for_thirty_days_is_deleted(picture):
     names = {}
     for name, step, days in (("放著的", "waiting", 31), ("剛動過的", "waiting", 29), ("做好的", "done", 99), ("正在做的", "rigging", 99)):
@@ -334,7 +615,7 @@ REPLY = b'{"id":1,"result":{"structuredContent":{"ok":true,"data":{"state":"s"}}
 
 
 @pytest.mark.parametrize("body, ok", [
-    (REPLY, True),  # Avast 改過的：標頭說分段，內容沒有分段
+    (REPLY, True),  # 防毒軟體改過的：標頭說分段，內容沒有分段
     (b"event: message\ndata: " + REPLY + b"\n\n", True),  # 同樣被改過，用事件的格式回答
     (b"", False),  # 同樣被改過，本來就沒有內容
     (b"".join(b"%x\r\n%s\r\n" % (len(part), part) for part in (REPLY[:29], REPLY[29:], b"")), True),  # 真的分段
@@ -412,6 +693,18 @@ def test_personality_and_voice_keep_what_was_tuned_by_hand(picture):
     assert voices.saved() == male
 
 
+@pytest.mark.parametrize("wrong", [{"style": {"smile": "很多", "energy": 0.5}}, {"style": {"smile": None, "energy": 0.5}, "replace": ["微笑"]}, {"style": {"smile": 10 ** 400, "energy": 0.5}, "replace": "微笑"}])
+def test_one_broken_profile_does_not_hide_the_others(wrong):
+    for name, about in (("bad", {"name": "壞的", **wrong}), ("gold", {"name": "金髮"})):
+        path = characters.folder(name)
+        path.mkdir(parents=True)
+        (path / "character.p2lrt").write_bytes(b"x")
+        (path / "profile.json").write_text(json.dumps(about), encoding="utf-8")
+    bad, gold = characters.listing()
+    assert (bad["name"], gold["name"]) == ("壞的", "金髮") and bad["replace"] == {}
+    assert bad["style"] == {"smile": 1.0, "energy": 0.5, "eyes": 1.0, "mouth": 0.0}  # 讀不懂的用預設，其他照舊
+
+
 def test_quota_message_tells_when_to_try_again():
     def said(**message):
         return "data: " + json.dumps(message)
@@ -430,6 +723,107 @@ def test_quota_message_tells_when_to_try_again():
     assert seethrough._result([said(msg="heartbeat"), done]) == "https://a/b.psd"
 
 
+@pytest.fixture
+def site(monkeypatch):
+    """假的切圖網站。answers：路徑開頭 → 怎麼回答；seen 記下收到的路徑和 token。"""
+    monkeypatch.setattr(seethrough, "_token", lambda: "fake")
+    answers, seen = {}, []
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.0"
+
+        def do_GET(self):
+            self.rfile.read(int(self.headers["content-length"] or 0))
+            seen.append((self.server.server_port, self.path, self.headers["X-HF-Authorization"]))
+            next(answer for start, answer in answers.items() if self.path.startswith(start))(self)
+
+        do_POST = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    servers = [ThreadingHTTPServer(("127.0.0.1", 0), Handler) for _ in range(2)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    here, other = (f"http://127.0.0.1:{server.server_port}" for server in servers)
+    monkeypatch.setattr(seethrough, "HOST", here)
+    monkeypatch.setattr(seethrough, "_open", lambda path, *a, _real=seethrough._open, **k: _real(path.removeprefix(here), *a, **k))
+    yield answers, seen, other
+    for server in servers:
+        server.shutdown()
+        server.server_close()
+
+
+def replies(body=b"", code=200, to=""):
+    def answer(handler):
+        handler.send_response(code)
+        if to:
+            handler.send_header("Location", to)
+        handler.end_headers()
+        handler.wfile.write(body)
+    return answer
+
+
+def queue(answers, stream):
+    answers.update({"/gradio_api/upload": replies(b'["a.png"]'), "/config": replies(b'{"dependencies": [{"id": 3, "api_name": "inference"}]}'),
+                    "/gradio_api/queue/join": replies(b"{}"), "/gradio_api/queue/data": stream})
+
+
+def finished_at(url):
+    return b"data: " + json.dumps({"msg": "process_completed", "output": {"data": [{"url": url}]}}).encode() + b"\n\n"
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_the_token_never_follows_a_redirect_to_another_site(site, code):
+    answers, seen, other = site
+    answers.update({"/away": replies(code=code, to=f"{other}/taken"), "/near": replies(code=code, to="/file"), "/file": replies(b"8BPS"), "/taken": replies(b"8BPS")})
+    with pytest.raises(RuntimeError, match="別的網址"):
+        seethrough._open("/away")
+    assert [path for _, path, _ in seen] == ["/away"]
+    with seethrough._open("/near") as response:  # 同一個網站裡轉到別的位置照舊
+        assert response.read() == b"8BPS"
+    assert seen[-1][1:] == ("/file", "Bearer fake")
+
+
+def test_a_queue_that_never_moves_is_given_up(site, monkeypatch, picture):
+    answers, seen, _ = site
+
+    def stuck(handler):
+        replies()(handler)
+        try:
+            while True:
+                handler.wfile.write(b'data: {"msg": "heartbeat"}\n\n')
+                time.sleep(0.02)
+        except OSError:
+            pass
+
+    queue(answers, stuck)
+    monkeypatch.setattr(seethrough, "LIMIT", 0.2)
+    monkeypatch.setattr(seethrough, "cut", REAL["cut"])
+    project = projects.create(picture)
+    projects.draw(project, picture)
+    projects.run(project)
+    assert only()["step"] == "failed" and "還沒切好" in only()["message"] and "再試一次" in only()["message"]
+    joined = [path for _, path, _ in seen].count("/gradio_api/queue/join")
+    projects.run(project)
+    assert joined == 1 == [path for _, path, _ in seen].count("/gradio_api/queue/join")  # 不會自己再切
+
+    monkeypatch.setattr(seethrough, "LIMIT", 60)
+    projects.retry(project)
+    threading.Timer(0.3, projects.remove, [project]).start()
+    started = time.monotonic()
+    projects.run(project)  # 刪掉就不用再等
+    assert projects.listing() == [] and time.monotonic() - started < 30
+
+
+def test_a_picture_that_is_cut_just_in_time_is_kept(site, monkeypatch):
+    answers, _, _ = site
+    queue(answers, replies(finished_at(seethrough.HOST + "/a.psd")))
+    answers["/a.psd"] = replies(b"8BPS cut")
+    monkeypatch.setattr(seethrough, "LIMIT", 0)
+    assert REAL["cut"](b"png", lambda: None) == b"8BPS cut"
+
+
 def only_mine(name):
     """別的使用者讀不到。Windows 沒有這種權限位元，靠的是家目錄本身只有自己能讀。"""
     return state.IS_WINDOWS or secret.file(name).stat().st_mode & 0o777 == 0o600
@@ -441,7 +835,7 @@ def test_the_token_is_kept_private_and_checked(monkeypatch):
     seethrough.set_token("hf_" + "a" * 30)
     assert seethrough.has_token() and only_mine("huggingface")
     sent = []
-    monkeypatch.setattr(seethrough.urllib.request, "urlopen", lambda request, timeout: sent.append(dict(request.header_items())))
+    monkeypatch.setattr(seethrough._site, "open", lambda request, timeout: sent.append(dict(request.header_items())))
     seethrough._open("/config")
     # 只能放在這個欄位：Hugging Face 會在轉給切圖程式之前拿掉它
     assert [name.lower() for name, value in sent[0].items() if "hf_" in value] == ["x-hf-authorization"]

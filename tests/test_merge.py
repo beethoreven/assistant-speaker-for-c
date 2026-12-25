@@ -1,18 +1,22 @@
 """兩台電腦共用一份備份：舊的不能蓋掉新的，兩邊都改過要由使用者選。遠端是暫存資料夾裡的 bare repo。"""
 
 import json
+import os
+import shutil
 import subprocess
+import threading
+import time
 
 import pytest
 
-from assistant_arthur import avatar, dashboard, state, voices
+from assistant_arthur import avatar, dashboard, github, state, voices
 from assistant_arthur.modeling import characters, merge, style, vault
 
 RED = "red"
 
 
 def git(*arguments):
-    return subprocess.run(["git", *map(str, arguments)], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *map(str, arguments)], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 @pytest.fixture
@@ -25,6 +29,7 @@ def at(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "_backup_records", lambda: "")
     monkeypatch.setattr(vault, "_restore_records", lambda: [])
     monkeypatch.setattr(avatar, "reload", lambda: None)
+    monkeypatch.setattr(state, "notify", lambda *a: None)
     for key in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{key}_NAME", "t")
         monkeypatch.setenv(f"GIT_{key}_EMAIL", "t@example.com")
@@ -168,7 +173,7 @@ def test_a_file_in_use_is_explained_and_can_be_tried_again(at, monkeypatch):
     vault.backup()
     at("windows")
 
-    def locked(source, target):
+    def locked(source, target, **more):
         raise PermissionError(13, "Access is denied", str(source))
 
     for key, value in {"running": True, "ok": True, "result": ""}.items():
@@ -227,6 +232,16 @@ def test_a_character_removed_from_the_backup_stays_on_this_computer(at, tmp_path
     assert (vault.folder() / "characters/red/character.p2lrt").exists()
 
 
+def test_a_repo_made_again_gets_everything(at, tmp_path):
+    at("mac")
+    state.remove_tree(tmp_path / "characters.git")
+    git("init", "-q", "--bare", "-b", "main", tmp_path / "characters.git")
+    vault.daily()
+    assert model() == "第一版" and said("pending") == ["赤鬼"]
+    vault.backup()
+    assert said("pending") == [] and "p2lrt" in git("--git-dir", vault.address(), "ls-tree", "-r", "--name-only", "main")
+
+
 def test_wrong_choices_are_refused(at, monkeypatch):
     for key, use in ((RED, "both"), ("../x", "here"), ("nobody", "backup")):
         with pytest.raises(vault.BackupError):
@@ -240,3 +255,313 @@ def test_wrong_choices_are_refused(at, monkeypatch):
             break
         __import__("time").sleep(0.02)
     assert done == [(RED, "here")] and json.loads(json.dumps(dashboard._vault_job))["result"] == "好"
+
+
+# ---- 備份到一半被中斷 ----
+
+class Killed(BaseException):
+    """程式被關掉：什麼善後都來不及做。"""
+
+
+def when_git_runs(patch, command, error):
+    """git 執行到這個指令時出事，其他的照常。"""
+    real = state.run_limited
+
+    def run(args, timeout, env=None):
+        if command in args:
+            raise error
+        return real(args, timeout, env)
+
+    patch.setattr(state, "run_limited", run)
+
+
+def when_copying(patch, error):
+    """放進備份的第二個檔案出事，第一個已經放進去了。"""
+    real, copied = shutil.copyfile, []
+
+    def copy(source, target):
+        copied.append(source)
+        if len(copied) == 2:
+            raise error
+        return real(source, target)
+
+    patch.setattr(shutil, "copyfile", copy)
+
+
+BROKEN = {
+    "推送逾時": lambda patch: when_git_runs(patch, "push", subprocess.TimeoutExpired("git", 1)),
+    "推送前被關掉": lambda patch: when_git_runs(patch, "push", Killed()),
+    "檔案被占用": lambda patch: when_copying(patch, PermissionError(13, "Access is denied")),
+    "放到一半被關掉": lambda patch: when_copying(patch, Killed()),
+}
+
+
+@pytest.mark.parametrize("how", BROKEN)
+def test_an_interrupted_backup_is_still_waiting(at, monkeypatch, how):
+    at("mac")
+    make("第二版")
+    make("第二版的臉", "face.bin")
+    with monkeypatch.context() as patch, pytest.raises((vault.BackupError, PermissionError, Killed)):
+        BROKEN[how](patch)
+        vault.backup()
+    assert said("pending") == ["赤鬼"] and said("newer") == said("apart") == []
+    vault.daily()
+    assert said("pending") == ["赤鬼"] and said("newer") == said("apart") == []
+    vault.restore()
+    assert model() == "第二版" and kept() == []
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
+    assert git("--git-dir", vault.address(), "log", "--format=%s", "main").count("赤鬼") == 2
+    at("windows")
+    vault.restore()
+    assert model() == "第二版"
+
+
+@pytest.mark.parametrize("how", ["推送逾時", "推送前被關掉"])
+def test_an_interrupted_first_backup_is_still_waiting(moved, monkeypatch, how):
+    with monkeypatch.context() as patch, pytest.raises((vault.BackupError, Killed)):
+        BROKEN[how](patch)
+        vault.backup()
+    assert said("pending") == ["赤鬼"]
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
+    assert "p2lrt" in git("--git-dir", vault.address(), "ls-tree", "-r", "--name-only", "main")
+
+
+def test_a_push_that_arrived_but_was_never_answered(at, monkeypatch):
+    at("mac")
+    make("第二版")
+    real = state.run_limited
+    before = git("-C", vault.folder(), "rev-parse", "origin/main").strip()
+
+    def run(args, timeout, env=None):
+        done = real(args, timeout, env)
+        if "push" in args:
+            git("-C", vault.folder(), "update-ref", "refs/remotes/origin/main", before)  # 沒收到回應，這台不知道已經送到了
+            raise subprocess.TimeoutExpired(args, timeout)
+        return done
+
+    with monkeypatch.context() as patch, pytest.raises(vault.BackupError):
+        patch.setattr(state, "run_limited", run)
+        vault.backup()
+    assert said("pending") == ["赤鬼"]
+    vault.backup()
+    assert said("pending") == said("newer") == said("apart") == [] and model() == "第二版"
+
+
+def left_behind(seconds):
+    """git 寫到一半當機留下的鎖定檔。"""
+    path = vault.folder() / ".git" / "index.lock"
+    path.touch()
+    os.utime(path, (time.time() - seconds,) * 2)
+    return path
+
+
+def test_a_lock_left_by_a_crash_is_cleared(at):
+    at("mac")
+    make("第二版")
+    lock = left_behind(seconds=3600)
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and not lock.exists()
+    assert said("pending") == said("newer") == []
+    at("windows")
+    vault.restore()
+    assert model() == "第二版"
+
+
+def test_a_lock_that_may_be_in_use_stops_the_backup_and_says_so(at):
+    at("mac")
+    make("第二版")
+    before, lock = vault.status()["time"], left_behind(seconds=300)
+    with pytest.raises(vault.BackupError, match="自動清掉"):
+        vault.backup()
+    assert "備份失敗" in vault.daily()
+    assert lock.exists() and said("pending") == ["赤鬼"] and vault.status()["time"] == before
+    lock.unlink()
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("newer") == []
+
+
+@pytest.mark.skipif(not state.IS_WINDOWS, reason="只有 Windows 上檔案開著就換不掉")
+def test_a_file_in_use_is_explained_and_nothing_is_lost(at):
+    at("mac")
+    make("第二版")
+    vault.backup()
+    at("windows")
+    with open(vault.folder() / "characters/red/character.p2lrt", "rb"):
+        assert "正被別的程式使用" in vault.daily()
+    vault.daily()
+    assert said("newer") == ["赤鬼"] and said("pending") == []
+
+
+def test_a_file_git_ignores_is_not_a_backup(at, tmp_path, monkeypatch):
+    (tmp_path / "ignored").write_text("*.bin\n")
+    for key, value in {"COUNT": "1", "KEY_0": "core.excludesFile", "VALUE_0": str(tmp_path / "ignored")}.items():
+        monkeypatch.setenv(f"GIT_CONFIG_{key}", value)
+    at("mac")
+    make("新的臉", "face.bin")
+    with pytest.raises(vault.BackupError, match="忽略規則"):
+        vault.backup()
+    assert said("pending") == ["赤鬼"]
+
+
+def test_a_finished_backup_does_not_fail_because_the_page_is_reading(at, monkeypatch):
+    at("mac")
+    make("第二版")
+    real = vault._push
+
+    def push(tree, message):
+        problem = real(tree, message)
+        reading = open(tree / ".git" / vault.UNSENT, "rb")
+        threading.Timer(.2, reading.close).start()
+        return problem
+
+    monkeypatch.setattr(vault, "_push", push)
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
+
+
+def test_a_finished_backup_does_not_depend_on_one_more_connection(at, monkeypatch):
+    at("mac")
+    make("第二版")
+    real, ran = state.run_limited, []
+
+    def run(args, timeout, env=None):
+        ran.extend(word for word in args if word in ("push", "fetch"))
+        if ran[-2:] == ["push", "fetch"]:
+            raise subprocess.TimeoutExpired(args, timeout)
+        return real(args, timeout, env)
+
+    monkeypatch.setattr(state, "run_limited", run)
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
+
+
+# ---- 以前的版本記錯的 ----
+
+def recorded_as_uploaded(*names):
+    """以前的版本推送中斷之後：這台還沒上傳的內容，被記成跟備份一致過。"""
+    path = state.state_dir() / merge.FILE
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data[RED].update({name: vault._content(characters.folder(RED))[name] for name in names})
+    data.pop("checked", None)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_a_wrong_record_is_fixed_when_the_history_is_clear(at):
+    at("mac")
+    make("第二版")
+    make("新的臉", "face.bin")
+    recorded_as_uploaded("character.p2lrt", "face.bin")
+    vault.daily()
+    assert said("pending") == ["赤鬼"] and said("newer") == said("apart") == []
+    vault.restore()
+    assert model() == "第二版" and (characters.folder(RED) / "face.bin").exists()
+    vault.backup()
+    assert said("pending") == [] and git("--git-dir", vault.address(), "log", "--format=%s", "main").count("赤鬼") == 2
+
+
+def test_a_wrong_record_is_a_question_when_the_history_does_not_tell(at):
+    at("mac")
+    make("第二版")
+    vault.backup()
+    make("第三版")
+    recorded_as_uploaded("character.p2lrt")
+    vault.daily()
+    assert said("apart") == ["赤鬼"] and said("newer") == []
+
+
+def test_right_records_are_left_alone(at):
+    at("mac")
+    make("臉", "face.bin")
+    vault.backup()
+    at("windows")
+    vault.restore()
+    at("mac")
+    make("第二版")
+    (characters.folder(RED) / "face.bin").unlink()
+    vault.backup()
+    at("windows")
+    recorded_as_uploaded("character.p2lrt", "face.bin")
+    vault.restore()
+    assert model() == "第二版" and not (characters.folder(RED) / "face.bin").exists()
+
+
+# ---- clone ----
+
+def test_only_the_main_branch_is_downloaded(at, tmp_path):
+    def branches():
+        return git("-C", vault.folder(), "for-each-ref", "--format=%(refname)", "refs/remotes").split()
+
+    work = tmp_path / "work"
+    git("clone", "-q", tmp_path / "characters.git", work)
+    for computer in ("mac", "windows"):
+        git("-C", work, "push", "-q", "origin", f"HEAD:refs/heads/records-{computer}")
+    at("third")
+    vault.preview()
+    assert branches() == ["refs/remotes/origin/main"]
+    at("mac")  # 以前的版本用 git clone，每個分支都抓下來了
+    state.remove_tree(vault.folder())
+    git("clone", "-q", vault.address(), vault.folder())
+    assert len(branches()) == 4
+    (work / "big.psd").write_text("別台做到一半的")
+    git("-C", work, "add", "-A")
+    git("-C", work, "commit", "-qm", "紀錄")
+    git("-C", work, "push", "-q", "origin", "HEAD:refs/heads/records-windows")
+    vault.daily()
+    assert branches() == ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"]
+    record = git("-C", work, "rev-parse", "HEAD").strip()
+    assert subprocess.run(["git", "-C", str(vault.folder()), "cat-file", "-e", record], capture_output=True).returncode != 0
+    make("第二版")
+    assert "已經備份到 GitHub" in vault.backup()
+
+
+def test_a_new_place_interrupted_halfway_does_not_use_the_old_record(at, tmp_path, monkeypatch):
+    at("mac")
+    make("臉", "face.bin")
+    vault.backup()
+    other = tmp_path / "other.git"
+    git("clone", "-q", "--bare", tmp_path / "characters.git", other)
+    git("-C", other, "update-ref", "refs/heads/main", "refs/heads/main~1")  # 新的地方沒有 face.bin
+    monkeypatch.setattr(vault, "address", lambda: str(other))
+    with monkeypatch.context() as patch, pytest.raises(Killed):
+        when_git_runs(patch, "reset", Killed())
+        vault.restore()
+    vault.restore()
+    assert (characters.folder(RED) / "face.bin").exists() and said("pending") == ["赤鬼"]
+
+
+def test_locks_are_found_in_a_clone_and_in_a_worktree(tmp_path):
+    clone, tree = tmp_path / "clone", tmp_path / "tree"
+    git("init", "-q", clone)
+    git("-C", clone, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+    git("-C", clone, "worktree", "add", "-q", "--detach", tree)
+    mine, other = clone / ".git/worktrees/tree/index.lock", clone / ".git/index.lock"
+    mine.touch()
+    other.touch()
+    assert not github.clear_stale_locks(tree) and not github.clear_stale_locks(clone)  # 可能還有 git 在用
+    for lock in (mine, other):
+        os.utime(lock, (time.time() - 3600,) * 2)
+    assert github.clear_stale_locks(tree) and not mine.exists() and other.exists()
+    assert github.clear_stale_locks(clone) and not other.exists()
+    assert not github.clear_stale_locks(tmp_path / "nothing")
+
+
+def test_transfers_get_more_time_but_a_whole_backup_has_a_limit(tmp_path, monkeypatch):
+    given, clock = [], [1000.0]
+    monkeypatch.setattr(state, "run_limited", lambda args, timeout, env=None: given.append(round(timeout)) or subprocess.CompletedProcess(args, 0, "", ""))
+    monkeypatch.setattr(github.time, "monotonic", lambda: clock[0])
+    with github.transfer_budget():
+        github.git("add", "-A", cwd=tmp_path)
+        github.git("push", cwd=tmp_path)
+        clock[0] += github.TRANSFER_TOTAL - 100
+        github.git("fetch", cwd=tmp_path)
+        clock[0] += 200
+        github.git("push", cwd=tmp_path)
+    github.git("clone", cwd=tmp_path)
+    assert given == [github.GIT_TIMEOUT, github.TRANSFER_TIMEOUT, 100, 0, github.TRANSFER_TIMEOUT]
+    assert 2 * github.TRANSFER_TOTAL < 3600  # Windows 的排程工作整個只有 1 小時，全域和設定兩次備份都在裡面
+
+
+def test_a_git_failure_is_never_taken_as_no_change(tmp_path):
+    with pytest.raises(github.GitHubError):
+        github.staged(tmp_path / "nothing")
+    git("init", "-q", tmp_path / "tree")
+    assert github.staged(tmp_path / "tree") is False
+    (tmp_path / "tree/a").write_text("a")
+    github.git("add", "-A", cwd=tmp_path / "tree", check=True)
+    assert github.staged(tmp_path / "tree") is True and github.staged(tmp_path / "tree", "b") is False

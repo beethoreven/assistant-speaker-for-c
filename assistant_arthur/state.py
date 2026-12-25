@@ -37,7 +37,7 @@ def codebase_dir() -> Path:
     if chosen := os.environ.get("ASSISTANT_ARTHUR_CODEBASE"):
         return Path(chosen)
     try:
-        saved = Path(codebase_file().read_text(encoding="utf-8").strip())
+        saved = Path(read_text(codebase_file()).strip())
         if saved.is_absolute() and saved.is_dir():
             return saved
     except FileNotFoundError:
@@ -88,11 +88,26 @@ def is_too_broad(path: str | Path) -> bool:
     return False
 
 
+def project_folder(cwd: str) -> str:
+    """worktree（<專案>/.claude/worktrees/<名稱>）算在原本的專案底下。"""
+    path = Path(cwd)
+    for parent in path.parents:
+        if parent.name == "worktrees" and parent.parent.name == ".claude":
+            return str(parent.parent.parent)
+    return cwd
+
+
 def venv_python(windowed: bool = False) -> Path:
     """repo 的 venv 裡的 Python。windowed=True 時在 Windows 用 pythonw（排程、常駐服務，不跳黑視窗）。"""
     if IS_WINDOWS:
         return REPO / ".venv" / "Scripts" / ("pythonw.exe" if windowed else "python.exe")
     return REPO / ".venv" / "bin" / "python"
+
+
+def system_tool(name: str) -> str:
+    """Windows 內建程式（powershell、taskkill）的完整位置。只寫檔名的話，Windows 會先找目前的資料夾，可能執行到別人放在那裡的。"""
+    folder = Path(os.environ.get("SystemRoot") or "C:/Windows") / "System32"
+    return str(folder / "WindowsPowerShell" / "v1.0" / "powershell.exe" if name == "powershell" else folder / f"{name}.exe")
 
 
 def run_hidden(args: list[str], **kwargs) -> subprocess.CompletedProcess:
@@ -116,7 +131,7 @@ def run_limited(args: list[str], timeout: float, env: dict[str, str] | None = No
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         if IS_WINDOWS:
-            run_hidden(["taskkill", "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
+            run_hidden([system_tool("taskkill"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True)
         else:
             import signal
 
@@ -212,8 +227,8 @@ class FileLock:
             self.fh.close()
 
 
-def write_atomic(path: Path, content: str | bytes) -> None:
-    """先寫暫存檔再換上去。
+def write_atomic(path: Path, content: str | bytes, check=None) -> None:
+    """先寫暫存檔再換上去。check 見 move。
 
     暫存檔名每次都不同：好幾個 session 會同時寫同一個檔，共用一個暫存檔名會互相搶走或寫壞。
     這只保證檔案完整；先讀再改再寫的地方要另外拿 FileLock，不然後寫的會蓋掉先寫的。"""
@@ -222,16 +237,31 @@ def write_atomic(path: Path, content: str | bytes) -> None:
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(content.encode("utf-8") if isinstance(content, str) else content)
-        move(tmp, path)
+        move(tmp, path, check=check)
     finally:
         tmp.unlink(missing_ok=True)
 
 
-def move(source: Path, target: Path, wait: float = 1) -> None:
-    """改名（目標是檔案就蓋掉）。Windows 上有程式正開著它、或防毒正在掃描時會 PermissionError，等一下再試，最多等 wait 秒。"""
+def read_text(path: Path, wait: float = 0.5) -> str:
+    """讀會被別的程序用 write_atomic 換掉的檔案。Windows 上剛好在換的那一瞬間會 PermissionError，等一下再試，最多等 wait 秒。"""
     deadline = time.monotonic() + wait
     while True:
         try:
+            return path.read_text(encoding="utf-8")
+        except PermissionError:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
+
+
+def move(source: Path, target: Path, wait: float = 1, check=None) -> None:
+    """改名（目標是檔案就蓋掉）。Windows 上有程式正開著它、或防毒正在掃描時會 PermissionError，等一下再試，最多等 wait 秒。
+    check 每次要換之前都會呼叫，它拋例外就不換。"""
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            if check:
+                check()
             source.replace(target)
             return
         except PermissionError:
@@ -307,7 +337,7 @@ def keep_speak_mode(session_id: str) -> None:
 
 # ---- 語速：所有 session 共用，微軟語音的百分比，例如 +10% ----
 
-DEFAULT_RATE = "+10%"  # 使用者覺得原本的語速稍慢
+DEFAULT_RATE = "+10%"  # 神經語音原本的速度，念回覆這種條列的短句偏慢
 _RATE = re.compile(r"^[+-]?\d{1,3}%$")
 
 
@@ -325,7 +355,7 @@ def normalize_rate(value: str) -> str | None:
 
 def speech_rate() -> str:
     try:
-        return normalize_rate((state_dir() / "rate").read_text(encoding="utf-8")) or DEFAULT_RATE
+        return normalize_rate(read_text(state_dir() / "rate")) or DEFAULT_RATE
     except FileNotFoundError:
         return DEFAULT_RATE
 
@@ -336,7 +366,7 @@ def set_speech_rate(rate: str) -> None:
 
 # ---- 句子之間的停頓：毫秒，所有 session 共用 ----
 
-DEFAULT_PAUSE_MS = 200  # 微軟語音預設約 500 毫秒，使用者覺得斷句隔太久
+DEFAULT_PAUSE_MS = 200  # 微軟語音預設約 500 毫秒，條列的短句念起來會一直斷開
 
 
 def normalize_pause(value: str) -> int | None:
@@ -349,7 +379,7 @@ def normalize_pause(value: str) -> int | None:
 
 def pause_ms() -> int:
     try:
-        value = normalize_pause((state_dir() / "pause").read_text(encoding="utf-8"))
+        value = normalize_pause(read_text(state_dir() / "pause"))
     except FileNotFoundError:
         return DEFAULT_PAUSE_MS
     return DEFAULT_PAUSE_MS if value is None else value
@@ -375,12 +405,22 @@ def transcript_for(session_id: str) -> str | None:
 
 
 def log_error(where: str, error: BaseException) -> None:
-    """hook 不能讓錯誤外露，但要留紀錄，不然壞了也沒人知道。"""
+    """hook 不能讓錯誤外露，但要留紀錄，不然壞了也沒人知道。
+
+    都在 except 裡呼叫，所以自己不能再拋例外：記不下來就算了，太大的檔剛好被占著就繼續往後寫。"""
     path = state_dir() / "error.log"
-    if path.exists() and path.stat().st_size > 200_000:
-        path.unlink()
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {where}: {error!r}\n")
+    # 編碼錯誤的 repr 會帶出整段原文，可能是金鑰
+    what = f"{type(error).__name__}: {error}" if isinstance(error, UnicodeError) else repr(error)
+    try:
+        if path.exists() and path.stat().st_size > 200_000:
+            path.unlink()
+    except OSError:
+        pass
+    try:
+        with open(path, "a", encoding="utf-8") as fh:
+            fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {where}: {what}\n")
+    except OSError:
+        pass
 
 
 HANDOFF_DAYS = 90  # 交接紀錄留多久；清掉的日期，工作日誌就查不到了
@@ -433,7 +473,7 @@ def notify(title: str, message: str) -> None:
             "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))"
         )
         run_hidden(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            [system_tool("powershell"), "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True, env={**os.environ, "AA_TITLE": title, "AA_MSG": message},
         )
         return

@@ -18,6 +18,7 @@ record Conversation(string Id, string Title, string Folder, bool Starred, long U
     [JsonIgnore] public string? Desktop { get; init; }
     /// <summary>原本使用的模式、模型和思考程度，叫醒時照樣使用。</summary>
     [JsonIgnore] public string[] Options { get; init; } = [];
+    [JsonIgnore] public bool Archived { get; init; }
     public string Name => Title.Length == 0 ? "（還沒有標題）" : Title;
 }
 
@@ -36,16 +37,22 @@ static class Conversations
         return [.. Children(data).Append(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Claude")).Select(p => Path.Combine(p, "claude-code-sessions"))];
     }
 
-    /// <summary>所有沒封存的對話，最近用過的排前面。</summary>
-    public static List<Conversation> Read(string home, string state, IEnumerable<string>? places = null)
+    /// <summary>所有沒封存的對話，最近用過的排前面；以及已經封存、不在清單上的。</summary>
+    public static (List<Conversation> All, HashSet<string> Archived) Read(string home, string state, IEnumerable<string>? places = null)
     {
         var live = Running(home).Select(r => r.Id).ToHashSet();
         var found = new Dictionary<string, Conversation>();
         foreach (var own in Remembered(state)) found[own.Id] = new(own.Id, own.Title, Project(own.Folder), false, own.Used, live.Contains(own.Id)) { Cwd = own.Folder };
+        var archived = new HashSet<string>();
         var files = (places ?? Places()).SelectMany(Children).SelectMany(Children).SelectMany(Children).Where(f => Path.GetFileName(f).StartsWith("local_") && f.EndsWith(".json"));
         foreach (var file in files)
-            if (Desktop(file) is { } one) found[one.Id] = one with { Live = live.Contains(one.Id) };
-        return [.. found.Values.OrderByDescending(c => c.Used).ThenBy(c => c.Id, StringComparer.Ordinal)];
+        {
+            if (Desktop(file) is not { } one) continue;
+            if (one.Archived) archived.Add(one.Id);
+            else found[one.Id] = one with { Live = live.Contains(one.Id) };
+        }
+        archived.ExceptWith(found.Keys);
+        return ([.. found.Values.OrderByDescending(c => c.Used).ThenBy(c => c.Id, StringComparer.Ordinal)], archived);
     }
 
     private static Conversation? Desktop(string file)
@@ -54,7 +61,7 @@ static class Conversations
         string Text(string key) => data[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
         bool Yes(string key) => data[key] is JsonValue value && value.TryGetValue<bool>(out var on) && on;
         var id = Text("cliSessionId");
-        if (id.Length == 0 || Yes("isArchived") || Text("scheduledTaskId").Length > 0) return null;
+        if (id.Length == 0 || Text("scheduledTaskId").Length > 0) return null;
         var options = new List<string>();
         // 只沿用一般的模式；略過所有詢問的模式不替使用者帶過來
         if (Text("permissionMode") is "default" or "acceptEdits" or "plan" or "auto") options.AddRange(["--permission-mode", Text("permissionMode")]);
@@ -63,7 +70,7 @@ static class Conversations
         return new(id, Text("title"), Project(Text("originCwd").Length == 0 ? Text("cwd") : Text("originCwd")), Yes("isStarred"),
             data["lastActivityAt"] is JsonValue time && time.TryGetValue<double>(out var used) ? (long)used : 0, false)
         {
-            Cwd = Text("cwd"), Desktop = Text("sessionId").StartsWith("local_") ? Text("sessionId") : null, Options = [.. options],
+            Cwd = Text("cwd"), Desktop = Text("sessionId").StartsWith("local_") ? Text("sessionId") : null, Options = [.. options], Archived = Yes("isArchived"),
         };
     }
 
@@ -146,5 +153,58 @@ static class Conversations
         {
             return null;
         }
+    }
+}
+
+/// <summary>由這個 App 在背景開著的對話，以及從什麼時候開始沒事做。名單存在狀態資料夾，App 重開之後才記得要放手。</summary>
+sealed class Held(Func<double> now)
+{
+    /// <summary>閒置這麼久（秒）就放掉，下次說話再叫醒。</summary>
+    private const double Idle = 600;
+
+    private readonly Dictionary<string, double?> all = [];
+
+    public string[] Ids => [.. all.Keys];
+
+    /// <summary>放回上次關掉 App 時的名單，閒置時間從現在重新算。已經結束的，下一次整理就會拿掉。</summary>
+    public void Restore(IEnumerable<string> saved)
+    {
+        foreach (var id in saved) all[id] = now();
+    }
+
+    /// <summary>背景那一個還在。只剩桌面版開著的不是這個 App 開的，不能替使用者停掉。</summary>
+    private static bool Behind(string id, List<(string Id, bool Desktop)> running) => running.Any(r => r.Id == id && !r.Desktop);
+
+    public bool Has(string id) => all.ContainsKey(id);
+    public void Add(string id) => all[id] = null;
+
+    /// <summary>從名單拿掉；回傳背景那一個是不是還在、要不要放手。</summary>
+    public bool Remove(string id, List<(string Id, bool Desktop)> running) => all.Remove(id) && Behind(id, running);
+
+    /// <summary>現在該放手的，並從名單拿掉：閒置太久，或使用者已經在 Claude 裡打開同一個。</summary>
+    public string[] Done(List<(string Id, bool Desktop)> running, Func<string, bool> busy)
+    {
+        var done = new List<string>();
+        foreach (var (id, idle) in all.ToArray())
+        {
+            if (!Behind(id, running))
+            {
+                all.Remove(id); // 已經自己結束了
+            }
+            else if (busy(id))
+            {
+                all[id] = null;
+            }
+            else if (running.Any(r => r.Id == id && r.Desktop) || now() - (idle ?? now()) > Idle)
+            {
+                all.Remove(id);
+                done.Add(id);
+            }
+            else
+            {
+                all[id] = idle ?? now();
+            }
+        }
+        return [.. done];
     }
 }

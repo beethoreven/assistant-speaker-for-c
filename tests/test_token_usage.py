@@ -2,10 +2,11 @@
 
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
-from assistant_arthur import features, token_report, token_usage as tu, tokenctl
+from assistant_arthur import features, state, token_report, token_usage as tu, tokenctl
 
 T0 = datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc)
 RESET = "2026-12-26T00:00:00.000Z"
@@ -184,8 +185,8 @@ def test_usage_elsewhere_is_reported(desk, capsys):
 def test_worktree_belongs_to_its_project():
     from pathlib import Path
 
-    assert Path(tokenctl.project_folder("/work/demo/.claude/worktrees/x")) == Path("/work/demo")
-    assert tokenctl.project_folder("/work/demo") == "/work/demo"
+    assert Path(state.project_folder("/work/demo/.claude/worktrees/x")) == Path("/work/demo")
+    assert state.project_folder("/work/demo") == "/work/demo"
 
 
 def user(text, **extra):
@@ -333,6 +334,38 @@ def test_weekly_summary_is_off_by_default_and_never_overwrites_a_broken_file(des
     with pytest.raises(ValueError):
         weeks(clock, 7)
     assert tokenctl.weeks_path().read_text(encoding="utf-8") == "壞掉"
+
+
+def test_files_being_replaced_are_read_again(desk, capsys, monkeypatch):
+    """Windows 上剛好在換檔的那一瞬間讀不到：每次都要讀第二遍才讀得到，不能中斷，也不能當成沒有。"""
+    _, base, clock = desk
+    features.set_enabled("token_weekly", True)
+    token_report.set_week_reset(5, "08:00", T0)
+    state.write_atomic(tokenctl.folder() / "plan-changed", T0.isoformat())
+    write(base / "sid.jsonl", line("a", 1))
+    tokenctl.add_projects(["/work/demo"])
+    _, saved = weeks(clock, 7)
+    clock["now"] = T0
+    real, waiting, names = Path.read_text, set(), set()
+
+    def read(path, *args, **kwargs):
+        if path.is_relative_to(tokenctl.folder()) and path not in waiting:
+            waiting.add(path)
+            names.add(path.name)
+            raise PermissionError(13, "being replaced")
+        waiting.discard(path)
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read)
+    assert tokenctl.plan_changed_at() == T0 and tokenctl.projects() == ["/work/demo"]
+    assert token_report.read_weeks(tokenctl.weeks_path()) == saved and len(saved) == 1
+    assert tokenctl.main(["start", *official(2)]) == 0 and tokenctl.main(["start"]) == 0
+    assert "已經在記錄了" in capsys.readouterr().out
+    assert tokenctl.main(["status"]) == 0 and "記錄中：demo" in capsys.readouterr().out
+    clock["now"] = T0 + timedelta(minutes=20)
+    assert tokenctl.main(["stop", *official(8)]) == 0
+    assert token_report._own_week_reset() != token_report.DEFAULT_WEEK_RESET
+    assert {"plan-changed", "projects.txt", "weekly.json", "observations.jsonl", "index.json", "week-reset.txt", "sid.json"} <= names
 
 
 def test_share_is_the_largest_estimate_as_a_decimal():

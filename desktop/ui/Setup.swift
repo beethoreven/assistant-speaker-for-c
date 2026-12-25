@@ -17,6 +17,8 @@ import SwiftUI
     /// 沒有能用的 Claude Code：沒裝，或裝了沒登入。
     enum Claude: String { case missing, signedOut = "signed_out" }
     var step = Step.ask
+    /// 正在做的事不能中途換掉。
+    var busy: Bool { [.working, .connecting, .restoring].contains(step) }
     /// 鎖住時控制台和對話都不能用，一打開就回到說明。
     private(set) var lock: Claude?
     /// 第一次裝：設定完要選功能，再帶到「建模」頁。
@@ -111,7 +113,7 @@ import SwiftUI
     func open(at first: Step? = nil) {
         let service = ProcessInfo.processInfo.environment["HOME"].flatMap { NSDictionary(contentsOfFile: "\($0)/Library/LaunchAgents/com.assistant-arthur.dashboard.plist") }
         other = service?["WorkingDirectory"] as? String ?? ""
-        step = first ?? (Bundle.main.bundlePath == Self.place ? .ask : .misplaced)
+        if !busy { step = first ?? (Bundle.main.bundlePath == Self.place ? .ask : .misplaced) }
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 430), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
             window.title = "設定助教阿蛇"
@@ -160,9 +162,9 @@ import SwiftUI
     func install(quietly: Bool = false) async {
         step = .working
         do {
-            fresh = try await run("fresh") == "yes" // 要在安裝之前問，裝完就不是第一次了
+            fresh = try await run("fresh") == "yes" || fresh // 要在安裝之前問，裝完就不是第一次了；沒裝成再試一次的，還是第一次
             _ = try await run("install")
-            guard await answers() else { throw ServiceError(errorDescription: "背景服務裝好了，但一直沒有回應。請重新登入 Mac 再試一次。") }
+            guard await answers() else { throw ServiceError(errorDescription: "背景服務裝好了，但一直連不上。\(Service.shared.offline ?? "") 還是不行的話，重新登入 Mac 再試一次。") }
             if Bundle.main.bundlePath == Self.place, FileManager.default.fileExists(atPath: Self.formerPlace) {
                 try? FileManager.default.trashItem(at: URL(fileURLWithPath: Self.formerPlace), resultingItemURL: nil)
             }
@@ -170,8 +172,8 @@ import SwiftUI
             step = place.state?.place == nil ? .place : .ready
             if quietly, place.state != nil, step == .place, Service.shared.on("backup") { open(at: .place) } // 從還不能選位置的版本更新上來的，不問的話備份會一直失敗
         } catch {
-            fail(error.localizedDescription) { await self.install() }
-            if quietly { Service.shared.say("更新後重新設定失敗：\(error.localizedDescription)") }
+            fail((quietly ? "更新後重新設定失敗：" : "") + error.localizedDescription) { await self.install() }
+            if quietly { open(at: step) } // 自己開始做的，沒有人在看，要跳出來說
         }
     }
 
@@ -200,7 +202,12 @@ import SwiftUI
     /// 先列出會新增、會改到什麼，使用者看過才真的拿回來。
     func list() async {
         step = .listing
-        do { step = .choose(try await Service.shared.get("/api/restore", Restorable.self)) } catch { fail(error.localizedDescription) { await self.list() } }
+        do {
+            let found = try await Service.shared.get("/api/restore", Restorable.self)
+            if step == .listing { step = .choose(found) } // 等的時候可能又去做別的了
+        } catch {
+            if step == .listing { fail(error.localizedDescription) { await self.list() } }
+        }
     }
 
     /// 人物、設定、紀錄和 Claude Code 的設定都從 GitHub 上的備份拿回來。`replace` 是這台已經有、但要換成備份的。
@@ -238,17 +245,21 @@ import SwiftUI
 
     /// 從這台電腦移除：先拿掉掛在 Claude Code 和系統上的，再把 App（和資料）丟進垃圾桶。
     func remove(dataToo: Bool) async {
-        do {
-            _ = try await run("uninstall")
-            try FileManager.default.trashItem(at: Bundle.main.bundleURL, resultingItemURL: nil)
-            if dataToo {
-                try FileManager.default.trashItem(at: Self.stateFolder, resultingItemURL: nil)
-                if let name = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: name) }
-            }
-            App.shared.send("quit")
-        } catch {
-            Service.shared.say("移除失敗：\(error.localizedDescription)")
+        do { _ = try await run("uninstall") } catch { return Service.shared.say("移除失敗：\(error.localizedDescription)") }
+        // 到這裡已經拿掉了，之後沒做成的只是檔案沒刪掉：一樣沒做成不影響下一樣，最後照樣結束
+        var left: [String] = []
+        for place in dataToo ? [Bundle.main.bundleURL, Self.stateFolder] : [Bundle.main.bundleURL] {
+            do { try FileManager.default.trashItem(at: place, resultingItemURL: nil) } catch { left.append("\(place.path)\n（\(error.localizedDescription)）") }
         }
+        if dataToo, let name = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: name) }
+        if !left.isEmpty { // App 馬上就要結束，要用會停住等使用者按的視窗
+            let alert = NSAlert()
+            alert.messageText = "已經從 Claude Code 拿掉了，但是下面的沒刪掉，請自己刪"
+            alert.informativeText = left.joined(separator: "\n\n")
+            NSApp.activate()
+            _ = alert.runModal()
+        }
+        App.shared.send("quit")
     }
 }
 
@@ -300,7 +311,7 @@ private struct SetupView: View {
         case .ready:
             Label("設定好了，重新打開 Claude 之後生效。", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
             Text("以前備份過的話，可以一次拿回來：人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，再決定要不要做。").fixedSize(horizontal: false, vertical: true)
-            Text("備份裡沒有金鑰：微軟語音、Claude API 和 Hugging Face 的金鑰，不在這台的話要重新填。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
+            Text("微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填。看起來有金鑰的檔案也沒有備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
         case .listing:
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("正在看備份裡有什麼…") }
         case .choose(let found): RestoreList(found: found, settings: $settings, replace: $replace)
@@ -400,7 +411,7 @@ struct RestoreCard: View {
     @State private var service = Service.shared
 
     var body: some View {
-        Card("備份位置", note: "全部的備份都放在你自己 GitHub 的私人 repo，只有你看得到。金鑰不會備份。") {
+        Card("備份位置", note: "全部的備份都放在你自己 GitHub 的私人 repo，只有你看得到。你填的金鑰不會備份，換電腦要重新填；skill、記憶裡看起來有金鑰的檔案會跳過。") {
             LabeledContent(place.state?.place.map { "\($0.owner)：\($0.repos.joined(separator: "、"))" } ?? (place.problem.isEmpty ? "還沒選" : place.problem)) {
                 Button(place.state?.place == nil ? "選擇…" : "更換…") { setup.open(at: .place) }
             }
@@ -408,7 +419,7 @@ struct RestoreCard: View {
         .task(id: service.offline == nil) { await place.refresh() }
         Card("從備份拿回來", note: "人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，原本的會另外留一份。") {
             HStack {
-                Button("看看有什麼可以拿回來…") { setup.open(at: .listing); Task { await setup.list() } }.disabled(setup.step == .restoring)
+                Button("看看有什麼可以拿回來…") { setup.open(at: .listing); Task { await setup.list() } }.disabled(setup.busy)
                 if setup.waiting { Button("設定助教阿蛇…") { setup.open() } }
             }
         }
@@ -434,6 +445,9 @@ struct RemoveCard: View {
         Card("從這台電腦移除", note: "拿掉 Claude Code 裡的 skill 和 hook、背景服務和排程，再把 App 移到垃圾桶。金鑰會留著。") {
             Button("移除助教阿蛇…", role: .destructive) { asking = true }.disabled(modeling.state == nil)
             if !lost.isEmpty { Text(lost).font(.callout).foregroundStyle(.orange) }
+            Text("用 GitHub 登入過的話，登入會留在這台電腦上。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。")
+                .font(.callout).foregroundStyle(Look.shared.theme.muted).fixedSize(horizontal: false, vertical: true)
+            Link("打開 GitHub 的設定", destination: URL(string: "https://github.com/settings/applications")!).font(.callout)
         }
         .task(id: service.offline == nil) { await modeling.refresh() } // 服務恢復連線時要再查一次，不然按鈕會一直不能按
         .confirmationDialog("移除助教阿蛇？", isPresented: $asking) {

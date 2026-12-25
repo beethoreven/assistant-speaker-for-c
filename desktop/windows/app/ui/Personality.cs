@@ -7,18 +7,71 @@ static class CharacterEditor
 {
     private record Answer(Persona.Manner Style, Dictionary<string, string> Replace, string Summary);
 
-    public static void Open(Persona from)
+    /// <summary>請 Claude 照描述調個性：還在等，還是調好了、沒調成。</summary>
+    internal record Tuning(bool Running, bool Ok = true, string Note = "");
+
+    // 關掉面板之後事情還在做，所以記在面板外面
+    private static readonly Dictionary<string, Tuning> tunings = [];
+    private static Task<bool> saving = Task.FromResult(true); // 最後一次存檔，結果是有沒有存成
+    private static (string Id, Action<Answer> Take)? open; // 開著的面板
+
+    /// <summary>這個角色調到哪裡了；沒有在調，或結果已經看過了，就是 null。</summary>
+    internal static Tuning? Tuned(string id) => tunings.GetValueOrDefault(id);
+
+    public static void Open(Persona from) => Dashboard.Sheet(Panel(from), 640, 700, () => Ui.Run(() => Closed(from.Id)));
+
+    internal static async Task Closed(string id)
+    {
+        open = null;
+        if (Tuned(id) is { Running: false }) tunings.Remove(id);
+        await saving; // 剛改的存好再重讀，不然再打開會是舊的
+        await Modeling.Refresh();
+    }
+
+    private static async Task Tune(string id, string description, string[] faces)
+    {
+        if (Tuned(id) is { Running: true }) return;
+        Turn(new(true));
+        try
+        {
+            var answer = Service.Read<Answer>(await Service.Post("/api/characters/tune", new { description, faces }));
+            if (open?.Id != id) // 面板關掉了：只存調好的這兩樣，名字、描述和聲音後來可能又改過
+            {
+                await saving;
+                await Service.Post("/api/characters/save", new { id, style = answer.Style.Fields, replace = answer.Replace });
+                await Modeling.Refresh();
+            }
+            if (open is { } panel && panel.Id == id) panel.Take(answer); // 由面板存，才不會跟正在拉的拉桿互相蓋掉
+            Turn(new(false, true, answer.Summary));
+        }
+        catch (Exception error)
+        {
+            Turn(new(false, false, Service.Explain(error)));
+        }
+
+        void Turn(Tuning now)
+        {
+            tunings[id] = now;
+            Ui.Refresh();
+        }
+    }
+
+    internal static UIElement Panel(Persona from)
     {
         var character = from;
         var note = "";
-        var asking = false;
         var saves = 0;
         var shown = 0; // 個性由 Claude 改過，拉桿要重畫
-        var saving = Task.FromResult(true); // 最後一次存檔，結果是有沒有存成
         var exported = "";
+        open = (from.Id, answer =>
+        {
+            shown++;
+            Change(character with { Style = answer.Style, Replace = answer.Replace });
+        });
 
         string[] Faces() => App.State.Avatars.FirstOrDefault(a => a.Id == character.Id)?.Faces ?? [];
         bool Current() => App.State.Avatar == character.Id;
+        bool Asking() => Tuned(character.Id) is { Running: true };
         Persona? Mine() => Modeling.State?.Characters.FirstOrDefault(c => c.Id == character.Id);
         ModelingState.Project? Making() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == character.Id && p.Step != "done");
         ModelingState.Finished? Finished() => Modeling.State?.Projects.FirstOrDefault(p => p.Id == character.Id)?.Finished;
@@ -26,7 +79,7 @@ static class CharacterEditor
         // 重做的樣子：正在做、做完的訊息、停下來的原因，或是可以重做和放圖
         IEnumerable<UIElement?> Remake(ModelingState.Shut second)
         {
-            Button Redo(string label) => Kit.Button(label, () => Ui.Run(() => Modeling.Act("retry", new { id = character.Id })));
+            Button Redo(string label) => Kit.Button(label, () => { }).Busy(() => Modeling.Act("retry", new { id = character.Id }));
             var making = Making();
             if (making is { Working: true }) return [Kit.Waiting(making.Message)];
             return [
@@ -55,6 +108,8 @@ static class CharacterEditor
             try
             {
                 await Service.Post("/api/characters/save", new { id = now.Id, name = now.Name, description = now.Description, style = now.Style.Fields, replace = now.Replace, voice = now.Voice });
+                note = ""; // 上一次沒存成的說明
+                Ui.Refresh();
                 return true;
             }
             catch (Exception error)
@@ -72,25 +127,6 @@ static class CharacterEditor
             Ui.Refresh();
             var saved = await saving || await (saving = Save(character)); // 上次沒存成就再試一次
             exported = saved ? await Modeling.Export(character) : "剛改的沒存成，先不匯出";
-            Ui.Refresh();
-        }
-
-        async Task Tune()
-        {
-            (asking, note) = (true, "");
-            Ui.Refresh();
-            try
-            {
-                var answer = Service.Read<Answer>(await Service.Post("/api/characters/tune", new { description = character.Description, faces = Faces() }));
-                shown++;
-                note = answer.Summary;
-                Change(character with { Style = answer.Style, Replace = answer.Replace });
-            }
-            catch (Exception error)
-            {
-                note = error.Message;
-            }
-            asking = false;
             Ui.Refresh();
         }
 
@@ -127,8 +163,8 @@ static class CharacterEditor
             Kit.Card(Kit.Row(14, Kit.Portrait(character.Portrait, 64), Kit.Column(5, Kit.Caption("名字").Muted(), title).Fill()),
                 new Live(() => new { current = Current(), character.Name }, () => Current() ? null : Kit.Item("換成這個角色，才看得到調整的效果", Kit.Main($"換成{character.Name}", () => App.SetAvatar(character.Id))))),
             Kit.Card("個性", "", null, words,
-                Kit.Row(10, Kit.Button("請 Claude 照描述調整", () => Ui.Run(Tune)).Unless(() => asking || character.Description.Trim().Length == 0),
-                    new Live(() => asking, () => asking ? Kit.Spinner() : null), Kit.Say(() => note, 13).Muted().Fill()),
+                Kit.Row(10, Kit.Button("請 Claude 照描述調整", () => { note = ""; Ui.Run(() => Tune(character.Id, character.Description, Faces())); }).Unless(() => Asking() || character.Description.Trim().Length == 0),
+                    new Live(() => Asking(), () => Asking() ? Kit.Spinner() : null), Kit.Say(() => note.Length > 0 ? note : Tuned(character.Id)?.Note ?? "", 13).Muted().Fill()),
                 new Live(() => shown, () => Kit.Column(12,
                     Slider("笑的程度", "不會笑", "愛笑", s => s.Smile, (s, v) => s with { Smile = v }, 0, 1),
                     Slider("表情的幅度", "冷淡", "誇張", s => s.Energy, (s, v) => s with { Energy = v }, 0.3, 1.5),
@@ -157,8 +193,8 @@ static class CharacterEditor
                     catch (Exception error) { note = error.Message; Ui.Refresh(); }
                 })).Unless(() => character.Voice.Length == 0)))));
 
-        Dashboard.Sheet(SheetView.Build(null, body, Kit.Row(8, Kit.Danger("刪除這個角色…", () => Dashboard.Ask($"刪除「{character.Name}」？", "角色檔和調好的個性會移到資源回收筒，後悔了可以從那裡放回去。", ("移到資源回收筒", true, Remove))),
+        return SheetView.Build(null, body, Kit.Row(8, Kit.Danger("刪除這個角色…", () => Dashboard.Ask($"刪除「{character.Name}」？", "角色檔和調好的個性會移到資源回收筒，後悔了可以從那裡放回去。", ("移到資源回收筒", true, Remove))),
             Kit.Button("匯出模型…", () => { }).Busy(Export).Tip("存成一個檔案，連同個性、表情和配的聲音。對方匯入就能用；參考圖、畫風和金鑰都不在裡面"),
-            Kit.Say(() => exported, 13).One().Muted().Fill(), Kit.Main("完成", Dashboard.Dismiss))), 640, 700, () => _ = Modeling.Refresh());
+            Kit.Say(() => exported, 13).One().Muted().Fill(), Kit.Main("完成", Dashboard.Dismiss)));
     }
 }

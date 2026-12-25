@@ -89,3 +89,35 @@ def test_day_records_use_local_midnight(tmp_path):
         moment = time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
         os.utime(folder / f"{name}.md", (moment, moment))
     assert [p.stem for _, p in handoff.day_records("2026-12-22")] == ["b"]
+
+
+def test_reading_waits_for_a_file_that_is_being_replaced(tmp_path, monkeypatch):
+    """Windows 上別的程式正在換掉檔案的那一瞬間讀不到，等一下就好，不能當成壞掉。"""
+    path, tries = tmp_path / "runs.json", []
+    path.write_text("{}", encoding="utf-8")
+    real = Path.read_text
+
+    def busy_twice(self, *args, **kwargs):
+        tries.append(1)
+        if len(tries) < 3:
+            raise PermissionError(13, "being replaced")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", busy_twice)
+    assert state.read_text(path) == "{}" and len(tries) == 3
+
+
+def test_logging_an_error_never_raises(tmp_path, monkeypatch):
+    """記錄錯誤都在 except 裡呼叫：紀錄檔剛好被占著時再拋一次，外面的迴圈就停了。"""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    log = state.state_dir() / "error.log"
+    log.write_text("x" * 200_001, encoding="utf-8")
+
+    def busy(*args, **kwargs):
+        raise PermissionError(13, "in use")
+
+    monkeypatch.setattr(Path, "unlink", busy)
+    state.log_error("test", RuntimeError("第一筆"))
+    assert "第一筆" in log.read_text(encoding="utf-8")
+    monkeypatch.setattr("builtins.open", busy)
+    state.log_error("test", RuntimeError("第二筆"))
