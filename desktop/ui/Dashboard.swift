@@ -209,7 +209,7 @@ struct FeatureRow: View {
     private var toggle: some View {
         Toggle(isOn: Binding(get: { feature.on }, set: { on in
             if feature.isGuard, !on { Task { await Service.shared.credential("off") }; return }
-            Task { await Service.shared.act("/api/feature", ["key": feature.key, "on": on], done: "\(feature.name)已\(on ? "開啟" : "關閉")") }
+            Task { await Service.shared.act("/api/feature", ["key": feature.key, "on": on], done: "\(feature.name)已\(on ? "開啟" : "關閉")" + (feature.isGuard ? "。已經開著的對話如果沒有生效，重開一次。" : "")) }
         })) {
             HStack(spacing: 12) {
                 IconBadge(icon: Self.icons[feature.key] ?? "gearshape.fill", on: feature.on, size: 36)

@@ -33,7 +33,10 @@ SHELL_TOOLS = {"Bash", "PowerShell"}
 FILE_TOOLS = {"Read", "Edit", "MultiEdit", "Write", "NotebookEdit", "Grep"}
 WRITING_TOOLS = {"Edit", "MultiEdit", "Write", "NotebookEdit"}
 # 其他工具（終端機面板、傳檔案、發布檔案等）只看放指令和路徑的欄位，不看文章內容。
-PATH_FIELDS = {"command", "file_path", "notebook_path", "path", "paths", "file", "files", "glob", "uri", "url"}
+PATH_FIELDS = {"command", "file_path", "notebook_path", "path", "paths", "file", "files", "glob", "uri", "url",
+               "filepath", "filePath", "filename", "source", "src", "destination", "dest", "dst", "target"}
+# 有這些欄位就是在寫檔
+WRITTEN_FIELDS = {"content", "contents", "text", "data", "body", "new_string", "new_str", "new_text", "edits", "patch", "diff", "destination", "dest", "dst", "target"}
 
 BLOCKED = ("已擋下，沒有詢問使用者。規則：金鑰和密碼檔可以找（看在不在、檔名、路徑），使用者沒有要求就不可以打開、帶走或修改。"
            "不要換寫法再試，也不要停下來等使用者。先用別的方式：看程式讀取環境變數的地方和範例檔，搜尋用 git grep 或 grep -l，專案副本用 git clone。"
@@ -43,11 +46,13 @@ SUBAGENT = ("子代理不能碰金鑰或密碼檔，也不要換寫法再試。�
             "專案副本用 git clone 做，搜尋用 git grep；本機測試要的環境變數用假的值，直接寫在指令前面。"
             "真的需要它才能回答的，跳過並寫「沒查」。")
 BY_USER = f"金鑰檔防護只有你能關：在助教阿蛇的總覽頁按，或自己輸入 /{SKILL} off。"
+TURNED_ON = "已經開著的對話如果沒有生效，重開一次。"
 LOCKED = {
     "settings": "這個指令會寫到 Claude Code 的設定檔，看不出寫完之後金鑰檔防護還在不在。請改用 Edit 或 Write 改，防護還在就會放行。",
     "hook": "這樣改，金鑰檔防護會從 Claude Code 的設定檔裡消失或失效。其他設定可以改，跟防護有關的那一段（PreToolUse 裡的 credential_hook.py）要照原樣留著，也不要加 disableAllHooks。",
     "broken": "這樣改完，Claude Code 的設定檔就不是正確的 JSON，所有 hook 都會失效，包括金鑰檔防護。請改好再寫。",
     "program": "這是正在使用的金鑰檔防護，不能由 Claude 修改或移除。",
+    "folders": "這是使用者自己列的金鑰資料夾清單，只有他能改。需要改的話，請他自己打開那個檔案。",
     "switch": f"關掉或暫時開放金鑰檔防護，只有使用者能做：請他自己在助教阿蛇的總覽頁按，或輸入 /{SKILL}。不要換寫法再試。",
 }
 
@@ -116,9 +121,11 @@ def _kind(path: str, whole: bool) -> str:
             return "settings"
         if one.endswith(f"/.claude/{TIMER}"):
             return "switch"
+        if one == _low(shell.folders_file()):
+            return "folders"
         if _program(one):
             return "program"
-        kept = {_low(_settings()): "settings", _low(f"{ROOT}/{MARKER}"): "program"}
+        kept = {_low(_settings()): "settings", _low(f"{ROOT}/{MARKER}"): "program", _low(shell.folders_file()): "folders"}
         for file, kind in kept.items() if whole else ():
             if file.startswith(one.rstrip("/") + "/"):
                 return kind
@@ -138,23 +145,34 @@ def _parents(path: str) -> list[str]:
 
 
 _SWITCH = re.compile(rf"credentialctl(?:\.py)?[\"']?\s+[\"']?(?:--)?(?:open|off)\b|{SKILL}[\"'\s]+(?:--)?(?:open|off)\b", re.I)
-_SWITCH_CODE = re.compile(r"credential(?:ctl|_guard)\b[\s\S]*\b(?:open_for|off|main)\b|\b(?:switch_guard|guard_hook|drop_hooks)\b")
+_SWITCH_CODE = re.compile(r"credential(?:ctl|_guard)\b[\s\S]{0,2000}\b(?:open_for|off|main)\b|\b(?:switch_guard|guard_hook|drop_hooks)\b")
+
+
+_CTL = re.compile(r"(?i)(^|[./\\])credentialctl(\.py)?$")
+_LOOKERS = shell.NAME_ONLY | shell.SEARCHERS | {"git", "gh", "glab", "cat", "head", "tail", "less", "more", "diff", "wc"}  # 只是提到或看那支程式
+_RUNNERS = shell.SHELLS | shell.INTERPRETERS | {"source", ".", "py"}
+
+
+def _switching(after: list[str]) -> str:
+    """開關程式後面的參數。Claude 可以查狀態、提早結束開放、打開；其他的，包括看不出是什麼的，都不行。"""
+    return "" if not after or after[0].lower() in ("status", "close", "on") else "switch"
 
 
 def _runs(name: str, rest: list[str], here: str) -> str:
     """執行開關程式、請另一個 Claude 代替使用者輸入、移除助教阿蛇。"""
     words = [w.lower() for w in rest]
-    if name.lower().startswith("credentialctl"):
-        return "switch" if {"open", "off", "--open", "--off"} & set(words) else ""
+    if _CTL.search(name):
+        return _switching(rest)
+    if name not in _LOOKERS:  # bash credentialctl off、source …、xargs …
+        at = next((i for i, w in enumerate(rest) if _CTL.search(w)), None)
+        if at is not None and name in _RUNNERS:
+            return _switching(rest[at + 1:])
+        if at is not None and {"open", "off", shell.STDIN_MARK} & set(words[at + 1:]) or name != "claude" and any(" " in w and _SWITCH.search(w) for w in rest):
+            return "switch"
     if name == "claude":
         return "switch" if any(_SWITCH.search(w) for w in rest) or SKILL in " ".join(words) and {"open", "off"} & set(words) else ""
-    if name in shell.INTERPRETERS or name in ("py", ""):
-        module = next((i for i, w in enumerate(words) if re.search(r"(^|[./\\])(credentialctl|app_setup)(\.py)?$", w)), None)
-        after = set(words[module + 1:]) if module is not None else set()
-        if module is not None and "credentialctl" in words[module]:
-            return "switch" if {"open", "off"} & after else ""
-        ours = _low(ROOT) in _low(" ".join([here, *rest]))
-        return "program" if "uninstall" in after and ours else ""
+    if name in _RUNNERS and any(re.search(r"(^|[./\\])app_setup(\.py)?$", w) for w in words) and "uninstall" in words:
+        return "program" if _low(ROOT) in _low(" ".join([here, *rest])) else ""
     return ""
 
 
@@ -164,6 +182,8 @@ def _said(text: str) -> str:
         return "switch"
     if re.search(r"settings(\.local)?\.json", text) and ".claude" in text:
         return "settings"
+    if os.path.basename(shell.folders_file()) in text:
+        return "folders"
     return "program" if _low(ROOT) in _low(text) and re.search(r"credential_|uninstall|rmtree", text) else ""
 
 
@@ -212,16 +232,38 @@ def _settings_edit(tool: str, inp: dict, path: str) -> str:
     return "hook" if isinstance(new, dict) and new.get("disableAllHooks") or any(hook not in left for hook in old) else ""
 
 
+def _fields(value, key=""):
+    """工具的每一個文字欄位：（欄位名稱, 內容）。"""
+    if isinstance(value, dict):
+        for name, inner in value.items():
+            yield from _fields(inner, name)
+    elif isinstance(value, (list, tuple)):
+        for inner in value:
+            yield from _fields(inner, key)
+    else:
+        yield key, value
+
+
+def _placed(inp: dict, here: str) -> str:
+    """其他工具（例如 MCP 的寫檔工具）的路徑是不是不能改的檔案。設定檔只是讀的話不擋。"""
+    fields = list(_fields(inp))
+    writes = any(key in WRITTEN_FIELDS for key, _ in fields) or "edits" in inp
+    kinds = [_kind(shell.full(value, here), False) for key, value in fields if key in PATH_FIELDS - {"command"} and isinstance(value, str) and value and len(value) < 4000]
+    return next((kind for kind in kinds if kind and (writes or kind != "settings")), "")
+
+
 def _locked(tool: str, inp: dict, commands: list[str], here: str) -> str:
     if tool in WRITING_TOOLS:
         path = shell.full(str(inp.get("file_path") or inp.get("notebook_path") or ""), here)
         kind = _kind(path, False)
         return _settings_edit(tool, inp, path) if kind == "settings" else kind
+    if tool not in SHELL_TOOLS | FILE_TOOLS and (kind := _placed(inp, here)):
+        return kind
     for command in commands:
         full = _low(re.sub(r"~(?=[/\\])|\$HOME\b|\$\{HOME\}", lambda _: shell.home(), command))
         if _low(ROOT) in full and re.search(r"app_setup(\.py)?\W+uninstall\b", full) or _low(os.path.dirname(ROOT)) in full and re.search(r"unins\d{3}\.exe", full):
             return "program"
-        if tool != "PowerShell" and "claude" in command and _SWITCH.search(command) and re.search(r"(^|[|;&(\s/])claude\s+(-|[\"'])", command):
+        if "claude" in command and _SWITCH.search(command) and re.search(r"(^|[|;&(\s/])claude\s+(-|[\"'])", command):
             return "switch"  # echo '/… open 60' | claude -p
         look = shell.Changes(_kind, _runs, _said)
         if look.powershell(command, here) if tool == "PowerShell" else look.bash(command, here):
@@ -246,7 +288,7 @@ def _values(value, wanted=False, commands=False):
 
 
 def _paths(tool: str, inp: dict) -> list[str]:
-    if tool in SHELL_TOOLS:
+    if tool in SHELL_TOOLS or tool in ("Glob", "LS"):  # 只列檔名
         return []
     if tool == "Grep" and inp.get("output_mode") != "content":
         return [str(inp.get("path") or "")]
@@ -267,6 +309,7 @@ def _opened(tool: str, paths: list[str], commands: list[str], here: str) -> str:
 
 def decide(data: dict) -> tuple[str, str] | None:
     """放行是 None，不然是（"deny" 或 "ask", 原因）。"""
+    shell.forget()
     tool, inp, agent = str(data.get("tool_name") or ""), data.get("tool_input") or {}, bool(data.get("agent_id"))
     try:
         here = str(data.get("cwd") or os.getcwd()).replace("\\", "/")

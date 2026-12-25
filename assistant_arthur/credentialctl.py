@@ -44,6 +44,8 @@ def main(argv: list[str]) -> int:
         if command == "off":
             print("金鑰檔防護關掉了，Claude 打開金鑰檔不會再被擋。要再打開，用 /arthur on 金鑰檔防護，或在助教阿蛇的總覽頁打開。")
             return 0
+        print(status() + credential_guard.TURNED_ON)
+        return 0
     elif command != "status":
         print(__doc__)
         return 1

@@ -313,7 +313,7 @@ static class FeatureRow
                     await Service.Credential("off");
                     return;
                 }
-                await Service.Act("/api/feature", new { key = feature.Key, on }, $"{feature.Name}已{(on ? "開啟" : "關閉")}");
+                await Service.Act("/api/feature", new { key = feature.Key, on }, $"{feature.Name}已{(on ? "開啟" : "關閉")}{(feature.IsGuard ? "。已經開著的對話如果沒有生效，重開一次。" : "")}");
                 App.Browse(); // 「跟人物對話」開或關，人物旁邊的對話框要跟著變
                 if (feature.Key == "backup") await Service.CheckProjects();
             }).Named(feature.Name);

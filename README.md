@@ -104,11 +104,14 @@ Claude 做檢查時，常常會順手打開 `.env` 或私鑰看一眼，內容�
 - **暫時開放**：在 App 的總覽頁填時間，或自己輸入 `/auto-block-credential open 90`（分鐘，也可以寫 `2h`，最長 24 小時），時間到自動恢復。開放期間每次打開還是會先問你；子代理一律不行。
 - **只有你能關掉或開放**：在 App 的總覽頁按，或自己輸入 `/auto-block-credential off`。Claude 不能執行這些開關，也不能改設定檔讓防護失效；其他設定照常可以改。
 
+金鑰放在自己的資料夾、檔名認不出來的，把資料夾列在 `~/.config/assistant-arthur/secret-folders.txt`：一行一個，例如 `~/my-keys`，`#` 開頭是註解。裡面的檔案可以列，不能打開；這份清單 Claude 可以看，不能改。
+
 hook 寫在 Claude Code 的全域設定檔裡就是開著，拿掉就是關著，所以沒打開的人不會多花任何時間。被擋的指令和檔名都不會寫進紀錄。
 
 它防的是順手去讀，或被擋之後換個寫法再試，**不保證金鑰絕對不會外流**：
 
 - 只認得常見的檔名和指令。改過名的檔案、程式自己去讀再印出來，看不到。
+- 另外開一個不載入設定的 Claude Code（例如加上 `--settings`、`--bare`），不受這個防護管。
 - 用程式拼出路徑去改設定檔，擋不住。
 - 你准許 Claude 操控電腦時，它按得到 App 裡的開關，跟你自己按分不出來。
 - 「最後列出沒做的事」要靠 Claude 照做。
@@ -522,11 +525,14 @@ While checking something, Claude often opens a `.env` file or a private key just
 - **Allow it for a while**: enter a time on the overview page of the app, or type `/auto-block-credential open 90` yourself (minutes; `2h` also works, 24 hours at most). It ends by itself. Meanwhile you are still asked every time, and subagents are always refused.
 - **Only you can turn it off or allow access**: on the overview page of the app, or by typing `/auto-block-credential off`. Claude cannot run these switches or edit the settings file in a way that disables the guard; other settings can still be edited.
 
+If you keep keys in a folder of your own under names the guard cannot recognize, list the folder in `~/.config/assistant-arthur/secret-folders.txt`, one per line, for example `~/my-keys`; lines starting with `#` are comments. The files inside can be listed but not opened. Claude can read this list but not change it.
+
 The guard is on when its hook is in Claude Code's global settings file and off when it is not, so it costs nothing when unused. Blocked commands and file names are never written to a log.
 
 It is meant for casual reading, and for trying another way after being blocked. **It does not guarantee that a key can never leak**:
 
 - It only knows common file names and commands. A renamed file, or a program that reads the file itself and prints it, goes unseen.
+- Another Claude Code started without your settings (for example with `--settings` or `--bare`) is not covered.
 - A program that assembles the path of the settings file piece by piece is not caught.
 - If you let Claude control the computer, it can press the switch in the app, and that looks the same as you pressing it.
 - Listing the skipped steps at the end depends on Claude doing so.

@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from assistant_arthur import features
+from assistant_arthur import credential_guard, features
 
 
 def _when(ts: float | None) -> str:
@@ -68,7 +68,7 @@ def main(argv: list[str]) -> int:
         except ValueError as error:  # 只有使用者能關的，或 Claude Code 的設定檔改不了
             print(error)
             return 1
-        print(f"{features.BY_KEY[key].name}已{'開啟' if command == 'on' else '關閉'}。")
+        print(f"{features.BY_KEY[key].name}已{'開啟' if command == 'on' else '關閉'}。" + (credential_guard.TURNED_ON if key == features.GUARD else ""))
     elif command in ("all-off", "all-on"):
         skipped = features.set_all(command == "all-on")
         print("所有外掛功能都已" + ("關閉" if command == "all-off" else "開啟") + ("，除了這些：" if skipped else "。"))

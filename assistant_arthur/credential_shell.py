@@ -22,19 +22,18 @@ WINDOWS = os.name == "nt"
 # 檔名後面要接著結尾或 shell 會用到的符號（包含 * ? 這些萬用字元）：程式裡的 entry.key、os.environ 之類不算。
 _END = r"(?=$|[\s'\";|&()<>*?\[\]{}\\,`:#$])"
 _NOT_SAMPLE = r"(?!(?:example|sample|template)\b)"
-_NO_SAMPLE_IN = r"(?![^\s/]*(?:example|sample|template))"
+_NO_SAMPLE_IN = r"(?![^\s/]{0,200}(?:example|sample|template))"  # 比對都有長度上限：超過 hook 的時限就等於沒有檢查
 # 拆不開的指令，用這個比對整段文字。
 SECRET_FILE = re.compile(
     r"(?i)(key\.properties"
     r"|\.(jks|keystore|p12|pfx|pem|p8)" + _END +
     r"|(^|[\s/\\'\"=:<>({\[,;|&@])\.env(rc\b|[-_]" + _NOT_SAMPLE + r"\w|\." + _NOT_SAMPLE + r"[\w*?\[{$-]|" + _END + r")"
     r"|[/\\][\w.-]+\.env" + _END +
-    r"|google-services\.json|service[-_]?account[^\s/]*\.json"
+    r"|google-services\.json|service[-_]?account[^\s/]{0,200}\.json"
     r"|\bid_(?:rsa|dsa|ecdsa|ed25519)[\w-]*(?!\.pub\b)(?![\w-])"
     r"|\.git-credentials\b|\.netrc\b|\bgh[/\\]hosts\.ya?ml"
-    r"|client_secret" + _NO_SAMPLE_IN + r"[^\s/]*\.json|application_default_credentials\.json"
-    r"|(^|[\s/\\'\"=:])\.?credentials\.json" + _END +
-    r"|(^|[\s'\"=:])~[/\\]Keys\b)")
+    r"|client_secret" + _NO_SAMPLE_IN + r"[^\s/]{0,200}\.json|application_default_credentials\.json"
+    r"|(^|[\s/\\'\"=:])\.?credentials\.json" + _END + r")")
 
 # 單一檔名（不含資料夾）。整個資料夾搜尋或複製時，也用它看裡面有什麼。
 ENV_NAME = re.compile(r"(?i)^(\.env(rc|\*.*|[-_.]" + _NOT_SAMPLE + r".*)?|(?!process\.|meta\.)[\w-]+\.env)$")
@@ -53,6 +52,7 @@ MOST_FOLDERS = 2000
 
 SHELL_MARKS = ";()<>|&\n`"
 SECRET_MARK = "\0secret"  # 代表「前面找到的那個金鑰檔」，例如 $(find -name .env) 的結果
+STDIN_MARK = "\0stdin"  # xargs 從前面接來的參數，看不出是什麼
 PREFIXES = {"do", "then", "else", "if", "elif", "while", "until", "!", "{", "}", "time", "sudo", "command", "nohup", "env", "exec"}
 NAME_ONLY = {"ls", "stat", "test", "[", "[[", "echo", "printf", "du", "basename", "dirname", "realpath", "readlink", "tree",
              "fd", "locate", "mdfind", "which", "cd", "pwd", "true", "false", "export", "set", "unset", "sort", "uniq", "wc -l"}
@@ -67,10 +67,10 @@ GIT_NAME_ONLY = {"ls-files", "ls-tree", "check-ignore", "status", "commit", "rev
                  "fetch", "tag", "branch", "clone", "remote", "log"}
 CODE_READS = re.compile(r"open\(|read_text|read_bytes|readFile|createReadStream|dotenv|File\.read|IO\.read"
                         r"|subprocess|os\.system|popen|exec(?:File)?Sync|shutil|system\(|slurp")
-CODE_WRITES = re.compile(r"open\([^)]*,\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]|\.write|write_(?:text|bytes)|writeFile|appendFile|json\.dump\(|WriteAll"
+CODE_WRITES = re.compile(r"open\([^)]{0,300},\s*(?:mode\s*=\s*)?['\"][rb]*[wax+]|\.write|write_(?:text|bytes)|writeFile|appendFile|json\.dump\(|WriteAll"
                          r"|os\.(?:replace|rename|remove|truncate)|\.rename\(|unlink|rmtree|rmSync|shutil\.(?:copy|move)|copyFile|chmod"
                          r"|subprocess|os\.system|popen|exec(?:File)?Sync|system\(|open_for\(|credentialctl|switch_guard|guard_hook|drop_hooks")
-HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]*)\n(.*?)(?:\n\s*\2[ \t]*(?=\n|\)|$)|\Z)", re.S)
+HEREDOC = re.compile(r"(?<!<)<<-?\s*(['\"]?)(\w+)\1([^\n]{0,2000})\n(.*?)(?:\n\s*\2[ \t]*(?=\n|\)|$)|\Z)", re.S)
 VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 
 
@@ -93,6 +93,40 @@ def full(part: str, here: str) -> str:
     return posixpath.normpath(part if re.match(r"[A-Za-z]:", part) else posixpath.join(here, part))
 
 
+_own: list[str] | None = None
+
+
+def folders_file() -> str:
+    return os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(home(), ".config"), "assistant-arthur", "secret-folders.txt")
+
+
+def forget() -> None:
+    """下一次要用到時，重新讀使用者列的資料夾。"""
+    global _own
+    _own = None
+
+
+def own_folders() -> list[str]:
+    """使用者自己放金鑰的資料夾：裡面的檔案可以列，不能打開。secret-folders.txt 一行一個，# 開頭是註解；沒有這個檔就是沒有。"""
+    global _own
+    if _own is None:
+        try:
+            with open(folders_file(), encoding="utf-8-sig") as file:
+                lines = [line.strip() for line in file]
+        except FileNotFoundError:
+            lines = []
+        _own = [full(line, home()).casefold() for line in lines if line and not line.startswith("#")]
+    return _own
+
+
+def commands_in(text: str) -> list[str]:
+    """寫在裡面、會先執行的指令：$(…) 和 `…`。"""
+    start, end = text.find("$("), text.rfind(")")
+    found = [text[start + 2:end]] if 0 <= start < end else []
+    parts = (text[:start] + text[end + 1:] if found else text).split("`")
+    return found + parts[1:len(parts) - 1:2]
+
+
 def is_secret(token: str, here: str) -> bool:
     """這個參數是不是指向金鑰檔。"""
     if SECRET_MARK in token:
@@ -109,8 +143,8 @@ def is_secret(token: str, here: str) -> bool:
             continue
         if ENV_NAME.match(name) or SECRET_NAME.match(name) or path.casefold().endswith(("/gh/hosts.yml", "/gh/hosts.yaml")):
             return True
-        low, own = path.casefold(), home().casefold()  # Mac 和 Windows 的檔名都不分大小寫
-        if (low + "/").startswith(own + "/keys/") or low == own + "/.ssh":
+        low = path.casefold()  # Mac 和 Windows 的檔名都不分大小寫
+        if low == home().casefold() + "/.ssh" or any((low + "/").startswith(one + "/") for one in own_folders()):
             return True
         if posixpath.basename(folder).casefold() == ".ssh" and not SSH_PUBLIC.match(name):
             return True
@@ -141,6 +175,9 @@ def holds_secret(folder: str, deep: int = 3) -> bool:
 
     if not allowed(folder):
         return False
+    top = full(folder, "/").casefold()
+    if any(one == top or one.startswith(top + "/") or top.startswith(one + "/") for one in own_folders()):
+        return True
     base, seen = folder.rstrip("/\\").replace("\\", "/").count("/"), 0
     for where, folders, files in os.walk(folder):
         for name in files:
@@ -209,7 +246,7 @@ class Look:
 
         def inside(place):
             return any(names & INTERPRETERS and self.code(body, place, depth) or names & SHELLS and self.bash(body, place, depth + 1)
-                       or not quoted and any(self.bash(m, place, depth + 1) for m in re.findall(r"\$\((.*?)\)", body, re.S)) for names, quoted, body in bodies)
+                       or not quoted and any(self.bash(m, place, depth + 1) for m in commands_in(body)) for names, quoted, body in bodies)
 
         if inside(here):
             return True
@@ -289,8 +326,7 @@ class Look:
                         if words or reads or writes:
                             finish(pipe)
                 continue
-            nested = re.findall(r"\$\((.*)\)|`([^`]*)`", token, re.S)
-            if any(inside(a or b, state["here"], depth + 1) for a, b in nested):
+            if any(inside(one, state["here"], depth + 1) for one in commands_in(token)):
                 return True
             if target:
                 (reads if target == "<" else writes).append(token)
@@ -358,7 +394,7 @@ class Look:
             return self.simple("", [], reads, writes, False, here, depth)[0], False
         if name == "xargs":
             inner = [w for w in rest if not w.startswith("-")]
-            return self.segment(inner + ([SECRET_MARK] if piped else []), reads, writes, False, state, depth) if inner else (False, piped)
+            return self.segment([*inner, SECRET_MARK if piped else STDIN_MARK], reads, writes, False, state, depth) if inner else (False, piped)
         if name == "cd":
             state["here"] = full(next((w for w in rest if not w.startswith("-")), "~"), here)
             return False, False
@@ -376,7 +412,8 @@ class Reads(Look):
     """會不會打開、帶走、修改金鑰檔，或把登入憑證印出來。只是找檔名、或文字裡提到檔名，不算。"""
 
     def unsure(self, text):
-        return bool(SECRET_FILE.search(text))
+        low = text.replace("\\", "/").casefold()
+        return bool(SECRET_FILE.search(text)) or any(one in low or "~" + one.removeprefix(home().casefold()) in low for one in own_folders())
 
     def code(self, code, here, depth):
         """有讀檔的動作，而且寫到金鑰檔的路徑。"""
@@ -411,6 +448,8 @@ class Reads(Look):
             sub, rest = (rest[0], rest[1:]) if rest else ("", [])
             if sub.startswith("credential") and {"fill", "get"} & set(rest):
                 return True, False
+            if sub == "rm" and "--cached" in rest:  # 只是不再追蹤，檔案還在，也沒有打開
+                return False, mentions
             if sub in GIT_NAME_ONLY and not (sub == "log" and {"-p", "-u", "--patch"} & set(rest)):
                 return False, mentions
             if sub == "grep":
@@ -449,13 +488,28 @@ class Reads(Look):
                 return True, False
         if takes_whole_folder(name, flags, plain):
             sources = plain[:-1] if name in {"cp", "scp", "rsync", "ditto"} else plain
-            paths = [full(w, here) for w in sources]
+            paths = self._packed(rest, here) if name == "tar" else [full(w, here) for w in sources]
             found = [f for p in paths for f in (glob.glob(p) or [p]) if os.path.isdir(f)]
             if len(plain) < 2 and name in {"grep", "egrep", "fgrep", "rg"}:  # 只有要找的字，沒有寫在哪裡找
                 found = [here]
             if any(holds_secret(f) for f in found):
                 return True, False
         return False, mentions or piped
+
+    @staticmethod
+    def _packed(rest: list[str], here: str) -> list[str]:
+        """tar 要打包哪些。-C 後面的是先切換到哪裡，不是要打包的。"""
+        found, skip = [], False
+        for w in rest:
+            if skip:
+                here, skip = full(w, here), False
+            elif w in ("-C", "--directory", "--cd"):
+                skip = True
+            elif w.startswith("--directory="):
+                here = full(w.split("=", 1)[1], here)
+            elif not w.startswith("-"):
+                found.append(full(w, here))
+        return found
 
 
 class Changes(Look):
@@ -465,7 +519,7 @@ class Changes(Look):
     said(文字) 看拆不開的指令和直接寫在指令裡的程式。找到的放在 found。"""
 
     GONE = {"rm", "unlink", "shred", "rmdir"}
-    WRITTEN = {"tee", "sponge", "truncate", "chmod", "chflags", "chown"}
+    WRITTEN = {"tee", "touch", "sponge", "truncate", "chmod", "chflags", "chown"}
     PUT = {"cp", "mv", "install", "rsync", "ditto", "ln", "scp"}  # 最後一個是目的地，可能是資料夾
 
     def __init__(self, kind, runs, said):
@@ -485,8 +539,8 @@ class Changes(Look):
         return self._hit(self.said(code) or next(filter(None, named), ""))
 
     def simple(self, name, rest, reads, writes, piped, here, depth):
-        plain = [w for w in rest if not w.startswith("-") and SECRET_MARK not in w]
-        if any(self._hit(self.kind(full(w, here), False)) for w in writes if SECRET_MARK not in w) or name and self._hit(self.runs(name, rest, here)):
+        plain = [w for w in rest if not w.startswith("-") and "\0" not in w]
+        if any(self._hit(self.kind(full(w, here), False)) for w in writes if "\0" not in w) or name and self._hit(self.runs(name, rest, here)):
             return True, False
         if name in INTERPRETERS:
             hit = any(self.code(w, here, depth) for i, w in enumerate(rest) if i and rest[i - 1] in CODE_OPTIONS)

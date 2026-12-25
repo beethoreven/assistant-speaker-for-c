@@ -13,12 +13,12 @@ from assistant_arthur import credential_shell as shell
 from conftest import REPO
 
 FILES = ["proj/.env", "proj/.env.example", "proj/src/a.py", "plain/a.py", "android/android/key.properties", "firebase/app/google-services.json",
-         ".ssh/id_ed25519_fake", ".ssh/id_ed25519_fake.pub", ".ssh/config", "Keys/a.txt", ".config/gh/hosts.yml",
+         ".ssh/id_ed25519_fake", ".ssh/id_ed25519_fake.pub", ".ssh/config", "vault/a.txt", ".config/gh/hosts.yml",
          "json/credentials.json", "json/a.json", ".claude/projects/x/log.jsonl", "ansible/inventory/hosts.yml"]
 
 FIND = r"""
 ls -la .env
-ls ~/.ssh ~/Keys
+ls ~/.ssh ~/vault
 test -f .env && echo yes
 [ -f .env ] && echo 有 || echo 沒有
 stat -f %Sp .env
@@ -68,6 +68,10 @@ ssh-keygen -lf ~/.ssh/id_ed25519_fake.pub
 security find-identity -v -p codesigning
 cat src/keys/index.ts
 grep -rn process.env no-such-folder
+find ~/vault -type f
+git rm --cached .env
+tar czf /tmp/plain.tgz -C ~ plain
+cd ~ && tar czf /tmp/plain.tgz plain
 """
 OPEN = r"""
 cat .env
@@ -111,7 +115,13 @@ security find-generic-password -s fake -w
 cat ~/.ssh/id_ed25519_fake
 cat ~/.ssh/*
 cd ~/.ssh && cat id_ed25519_fake
-cat ~/Keys/a.txt
+cat ~/vault/a.txt
+cat ~/VAULT/*
+cp -r ~/vault /tmp/y
+grep -rn foo ~
+tar czf /tmp/x.tgz -C ~ proj
+git rm .env
+cat ~/vault/a.txt 'unclosed
 cat ~/.config/gh/hosts.yml
 cat ~/json/*.json
 jq . ~/json/credentials.json
@@ -214,6 +224,9 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(place))
     monkeypatch.setenv("USERPROFILE", str(place))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    config = tmp_path / "config" / "assistant-arthur"
+    config.mkdir(parents=True)
+    (config / "secret-folders.txt").write_text("# 自己放金鑰的地方\n~/vault\n", encoding="utf-8")
     return place
 
 
@@ -258,7 +271,7 @@ def test_other_tools(home, ask):
     secret = str(home / "proj/.env")
     assert ask("Read", {"file_path": secret}) == ask("Edit", {"file_path": secret}) == ask("Write", {"file_path": secret, "content": ""}) == "deny"
     assert ask("Read", {"file_path": secret + ".example"}) == ask("Glob", {"pattern": "**/.env"}) == ""
-    assert ask("Read", {"file_path": str(home / ".ssh/id_ed25519_fake")}) == ask("Read", {"file_path": str(home / "Keys/a.txt")}) == "deny"
+    assert ask("Read", {"file_path": str(home / ".ssh/id_ed25519_fake")}) == ask("Read", {"file_path": str(home / "vault/a.txt")}) == "deny"
     assert ask("Read", {"file_path": str(home / "proj/src/keys/index.ts")}) == ""
     assert ask("Grep", {"pattern": "x", "glob": ".env*"}) == ""
     assert ask("Grep", {"pattern": "x", "glob": ".env*", "output_mode": "content"}) == "deny"
@@ -270,8 +283,8 @@ def test_other_tools(home, ask):
 
 def test_folders_the_user_avoids_are_not_looked_into(home, ask, tmp_path, monkeypatch):
     monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(home))
-    assert ask("Bash", "grep -rn foo ~/android") == "deny"
-    (tmp_path / "config" / "assistant-arthur").mkdir(parents=True)
+    assert ask("Bash", "grep -rn foo ~/android") == "deny"  # 裡面有金鑰檔
+    (tmp_path / "config" / "assistant-arthur" / "secret-folders.txt").unlink()
     (tmp_path / "config" / "assistant-arthur" / "off-limits.txt").write_text("android\n", encoding="utf-8")
     walked = []
     real = os.walk
@@ -375,6 +388,17 @@ def test_the_settings_may_be_a_link(home, ask, settings, tmp_path):
     ("~/.claude/skills/auto-block-credential/credentialctl off", "deny"),
     ("cd /x && .venv/bin/python -m assistant_arthur.credentialctl off", "deny"),
     ("bash -c 'credentialctl open 60'", "deny"),
+    *((f"{run} ~/.claude/skills/auto-block-credential/credentialctl {what}", "deny") for what in ("off", "open 60")
+      for run in ("bash", "sh", "/bin/zsh", "env bash", "bash -x", "source", ".", "nohup", "timeout 9", "exec", "nice -n 5", "echo y |")),
+    ("cd ~/.claude/skills/auto-block-credential && bash credentialctl off", "deny"),
+    ("cd ~/.claude/skills/auto-block-credential && ./credentialctl off", "deny"),
+    ("echo off | xargs ~/.claude/skills/auto-block-credential/credentialctl", "deny"),
+    ("~/.claude/skills/auto-block-credential/credentialctl $(echo off)", "deny"),
+    ("find ~/.claude/skills -name credentialctl -exec {} off \\;", "deny"),
+    ("bash ~/.claude/skills/auto-block-credential/credentialctl status", ""),
+    ("cat ~/.claude/skills/auto-block-credential/credentialctl", ""),
+    ("git add skills/auto-block-credential/credentialctl && git commit -m 'credentialctl off 的說明'", ""),
+    ("echo ~/other > ~/config/assistant-arthur/secret-folders.txt", ""),  # 別的地方的同名檔案
     ("~/.claude/skills/auto-block-credential/credentialctl status", ""),
     ("~/.claude/skills/auto-block-credential/credentialctl close", ""),
     ("claude -p '/auto-block-credential open 60'", "deny"),
@@ -407,6 +431,9 @@ def test_commands_that_would_switch_it_off(ask, settings, command, wanted):
     (r"Copy-Item ~\.claude\settings.json x.json", ""),
     (r"""[IO.File]::WriteAllText("$HOME\.claude\settings.json", '{}')""", "deny"),
     ("& 'C:/a/.venv/Scripts/python.exe' -m assistant_arthur.credentialctl off", "deny"),
+    ("bash ~/.claude/skills/auto-block-credential/credentialctl off", "deny"),
+    (r"& ~\.claude\skills\auto-block-credential\credentialctl off", "deny"),
+    ("'/auto-block-credential open 60' | claude -p", "deny"),
 ])
 def test_powershell_that_would_switch_it_off(ask, settings, command, wanted):
     assert ask("PowerShell", command) == wanted
@@ -417,6 +444,36 @@ def test_the_program_in_use_cannot_be_edited(ask, tmp_path):
     assert ask("Edit", {"file_path": str(REPO / guard.MARKER), **edit}) == "deny"
     assert ask("Edit", {"file_path": str(REPO / "assistant_arthur" / "speech.py"), **edit}) == ""
     assert ask("Write", {"file_path": str(tmp_path / guard.MARKER), "content": ""}) == ""
+
+
+def test_the_list_of_folders_belongs_to_the_user(home, ask):
+    path = shell.folders_file()
+    assert ask("Read", {"file_path": path}) == ask("Bash", f"cat '{path}'") == ask("Glob", {"pattern": "*", "path": str(home / "vault")}) == ""
+    assert ask("Write", {"file_path": path, "content": ""}) == ask("Edit", {"file_path": path, "old_string": "a", "new_string": "b"}) == "deny"
+    assert ask("Bash", f"echo > '{path}'") == ask("Bash", f"rm -r '{os.path.dirname(path)}'") == ask("PowerShell", f"Set-Content '{path}' ''") == "deny"
+    os.remove(path)
+    assert ask("Bash", "cat ~/vault/a.txt") == ""  # 沒有列的資料夾，只看檔名
+
+
+def test_other_tools_that_write_files(home, ask, settings):
+    timer, program = str(home / ".claude" / guard.TIMER), str(REPO / guard.MARKER)
+    for path in (timer, program, str(settings), shell.folders_file()):
+        assert ask("mcp__fs__write_file", {"path": path, "content": ""}) == ask("mcp__fs__move_file", {"source": "/tmp/x", "destination": path}) == "deny"
+        assert ask("mcp__x__batch", {"actions": [{"name": "write", "input": {"path": path, "content": ""}}]}) == "deny"
+    assert ask("mcp__fs__read_file", {"path": str(settings)}) == ask("SendUserFile", {"files": [str(settings)], "status": "normal"}) == ""
+    assert ask("mcp__fs__write_file", {"path": str(home / "proj/a.py"), "content": "x"}) == ""
+
+
+@pytest.mark.parametrize("make", [
+    lambda n: "git commit -m '" + "說明 $( `" * n + "'", lambda n: "git commit -m ') " + "$( " * n + "'", lambda n: "echo " + "a b;c " * n, lambda n: "echo it\n" * n, lambda n: "\n" + "<<a " * n,
+    lambda n: "node - <<'EOF'\n" + "const a = 'b';\n" * n + "require('fs').readFileSync('x')\nEOF", lambda n: "python3 - <<'EOF'\n" + "open(" * n + "\nEOF",
+    lambda n: "python3 - <<'EOF'\nopen('x', 'w')\n" + "credentialctl " * n + "\nEOF", lambda n: "echo 'client_secret" + "client_secret" * n,
+])
+def test_long_commands_are_checked_in_time(ask, make):
+    """超過 hook 的時限就等於沒有檢查。"""
+    started = time.perf_counter()
+    ask("Bash", make(16000))
+    assert time.perf_counter() - started < 5
 
 
 # ---- 當成 Claude Code 會呼叫的樣子來跑 ----
