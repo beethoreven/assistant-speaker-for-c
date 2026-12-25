@@ -143,8 +143,10 @@ def git(*args: str, cwd: Path, check: bool = False) -> subprocess.CompletedProce
         timeout = max(0, min(TRANSFER_TIMEOUT, getattr(_budget, "until", math.inf) - time.monotonic()))
     try:
         done = state.run_limited(
-            # 備份要原封不動：Windows 的 git 預設會改寫換行，拿回來的檔案就跟原本的不一樣；路徑太長的檔案則是略過不說
-            ["git", "-C", str(cwd), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", *git_options(), *args], timeout=timeout,
+            # 備份要原封不動：Windows 的 git 預設會改寫換行，拿回來的檔案就跟原本的不一樣；路徑太長的檔案則是略過不說。
+            # 編碼：使用者把 git 的輸出設成別種時，_taken() 會讀成亂碼
+            ["git", "-C", str(cwd), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "i18n.commitEncoding=UTF-8",
+             "-c", "i18n.logOutputEncoding=UTF-8", *git_options(), *args], timeout=timeout,
             env=_env(cwd),
         )
     except subprocess.TimeoutExpired:
@@ -305,44 +307,71 @@ def _free(tree: Path) -> str:
     return next(name for name in names if name not in owners and not any((tree / area / name).exists() for area in AREAS))
 
 
-def claim(tree: Path, kind: str) -> tuple[str, list[str]]:
-    """備份之前認領這台的位置。回傳位置，和要跟備份一起提交的檔案。"""
-    name = slot(tree, kind)
+def claim(tree: Path, kind: str) -> tuple[str, list[str], str]:
+    """備份之前認領這台的位置。回傳位置、要跟備份一起提交的檔案，和換掉的舊位置（沒有換就是空字串，推上去之後交給 tell_moved）。"""
+    name, left, changed = slot(tree, kind), "", []
     if not place():
-        return name, []
-    changed = [name]
-    if _shared(tree, name):
-        (tree / MACHINES / name).unlink()
-        old, name = name, _free(tree)
-        state.notify("助教阿蛇：備份換了位置", f"另一台還沒更新的電腦也把備份放在 {old}，這台改放 {name}，不會再互相蓋掉。請把那一台也更新到最新版。")
-        changed.append(name)
+        return name, [], ""
+    if _taken(tree, name, *(f"{area}/{name}" for area in AREAS)):
+        left, name = name, _free(tree)
+        changed = [f"{MACHINES}/{left}", *_move(tree, left, name)]
+        (tree / MACHINES / left).unlink()  # 搬完才能刪，_move() 要靠它看出哪些是別台寫的
     if _owners(tree).get(name) != machine()["id"]:
         (tree / MACHINES).mkdir(exist_ok=True)
         (tree / MACHINES / name).write_text(machine()["id"] + "\n", encoding="utf-8", newline="\n")
-    return name, [f"{MACHINES}/{name}" for name in changed]
+    return name, [f"{MACHINES}/{name}", *changed], left
 
 
 def signed(message: str) -> str:
-    """備份的提交要寫是哪一台做的，_shared() 才分得出來。"""
+    """備份的提交要寫是哪一台做的，_taken() 才分得出來。"""
     return f"{message}\n\nmachine: {machine()['id']}"
 
 
-def _shared(tree: Path, name: str) -> bool:
-    """1.1.0 以前的版本不知道有 machines/，比這台晚加入的話會寫進這台的位置。看得出來：這台認領之後，還有不是這台做的備份。"""
-    claimed = git("log", "-1", "--format=%H", "--", f"{MACHINES}/{name}", cwd=tree).stdout.strip()
-    if not claimed or not (tree / MACHINES / name).exists():
+def _taken(tree: Path, name: str, *paths: str) -> bool:
+    """這台的位置 name 底下，paths 有沒有被別台寫過。1.1.0 以前的版本不知道有 machines/，比這台晚加入的話會寫進來。
+    看得出來：這台認領之後，還有不是這台做的備份。"""
+    if _owners(tree).get(name) != machine()["id"]:
         return False
-    log = git("log", "--format=%x1e%B", f"{claimed}..HEAD", "--", *(f"{area}/{name}" for area in AREAS), cwd=tree).stdout
+    claimed = git("log", "-1", "--format=%H", "--", f"{MACHINES}/{name}", cwd=tree).stdout.strip()
+    if not claimed:  # 剛認領，還沒提交
+        return False
+    log = git("log", "--format=%x1e%B", f"{claimed}..HEAD", "--", *paths, cwd=tree).stdout
     return any(one.startswith(BACKUPS) and f"machine: {machine()['id']}" not in one for one in log.split("\x1e"))
+
+
+def _move(tree: Path, left: str, name: str) -> list[str]:
+    """把 left 裡還是這台的東西搬到 name，回傳動過的路徑。留著的話，別台之後認領 left，兩台的東西就混在一起。專案一個一個看。"""
+    moved, project = [], AREAS[-1]
+    units = [f"{area}/{{}}" for area in AREAS[:-1]] + [f"{project}/{{}}/{path.name}" for path in (tree / project / left).glob("*")]
+    for unit in units:
+        old, new = unit.format(left), unit.format(name)
+        if (tree / old).exists() and not _taken(tree, left, old):
+            (tree / new).parent.mkdir(parents=True, exist_ok=True)
+            try:
+                (tree / old).rename(tree / new)
+            except OSError:  # Windows：裡面有檔案開著就搬不走
+                raise GitHubError("備份要換位置，但有檔案正被別的程式使用，沒有做完。等一下再試一次。") from None
+            moved += [old, new]
+    return moved
+
+
+def tell_moved(left: str, name: str) -> None:
+    """推上去之後才說，不然沒搬成也會說。全域和人物可能在兩個 repo 各搬一次，同樣的話只說一次。"""
+    told = state.state_dir() / "backup-moved.txt"
+    if not left or told.exists() and state.read_text(told) == f"{left} {name}":
+        return
+    state.notify("助教阿蛇：備份換了位置", f"有一台電腦用舊版把備份也放進 {left}，這台改放 {name}，不會再互相蓋掉。請確認每一台都更新到最新版。")
+    state.write_atomic(told, f"{left} {name}")
 
 
 def computers(tree: Path, kind: str, area: str) -> dict[str, str]:
     """同一種系統、在 area 備份過的每一台：代號 → 位置。沒有記代號的用位置的名稱代替。area 是 AREAS 的其中一個。
 
-    同一台在兩個 repo 裡的位置可能不同，所以認代號。"""
+    同一台在兩個 repo 裡的位置可能不同，所以認代號。這台的位置被別台寫過，裡面就是別台的。"""
     own, here, owners = slot(tree, kind), state.platform_name(), _owners(tree)
     names = sorted(path.name for path in (tree / area).glob(f"{here}*") if path.is_dir() and system(path.name) == here)
-    return {machine()["id"] if name == own else owners.get(name, name): name for name in names}
+    own_key = own if _taken(tree, own, f"{area}/{own}") else machine()["id"]
+    return {own_key if name == own else owners.get(name, name): name for name in names}
 
 
 def saved_at(tree: Path, area: str, name: str) -> int:
@@ -352,10 +381,10 @@ def saved_at(tree: Path, area: str, name: str) -> int:
 
 def source(tree: Path, kind: str, area: str, wanted: str = "") -> str:
     """還原用哪一個位置：使用者選的那一台（wanted，computers() 的代號）；沒選就用這台自己的，這台沒有就用同一種系統裡最近更新的。"""
-    found, own = computers(tree, kind, area), slot(tree, kind)
+    found = computers(tree, kind, area)
     if wanted:
         return found.get(wanted, "-")  # 那一台在這裡沒有備份：給一個不會存在的位置，不能換成別台的
-    return own if own in found.values() else max(found.values(), key=lambda name: saved_at(tree, area, name), default=own)
+    return found.get(machine()["id"]) or max(found.values(), key=lambda name: saved_at(tree, area, name), default=slot(tree, kind))
 
 
 def system(name: str) -> str:

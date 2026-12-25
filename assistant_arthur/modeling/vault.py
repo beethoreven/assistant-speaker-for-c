@@ -416,7 +416,7 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
     shared = category_sync.take(tree, address())  # 以前的版本把分類放在 settings/ 裡，要在換掉它之前讀
     note = _left(now) if characters_too else ""
     with _sending(tree, names):
-        github.claim(tree, "characters")
+        slot, _, left = github.claim(tree, "characters")
         settings_backup.save(_settings())
         category_sync.put(tree, shared)
         for unit in _units() if characters_too else ():
@@ -430,6 +430,7 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
         if github.staged(tree):
             if problem := _push(tree, github.signed(f"備份：{'、'.join(names) or SETTINGS_NAME}")):
                 return "", problem
+            github.tell_moved(left, slot)
             result = f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}"
     category_sync.agreed(shared)
     return result, ""

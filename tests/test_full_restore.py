@@ -413,7 +413,7 @@ def old_version(patch):
     """1.1.0：位置永遠是系統的名稱，不知道有 machines/，也不留代號。"""
     patch.setattr(github, "machine", lambda: {"id": "", "before": []})
     patch.setattr(github, "slot", lambda tree, kind: HERE)
-    patch.setattr(github, "claim", lambda tree, kind: (HERE, []))
+    patch.setattr(github, "claim", lambda tree, kind: (HERE, [], ""))
     patch.setattr(github, "signed", lambda message: message)
 
 
@@ -495,9 +495,10 @@ def test_computers_with_the_same_system_never_replace_each_other(fleet, tmp_path
     assert "machine.json" not in listed and Path(state.state_dir() / "machine.json").exists()
 
 
-def test_an_older_version_that_joins_later_does_not_share_a_place_for_long(fleet, monkeypatch):
+def test_an_older_version_that_joins_later_does_not_share_a_place_for_long(fleet, tmp_path, monkeypatch):
     told = []
     monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
+    write(tmp_path / "new" / ".gitconfig", "[i18n]\n\tlogOutputEncoding = big5\n\tcommitEncoding = big5\n")  # 使用者自己的 git 設定不影響判斷
     fleet.use("new", "新的", "+20%")
     assert fleet.saved(HERE) == ("新的", "+20%")
     with monkeypatch.context() as patch:
@@ -506,8 +507,8 @@ def test_an_older_version_that_joins_later_does_not_share_a_place_for_long(fleet
     assert fleet.saved(HERE) == ("舊的", "+10%") and not told
     fleet.use("new")
     assert fleet.saved(HERE) == ("舊的", "+10%") and fleet.saved(SECOND) == ("新的", "+20%")
-    assert told and all(SECOND in text and "更新到最新版" in text for text in told)
-    before, said = fleet.all_repos("rev-list", "main"), len(told)
+    assert len(told) == 1 and SECOND in told[0] and "更新到最新版" in told[0]  # 兩個 repo 也只說一次
+    before = fleet.all_repos("rev-list", "main")
     with monkeypatch.context() as patch:
         old_version(patch)
         fleet.use("old")
@@ -515,7 +516,48 @@ def test_an_older_version_that_joins_later_does_not_share_a_place_for_long(fleet
     fleet.use("old")  # 升級之後認領原本的位置
     fleet.use("new")
     assert fleet.saved(HERE) == ("舊的", "+10%") and fleet.saved(SECOND) == ("新的", "+20%")
-    assert len(told) == said and len(fleet.all_repos("rev-list", "main").split()) <= len(before.split()) + 2  # 只多了升級後認領的提交
+    assert len(told) == 1 and len(fleet.all_repos("rev-list", "main").split()) <= len(before.split()) + 2  # 只多了升級後認領的提交
+
+
+def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkeypatch):
+    """以前的版本預設不開全域備份，只會寫進設定那一塊。"""
+    told = []
+    monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
+    novel = write(tmp_path / "Codebase" / "novel" / "CLAUDE.md", "小說\n").parent
+    fleet.use("new", "新的", "+20%")
+    assert "推上 GitHub" in backup.project_backup(novel)
+    with monkeypatch.context() as patch:
+        old_version(patch)
+        move(tmp_path, monkeypatch, "old")
+        state.set_speech_rate("+10%")
+        github.connect()
+        vault.backup()
+
+    def shown():
+        found = full_restore.preview()
+        return found, [one["name"].partition("（")[0] + one["name"].partition(" 備份")[2] for one in found["computers"]]
+
+    move(tmp_path, monkeypatch, "new")
+    found, names = shown()  # 還沒再備份之前，那個位置的設定是別台的
+    assert names == ["這台，只有 Claude Code 的）", "另一台，只有助教阿蛇的設定）"] and not found["settings"]
+    with monkeypatch.context() as patch:  # 推不上去就沒有搬成，不能說搬了
+        patch.setattr(vault, "_push", lambda tree, message: "被拒絕")
+        with pytest.raises(backup.BackupError):
+            vault.backup()
+    assert not told and shown()[1] == names
+    fleet.use("new")
+    assert shown()[1] == ["這台）", "另一台，只有助教阿蛇的設定）"] and len(told) == 1
+    assert backup.project_changes(str(novel))["state"] == "same"  # 專案的備份跟著搬了
+
+    fleet.use("old")  # 更新之後認領原本的位置，裡面只有自己的東西
+    move(tmp_path, monkeypatch, "third")
+    github.connect()
+    found, names = shown()
+    assert sorted(names) == ["另一台）", "另一台）"]
+    kept = {full_restore.preview(one["key"])["settings"] and state.read_text(vault.settings_source(one["key"]) / "rate").strip(): one["key"] for one in found["computers"]}
+    assert set(kept) == {"+20%", "+10%"}
+    full_restore.run(True, ["claude-md"], kept["+20%"])
+    assert state.read_text(Path.home() / ".claude" / "CLAUDE.md") == "新的\n"
 
 
 def test_what_the_owner_changes_on_github_is_not_another_computer(fleet, hub, tmp_path):
@@ -549,7 +591,7 @@ def computer(tmp_path, monkeypatch):
 
 
 def test_an_empty_place_is_taken_and_an_unknown_one_is_not(computer):
-    assert github.claim(computer, "global") == (HERE, [f"machines/{HERE}"])
+    assert github.claim(computer, "global") == (HERE, [f"machines/{HERE}"], "")
     mark = computer / "machines" / HERE
     assert mark.read_text(encoding="utf-8").strip() == github.machine()["id"] and len(github.machine()["id"]) == 32
     changed = mark.stat().st_mtime_ns

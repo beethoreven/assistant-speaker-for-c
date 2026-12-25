@@ -760,7 +760,7 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
     if push:
         _require_private(origin())
     ws = workspace()
-    slot, claimed = github.claim(ws, "global")
+    slot, claimed, left = github.claim(ws, "global")
     target = f"{BACKUP_ROOT}/{slot}"
     done, skipped = build(home, ws / target)
     _git("add", "--", target, *claimed, cwd=ws, check=True)
@@ -775,6 +775,8 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
         elif push:
             pushed = _push(ws)
             result = "已提交並推上 GitHub。" if pushed.returncode == 0 else f"已提交，但推送失敗：{pushed.stderr.strip()[:300]}"
+            if pushed.returncode == 0:
+                github.tell_moved(left, slot)
         else:
             result = "已提交（沒有推送）。"
     if skipped:
@@ -944,7 +946,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     if push:
         _require_private(origin())
     ws = workspace()
-    slot, claimed = github.claim(ws, "global")
+    slot, claimed, left = github.claim(ws, "global")
     target = f"{PROJECT_ROOT}/{slot}/{name}"
     out = ws / target
     if out.exists():
@@ -1010,6 +1012,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
             if problem:  # 沒推上去就不算備份成功；提交也拿掉，畫面才不會把它當成有備份
                 _git("reset", "-q", "--hard", f"origin/{_default_branch()}", cwd=ws)
                 return f"{name}：備份失敗，沒有推上 GitHub，請稍後再備份一次：{problem}"
+            github.tell_moved(left, slot)
         _mark_project_backup(name)
         result = f"{name}：已備份 {saved} 個檔案" + (f"（外部 skill {len(external)} 個只記來源）" if external else "") + (
             "並推上 GitHub。" if push else "（沒有推送）。")

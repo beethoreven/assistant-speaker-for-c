@@ -180,7 +180,7 @@ struct RestoreList: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 if found.computers.count > 1 {
-                    Picker("用哪一台的備份", selection: Binding(get: { found.from }, set: pick)) {
+                    Picker("用哪一台的備份", selection: Binding(get: { found.from }, set: { pick($0) })) {
                         ForEach(found.computers) { Text(verbatim: $0.name).tag($0.key) }
                     }
                 }
