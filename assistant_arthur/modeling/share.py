@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import shutil
 import struct
 import time
@@ -32,6 +33,8 @@ MODEL, PROFILE, PORTRAIT, MANIFEST = "character.p2lrt", "profile.json", "portrai
 LIMITS = {MODEL: 200_000_000, PORTRAIT: 10_000_000, PROFILE: 1_000_000, MANIFEST: 100_000}
 BROKEN = "這個檔案壞掉了，或不是助教阿蛇匯出的模型，沒有匯入。"
 TOO_BIG = "這個檔案太大了，沒有匯入。"
+SIDE, PIXELS = 8192, 4 * 8192 * 8192  # 一張貼圖最長的邊、全部貼圖加起來的大小。自動綁定做出來的是幾張 4096 見方
+_PNG = re.compile(rb"\x89PNG\r\n\x1a\n.{4}IHDR(.{4})(.{4})", re.S)
 
 
 # ---- 匯出 ----
@@ -128,35 +131,50 @@ def _read(archive: zipfile.ZipFile, name: str) -> bytes:
 
 
 def _check_model(model: bytes) -> None:
-    """桌面人物會把角色本體裡壓縮的區塊整個解開，很小的檔案就能讓它用掉好幾 GB 記憶體，所以先確定解開後的大小合理，而且跟寫的一樣。
+    """桌面人物會把角色本體裡壓縮的區塊和貼圖整個解開，很小的檔案就能讓它用掉好幾 GB 記憶體，所以先確定解開後的大小合理，而且跟寫的一樣。
 
     第 2 版的格式：檔頭 32 位元組，第 8、9 個是版本（後面兩個寫什麼都照樣載入，不能一起比），第 16 個開始是區塊數；
     接著每個區塊 40 位元組，依序是名稱、版本、旗標、位置、長度、解開後的長度、檢查碼。
     旗標右移兩位再取兩位是壓縮方式：0 沒有壓縮、1 是 zlib、2 是 zstd。第 1 版沒有壓縮。"""
     if model[8:10] != b"\2\0":
-        return
-    count, stored, unpacked = int.from_bytes(model[16:20], "little"), 0, 0
+        return _check_pictures([model])
+    count, stored, unpacked, parts = int.from_bytes(model[16:20], "little"), 0, 0, []
     try:
         for flags, start, length, size in struct.iter_unpack("<6xHQQQ8x", model[32:32 + 40 * count]):
             stored, unpacked = stored + length, unpacked + size
             if unpacked > LIMITS[MODEL]:
                 raise ValueError(TOO_BIG)
             kind = flags >> 2 & 3
-            if stored > len(model) or (kind and not _unpacks(kind, model[start:start + length], size)):
+            part = model[start:start + length]
+            if stored > len(model) or (kind and (part := _unpack(kind, part, size)) is None):
                 raise ValueError(BROKEN)
+            parts.append(part)
     except struct.error as error:
         raise ValueError(BROKEN) from error
+    _check_pictures(parts)
 
 
-def _unpacks(kind: int, data: bytes, size: int) -> bool:
-    """解開後剛好是 size 這麼大。寫的跟實際的不一樣時，最多只多解一個位元組。"""
+def _check_pictures(parts: list[bytes]) -> None:
+    """貼圖是內嵌的 PNG，寬高寫在開頭：全部同一個顏色的圖，幾 KB 就能寫成幾萬像素見方。"""
+    total = 0
+    for part in parts:
+        for found in _PNG.finditer(part):
+            width, height = (int.from_bytes(number, "big") for number in found.groups())
+            total += width * height
+            if max(width, height) > SIDE or total > PIXELS:
+                raise ValueError(TOO_BIG)
+
+
+def _unpack(kind: int, data: bytes, size: int) -> bytes | None:
+    """解開後要剛好是 size 這麼大，不是就回傳 None。寫的跟實際的不一樣時，最多只多解一個位元組。"""
     from compression import zstd
 
     worker = zlib.decompressobj() if kind == 1 else zstd.ZstdDecompressor()
     try:
-        return len(worker.decompress(data, size + 1)) == size and not worker.unused_data
+        content = worker.decompress(data, size + 1)
     except (zlib.error, zstd.ZstdError):
-        return False
+        return None
+    return content if len(content) == size and not worker.unused_data else None
 
 
 def _json(data: bytes) -> dict:

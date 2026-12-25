@@ -19,8 +19,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationWillTerminateNotification, NSBackingStoreType, NSColor, NSControlStateValueOff,
-    NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem, NSNormalWindowLevel, NSPanel, NSScreen, NSStatusBar, NSStatusItem,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSApplicationWillTerminateNotification,
+    NSBackingStoreType, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSNormalWindowLevel, NSPanel, NSScreen, NSStatusBar, NSStatusItem,
     NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDidChangeOcclusionStateNotification, NSWindowDidMoveNotification,
     NSWindowOcclusionState, NSWindowStyleMask,
 };
@@ -45,12 +46,17 @@ const CAPTION: f64 = 40.0;
 const ICON: &[u8] = include_bytes!("../../assets/menubar.png");
 /// 拖動人物時，停下來這麼久才存位置。
 const SETTLED: Duration = Duration::from_millis(500);
+/// 螢幕的配置變了之後，這段時間裡的移動當成系統搬的，不是使用者擺的。
+const REARRANGING: Duration = Duration::from_secs(2);
 
 struct State {
     folder: PathBuf,
     settings: Settings,
     /// 人物最後一次移動的時間；位置還沒存的時候才有。
     moved: Option<Instant>,
+    /// 每個螢幕的位置和大小，還有上次改變的時間。
+    screens: Vec<NSRect>,
+    rearranged: Option<Instant>,
     avatars: Vec<Avatar>,
     render: Sender<Message>,
     /// 螢幕鎖定、被完全擋住時系統會通知，這時不用畫。
@@ -194,8 +200,11 @@ impl Controller {
     }
 
     fn save(&self) {
+        let origin = self.ivars().panel.frame().origin;
         let mut state = self.ivars().state.borrow_mut();
-        state.moved = None;
+        if state.moved.take().is_some() {
+            state.settings.position = Some([origin.x, origin.y]);
+        }
         if let Err(error) = state.settings.save(&state.folder) {
             log(format!("設定存不起來：{error}"));
         }
@@ -203,15 +212,38 @@ impl Controller {
 
     /// 人物移動了。拖動時會一直來，所以先記著，停下來才存。
     fn moved(&self) {
-        let origin = self.ivars().panel.frame().origin;
         let waiting = {
             let mut state = self.ivars().state.borrow_mut();
-            state.settings.position = Some([origin.x, origin.y]);
+            if state.rearranged.is_some_and(|at| at.elapsed() < REARRANGING) {
+                return;
+            }
             state.moved.replace(Instant::now()).is_some()
         };
         if !waiting {
             save_when_settled();
         }
+    }
+
+    /// 螢幕的配置變了：人物到了看不見的地方就移回來。存著的位置不改，螢幕接回去時才回得到原來的地方。
+    fn screens_changed(&self) {
+        let mtm = self.mtm();
+        let now = screens(mtm);
+        let settings = {
+            let mut state = self.ivars().state.borrow_mut();
+            if state.screens == now {
+                return; // 亮度、Dock 變了也會通知
+            }
+            state.screens = now;
+            state.moved = None; // 系統搬視窗在通知之前，還沒存的就是它搬的
+            state.rearranged = Some(Instant::now());
+            state.settings.clone()
+        };
+        // 螢幕正在切換，暫時沒有螢幕或大小還是 0；好了會再通知一次
+        if NSScreen::mainScreen(mtm).is_none_or(|screen| screen.visibleFrame().size.width < settings.width) {
+            return;
+        }
+        let panel = &self.ivars().panel;
+        panel.setFrameOrigin(placement(&settings, Some(panel.frame().origin), mtm).origin);
     }
 
     /// 結束。念到一半和剛念完的，都要等「播完了」送出去：對方沒收到的話，會用系統的聲音把同一段從頭再念一次。正忙著載入角色時不會一直等。
@@ -345,7 +377,12 @@ impl Controller {
             }
             Action::Reveal { session } => self.reveal(&session),
             Action::Answer { ask, answer } => self.chat(|chat| chat.answer(ask, &answer)),
-            Action::Dismiss { ask } => self.chat(|chat| chat.dismiss(ask)),
+            Action::Dismiss { ask } => {
+                let ours = self.ivars().state.borrow().held.ids();
+                if self.chat(|chat| chat.put_away(ask, &ours)) {
+                    ui::update(&json!({"note": "這個對話只能在這裡回答，已經告訴 Claude 你先不回答。"}));
+                }
+            }
             Action::Avatar { id } => self.set_avatar(&id),
             Action::Visible { on } => self.set_visible(on),
             Action::OnTop { on } => self.set_on_top(on),
@@ -484,6 +521,8 @@ impl Controller {
             self.ivars().panel.orderFrontRegardless();
         } else {
             self.ivars().panel.orderOut(None);
+            let ours = self.ivars().state.borrow().held.ids();
+            self.chat(|chat| chat.conceal(&ours));
         }
         self.update_drawing();
     }
@@ -566,7 +605,7 @@ impl Controller {
         let folder = self.ivars().state.borrow().folder.clone();
         let settings = Settings::load(&folder);
         self.ivars().state.borrow_mut().settings = settings.clone();
-        self.ivars().panel.setFrameOrigin(placement(&settings, self.mtm()).origin);
+        self.ivars().panel.setFrameOrigin(placement(&settings, None, self.mtm()).origin);
         self.reload();
         self.wear(&settings.avatar); // 角色本來就在、只是沒在畫面上時，重新讀不會換過去
         self.set_on_top(settings.on_top);
@@ -631,7 +670,20 @@ impl Controller {
                 browse(); // 有沒有在執行跟著變了
             }
             Command::Ask { info, answer, asked } => {
-                let _ = asked.send(self.chat(|chat| chat.ask(info, answer)));
+                let (visible, ours) = {
+                    let state = self.ivars().state.borrow();
+                    (state.settings.visible, state.held.ids())
+                };
+                if !visible && ours.contains(&info.session) {
+                    self.set_visible(true); // 在背景的對話沒有打開的畫面，把人物叫出來問
+                }
+                let _ = asked.send(self.chat(|chat| {
+                    let id = chat.ask(info, answer, &ours);
+                    if !visible {
+                        chat.conceal(&ours);
+                    }
+                    id
+                }));
             }
             Command::Withdraw(id) => self.chat(|chat| chat.dismiss(id)),
             Command::Avatar(id) => self.set_avatar(&id),
@@ -727,18 +779,25 @@ fn describe(avatar: &Avatar) -> AvatarInfo {
     AvatarInfo { id: avatar.id.clone(), name: avatar.name.clone(), faces }
 }
 
-/// 上次的位置還在某個螢幕上就用它，不然放在主螢幕右下角（例如拔掉外接螢幕之後）。
-fn placement(settings: &Settings, mtm: MainThreadMarker) -> NSRect {
-    let size = NSSize::new(settings.width, settings.width * HEIGHT_RATIO);
-    let inside = |point: NSPoint| {
-        let center = NSPoint::new(point.x + size.width / 2.0, point.y + size.height / 2.0);
-        NSScreen::screens(mtm).iter().any(|screen| {
-            let frame = screen.frame();
-            (frame.origin.x..frame.origin.x + frame.size.width).contains(&center.x)
-                && (frame.origin.y..frame.origin.y + frame.size.height).contains(&center.y)
+fn screens(mtm: MainThreadMarker) -> Vec<NSRect> {
+    NSScreen::screens(mtm).iter().map(|screen| screen.frame()).collect()
+}
+
+/// 第一個看得見的位置：人物的中心點在某個螢幕上。
+fn in_sight(places: [Option<NSPoint>; 2], size: NSSize, screens: &[NSRect]) -> Option<NSPoint> {
+    places.into_iter().flatten().find(|place| {
+        let (x, y) = (place.x + size.width / 2.0, place.y + size.height / 2.0);
+        screens.iter().any(|screen| {
+            (screen.origin.x..screen.origin.x + screen.size.width).contains(&x) && (screen.origin.y..screen.origin.y + screen.size.height).contains(&y)
         })
-    };
-    if let Some(point) = settings.position.map(|[x, y]| NSPoint::new(x, y)).filter(|point| inside(*point)) {
+    })
+}
+
+/// 上次的位置還在某個螢幕上就用它，不然留在現在的地方（`now`）；都看不見才放在主螢幕右下角（例如拔掉外接螢幕之後）。
+fn placement(settings: &Settings, now: Option<NSPoint>, mtm: MainThreadMarker) -> NSRect {
+    let size = NSSize::new(settings.width, settings.width * HEIGHT_RATIO);
+    let saved = settings.position.map(|[x, y]| NSPoint::new(x, y));
+    if let Some(point) = in_sight([saved, now], size, &screens(mtm)) {
         return NSRect::new(point, size);
     }
     // 下面留一行字幕的位置
@@ -750,7 +809,7 @@ fn make_panel(settings: &Settings, mtm: MainThreadMarker) -> Retained<NSPanel> {
     // 沒有邊框的視窗不會成為輸入焦點；nonactivating 讓點擊和拖曳也不會把這個 App 變成前景
     let style = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
     let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-        NSPanel::alloc(mtm), placement(settings, mtm), style, NSBackingStoreType::Buffered, false,
+        NSPanel::alloc(mtm), placement(settings, None, mtm), style, NSBackingStoreType::Buffered, false,
     );
     unsafe { panel.setReleasedWhenClosed(false) };
     panel.setOpaque(false);
@@ -771,6 +830,9 @@ fn watch_window(panel: &NSPanel) {
     let moved = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
         on_main(|controller| controller.moved());
     });
+    let screens = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
+        on_main(Controller::screens_changed);
+    });
     let occlusion = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
         on_main(|controller| {
             let seen = controller.ivars().panel.occlusionState().contains(NSWindowOcclusionState::Visible);
@@ -780,6 +842,7 @@ fn watch_window(panel: &NSPanel) {
     });
     unsafe {
         center.addObserverForName_object_queue_usingBlock(Some(NSWindowDidMoveNotification), Some(window), None, &moved);
+        center.addObserverForName_object_queue_usingBlock(Some(NSApplicationDidChangeScreenParametersNotification), None, None, &screens);
         center.addObserverForName_object_queue_usingBlock(Some(NSWindowDidChangeOcclusionStateNotification), Some(window), None, &occlusion);
     }
 }
@@ -864,7 +927,10 @@ pub fn run() {
     chat.restore(store::load_queue(&folder));
     let held = Held::restore(store::load_held(&folder), Instant::now());
     let loading = Loading::new(store::load_loading(&folder));
-    let state = State { folder, settings, moved: None, avatars: Vec::new(), render, on_screen: true, error: None, chat, library: Vec::new(), held, loading };
+    let state = State {
+        folder, settings, moved: None, screens: screens(mtm), rearranged: None, avatars: Vec::new(), render, on_screen: true, error: None, chat,
+        library: Vec::new(), held, loading,
+    };
     let controller = Controller::new(mtm, Ivars { panel: panel.clone(), status, state: RefCell::new(state) });
     let menu = NSMenu::new(mtm);
     menu.setAutoenablesItems(true);
@@ -924,5 +990,20 @@ mod tests {
             }
         });
         assert_eq!((rounds, asked.load(Ordering::SeqCst)), (2, 0));
+    }
+
+    #[test]
+    fn the_character_stays_where_it_can_be_seen_and_goes_back_when_the_screen_returns() {
+        let screen = |x, y, width, height| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
+        let (main, external) = (screen(0.0, 0.0, 1440.0, 900.0), screen(1440.0, 0.0, 1920.0, 1080.0));
+        let (size, saved, moved) = (NSSize::new(250.0, 330.0), NSPoint::new(3000.0, 60.0), NSPoint::new(1170.0, 60.0));
+        let place = |saved, now, screens: &[NSRect]| in_sight([saved, now], size, screens);
+        assert_eq!(place(Some(saved), Some(saved), &[main, external]), Some(saved));
+        assert_eq!(place(Some(saved), Some(saved), &[main]), None); // 外接螢幕拔掉了，留在原地就看不見
+        assert_eq!(place(Some(saved), Some(moved), &[main]), Some(moved)); // 系統搬過了，不再動它
+        assert_eq!(place(Some(saved), Some(moved), &[main, external]), Some(saved)); // 接回去了
+        assert_eq!(place(None, Some(moved), &[main]), Some(moved)); // 沒有拖過的，看得見就不動
+        assert_eq!(place(None, None, &[main]), None);
+        assert_eq!(place(Some(moved), Some(moved), &[]), None);
     }
 }

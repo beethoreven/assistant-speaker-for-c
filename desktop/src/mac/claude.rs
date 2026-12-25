@@ -9,6 +9,9 @@ use std::thread;
 use std::time::Duration;
 
 const ALREADY_OPEN: &str = "這個對話正在 Claude 裡開著，但還沒接上人物。把 Claude 結束再重新打開一次，就能從這裡說話了。";
+/// 只裝桌面版的人沒有這個指令。畫面認得後面的網址，會多放一個可以按的連結。
+const NOT_INSTALLED: &str =
+    "這台沒有終端機版的 Claude Code，只能對已經打開的對話說話；要叫醒或開新對話請先安裝：https://code.claude.com/docs/en/setup";
 
 /// 使用者的設定檔（.zshrc 那些）也可能印字，這一行之後的才是 `claude` 說的。
 const MARK: &str = "--- assistant-arthur-desktop ---";
@@ -57,6 +60,8 @@ fn read(output: &Output) -> Result<String, String> {
     let error = format!("{}\n{}", text(&output.stderr), said.unwrap_or(&printed));
     Err(if error.contains("not trusted") {
         "這個資料夾還沒有被 Claude Code 信任。請先在終端機進到那個資料夾、執行 claude，選擇信任，再回來試一次。".into()
+    } else if output.status.code() == Some(127) && error.contains("command not found: claude") {
+        NOT_INSTALLED.into()
     } else {
         format!("Claude 沒有接下這句話：{}", error.trim())
     })
@@ -99,6 +104,20 @@ pub fn reveal(conversation: &Conversation) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    fn ended(code: i32, printed: &str, error: &str) -> Output {
+        Output { status: std::process::ExitStatus::from_raw(code << 8), stdout: printed.into(), stderr: error.into() }
+    }
+
+    #[test]
+    fn a_missing_command_says_what_to_install() {
+        let printed = format!("歡迎回來\n{MARK}\n");
+        assert_eq!(read(&ended(127, &printed, "zsh:2: command not found: claude\n")), Err(NOT_INSTALLED.to_string()));
+        // 指令在，只是它自己要用的東西不見了：照實說
+        assert!(read(&ended(127, &printed, "env: node: No such file or directory\n")).unwrap_err().contains("env: node"));
+        assert!(read(&ended(1, &printed, "Folder is not trusted\n")).unwrap_err().contains("信任"));
+    }
 
     #[test]
     fn what_the_shell_prints_on_its_own_is_not_an_answer() {

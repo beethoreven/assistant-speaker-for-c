@@ -51,7 +51,8 @@ abstract record Request
     /// <summary>一個對話連進來，之後這條連線雙向使用：App 送 Prompt，對方送 SessionEvent。</summary>
     public sealed record Connect(string Session, string Cwd, string Title = "") : Request;
     /// <summary>Claude 在等使用者選擇或允許；使用者回答後才回覆。</summary>
-    public sealed record Ask(string Session, string Tool, JsonNode? Input = null, string Cwd = "") : Request;
+    /// <param name="Unattended">Claude Code 說這個對話沒有人在看。App 自己在背景開的也可能是，所以由 App 決定要不要問。</param>
+    public sealed record Ask(string Session, string Tool, JsonNode? Input = null, string Cwd = "", bool Unattended = false) : Request;
 }
 
 /// <summary>對話那邊送來的消息。</summary>

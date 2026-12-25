@@ -267,10 +267,11 @@ sealed class Chat(Func<double> now)
 
     // ---- 問題 ----
 
-    /// <summary>沒有回答就收起來的，answer 會收到 null。</summary>
-    public long Ask(Request.Ask info, TaskCompletionSource<JsonNode?> answer)
+    /// <summary>沒有回答就收起來的，answer 會收到 null。ours 是 App 在背景開的對話；其他沒有人在看的對話不問，不要讓它等。</summary>
+    public long Ask(Request.Ask info, TaskCompletionSource<JsonNode?> answer, string[] ours)
     {
         asks.Add(new(++clock, info, answer));
+        if (info.Unattended && !ours.Contains(info.Session)) Dismiss(clock);
         return clock;
     }
 
@@ -285,6 +286,18 @@ sealed class Chat(Func<double> now)
 
     /// <summary>不回答就收起來；Claude 的視窗仍然可以回答。</summary>
     public void Dismiss(long id) => Forget(a => a.Id == id);
+
+    /// <summary>使用者按了收起來。App 在背景開的對話（ours）沒有別的畫面可以回答，不回答會一直等下去，所以告訴 Claude 先不回答；這時回傳 true。</summary>
+    public bool PutAway(long id, string[] ours)
+    {
+        var here = asks.Any(a => a.Id == id && ours.Contains(a.Info.Session));
+        if (here) Answer(id, new(false, [], "使用者先不回答。"));
+        else Dismiss(id);
+        return here;
+    }
+
+    /// <summary>人物隱藏時，沒有人看得到這裡的問題：不回答就收起來，讓 Claude 自己的畫面去問。ours 是 App 在背景開的對話，沒有打開的畫面，要留著。</summary>
+    public void Conceal(string[] ours) => Forget(a => !ours.Contains(a.Info.Session));
 
     public void Answer(long id, Answer answer)
     {

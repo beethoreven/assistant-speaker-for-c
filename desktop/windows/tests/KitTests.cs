@@ -111,9 +111,26 @@ public class KitTests
     [TestMethod]
     public void Only_web_pages_claude_and_the_licenses_are_opened()
     {
-        foreach (var address in new[] { "https://github.com/login/device", "claude://claude.ai/epitaxy/1", Ui.Licenses }) Assert.IsTrue(Ui.CanOpen(address), address);
-        foreach (var address in new[] { "", "github.com", "http://example.com", "ms-settings:", "file:///C:/x.exe", @"C:\x.exe", @"\\server\x.exe", "licenses.txt", Ui.Licenses + ".exe" })
+        foreach (var address in new[] { "https://github.com/login/device", "claude://claude.ai/epitaxy/1", Ui.Licenses, Store.Replaced }) Assert.IsTrue(Ui.CanOpen(address), address);
+        foreach (var address in new[] { "", "github.com", "http://example.com", "ms-settings:", "file:///C:/x.exe", @"C:\x.exe", @"\\server\x.exe", "licenses.txt", Ui.Licenses + ".exe", Store.Folder, Path.Combine(Store.Replaced, "x.exe") })
             Assert.IsFalse(Ui.CanOpen(address), address);
+    }
+
+    [STATestMethod]
+    public void Only_a_missing_command_comes_with_a_link_to_the_instructions()
+    {
+        Assert.IsTrue(Ui.CanOpen(Claude.Guide));
+        Assert.IsInstanceOfType<Button>(ChatView.Install(Claude.NotInstalled + "\n那句話留在選分類的那一頁。"));
+        Assert.IsNull(ChatView.Install("等了 30 秒，Claude 都沒有回應。"));
+    }
+
+    [STATestMethod]
+    public void The_replaced_files_are_offered_only_when_there_are_some()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        Assert.HasCount(1, All<Button>(SettingsPage.Replaced(folder)!));
+        Directory.Delete(folder);
+        Assert.IsNull(SettingsPage.Replaced(folder));
     }
 
     [TestMethod]

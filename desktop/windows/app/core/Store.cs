@@ -33,6 +33,9 @@ static class Store
 
     public static string Avatars => Path.Combine(Folder, "avatars");
 
+    /// <summary>從備份拿回來時，被換掉的舊檔案。背景服務放的，沒有換過就沒有這個資料夾。</summary>
+    public static string Replaced => Path.Combine(Folder, "before-restore");
+
     /// <summary>之後不再寫狀態資料夾：使用者要移除，資料已經丟進回收筒了，再寫又會長出來。</summary>
     public static bool Closed { get; set; }
 

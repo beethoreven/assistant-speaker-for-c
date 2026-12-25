@@ -127,13 +127,13 @@ def speech_state() -> dict:
     text = ""
     if last:
         text = last.get("text") or _read(Path(last.get("text_file", "")))
-    failed = next((e for e in events if last and e.get("event") == "speak_error" and e.get("time", 0) >= last.get("time", 0)), None)
+    failed = [e for e in events if last and e.get("event") == "speak_error" and e.get("time", 0) >= last.get("time", 0)]
     return {
         "speaking": speaking,
         "text": text,
         "engine": last.get("engine") if last else None,
         "heard": "系統內建聲音" if failed else voices.label(last.get("engine"), last.get("voice", "")) if last else "",
-        "problem": _voice_problem(failed) if failed else "",
+        "problem": " ".join(dict.fromkeys(map(_voice_problem, failed))),  # 分段念的，每一段都會記一次
         "voice": voices.saved().id,
         "voices": _voice_rows(voices.menu()),
         "sample": voices.custom_sample(),
@@ -191,6 +191,8 @@ def voice_choices() -> dict:
 
 
 def _voice_problem(event: dict) -> str:
+    if event.get("note"):
+        return event["note"]
     who = voices.label(event.get("source"), event.get("voice", ""))
     then = "所以沒有念出來" if event.get("preview") else "剩下的改用系統內建聲音念"
     return f"{who}產生失敗，{then}。錯誤訊息：{event.get('error', '')}"
@@ -816,12 +818,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad request"})
         if self.path.split("?", 1)[0] == "/api/skills/package":
             try:
-                content, filename, _ = skills.package([str(n) for n in body.get("names") or []])
+                content, filename, skipped, personal = skills.package([str(n) for n in body.get("names") or []])
             except ValueError as error:
                 return self._json(400, {"error": str(error)})
             except Exception as error:
                 state.log_error("dashboard-package", error)
                 return self._json(500, {"error": str(error)})
+            said = [f"有 {len(skipped)} 個檔案沒有放進去"] * bool(skipped) + [f"有 {len(personal)} 個檔案含有信箱、電腦位址這類個人資訊"] * bool(personal)
+            if said:  # 通知要開 PowerShell，不能讓下載等它
+                threading.Thread(target=state.notify, args=("助教阿蛇：skill 安裝包", "；".join(said) + "。傳給別人之前，先看安裝包裡的「安裝說明.md」。"), daemon=True).start()
             return self._file(content, "application/zip", str(body.get("file") or ""), ".zip", Content_Disposition=f'attachment; filename="{filename}"')
         if self.path.split("?", 1)[0] == "/api/characters/export":
             try:
@@ -929,13 +934,8 @@ def install_service(port: int = PORT) -> str:
 </plist>
 """
     path = plist_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", domain, str(path)], capture_output=True)
-    path.write_text(plist, encoding="utf-8")
-    loaded = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
-    if loaded.returncode != 0:
-        return f"儀表板服務載入失敗：{loaded.stderr.strip()}"
+    if problem := state.load_agent(path, plist):
+        return f"儀表板服務載入失敗：{problem}"
     return "儀表板已設定為登入時自動啟動。在 Claude Code 輸入 /arthur dashboard 打開。"
 
 

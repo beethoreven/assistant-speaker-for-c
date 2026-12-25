@@ -182,7 +182,17 @@ struct ChatView: View {
         }
         if !talk.note.isEmpty {
             Text(talk.note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            InstallLink(reason: talk.note)
         }
+    }
+}
+
+/// 原因是還沒安裝終端機版的，放一個可以按的連結：文字裡的網址按不了。
+private struct InstallLink: View {
+    let reason: String
+
+    var body: some View {
+        if reason.contains(Setup.guide.absoluteString) { Link("打開安裝說明", destination: Setup.guide).font(.caption) }
     }
 }
 
@@ -416,6 +426,7 @@ private struct QueueList: View {
                         Button("再試一次") { app.send("retry", ["session": session]) }.buttonStyle(.link)
                     }
                     .font(.caption)
+                    InstallLink(reason: problem)
                 }
             }
             .padding(9)

@@ -373,7 +373,7 @@ public class ChatTests
     private (long Id, Task<JsonNode?> Answer) Ask(string tool, string input)
     {
         var answer = new TaskCompletionSource<JsonNode?>();
-        return (chat.Ask(Question(tool, input), answer), answer.Task);
+        return (chat.Ask(Question(tool, input), answer, []), answer.Task);
     }
 
     [TestMethod]
@@ -406,6 +406,43 @@ public class ChatTests
         var (id, answer) = Ask("Bash", """{"command": "ls"}""");
         chat.Dismiss(id);
         Assert.IsNull(answer.Result); // 沒有任何回答送出去
+    }
+
+    [TestMethod]
+    [DataRow("background", 1)]
+    [DataRow("scheduled", 0)]
+    public void An_unattended_conversation_is_asked_about_only_when_the_app_started_it(string session, int asked)
+    {
+        var answer = new TaskCompletionSource<JsonNode?>();
+        chat.Ask(Question("Bash", """{"command": "ls"}""") with { Session = session, Unattended = true }, answer, ["background"]);
+        Assert.AreEqual(asked, chat.Counts.Asks);
+        Assert.AreEqual(asked == 0, answer.Task.IsCompleted); // 不問的馬上放掉，不要讓它等
+    }
+
+    [TestMethod]
+    [DataRow("background", true)]
+    [DataRow("a", false)]
+    public void Putting_away_a_question_nobody_else_can_ask_does_not_leave_claude_waiting(string session, bool told)
+    {
+        var answer = new TaskCompletionSource<JsonNode?>();
+        var id = chat.Ask(Question("Bash", """{"command": "ls"}""") with { Session = session }, answer, []);
+        Assert.AreEqual(told, chat.PutAway(id, ["background"]));
+        Assert.AreEqual(told ? "deny" : null, (string?)answer.Task.Result?["hookSpecificOutput"]?["decision"]?["behavior"]);
+        Assert.AreEqual(0, chat.Counts.Asks);
+    }
+
+    [TestMethod]
+    public void Hiding_the_character_leaves_only_the_questions_nobody_else_can_ask()
+    {
+        var (_, answer) = Ask("Bash", """{"command": "ls"}""");
+        var kept = new TaskCompletionSource<JsonNode?>();
+        var id = chat.Ask(Question("Bash", """{"command": "ls"}""") with { Session = "background" }, kept, []);
+        chat.Conceal(["background"]);
+        Assert.IsTrue(answer.IsCompleted);
+        Assert.IsNull(answer.Result); // 沒有回答，Claude 自己的畫面會問
+        Assert.AreEqual(1, chat.Counts.Asks);
+        chat.Answer(id, new(true, [], ""));
+        Assert.IsNotNull(kept.Task.Result);
     }
 
     [TestMethod]

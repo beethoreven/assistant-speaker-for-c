@@ -158,10 +158,12 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 - 專案資料夾在控制台的「設定」頁選；沒選過時，從 repo 執行的猜是 repo 的上一層，從安裝檔裝的猜是 `~/Codebase`。
 - 念步驟名稱要 Claude 有列任務清單才會念：認得桌面 App 的任務清單，和終端機版的 TaskCreate、TaskUpdate（較舊的是 TodoWrite）。終端機版搭配較新的模型時，Claude Code 預設不提供這些工具，所以不會念；要用的話，打開 Claude Code 之前把環境變數 `CLAUDE_CODE_ENABLE_TODO_TOOLS` 設成 `1`（[官方說明](https://code.claude.com/docs/en/tools-reference#task-tool-availability)）。
 - Windows 沒有裝 Git for Windows 時，`/arthur`、`/speak` 這些 skill 和備份不能用；朗讀、語言檢查、交接紀錄照常，要念哪些對話改在控制台的「互動」頁選。
-- 微軟語音用免費方案，每月有字數上限，超過就改用內建聲音。
+- 微軟語音用免費方案，每月有字數上限，超過就改用內建聲音。電腦沒有裝中文的系統聲音時，內建聲音念不出中文，控制台的「互動」頁會說明。
 - 建模的切圖用 Hugging Face 上免費的服務，有次數限制，圖會傳到那個網站。
 - 本機資訊掃描是用樣式比對，可能誤判：例如記憶檔裡只是寫到一個公開的信箱，也會被跳過。
 - 排程任務的時間表存在 Claude 桌面 App 裡，備份只有任務內容，還原後要在 App 裡重新建立。
+- 同一台電腦的兩個使用者帳號不能同時使用：背景服務用固定的埠，後開的那個帳號會看到說明，連不上別人的。
+- 背景服務和 App 擋的是別的帳號和外面的網站。用你自己的帳號執行的程式，本來就能做你能做的事，擋不住。
 
 ---
 
@@ -197,6 +199,16 @@ gh auth login
 
 只是要用、不改程式的話，用[安裝檔](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest)就好，不用 clone，也不用另外裝 uv 和 Python（Part A 的 Claude Code 還是要有；GitHub 在設定視窗裡登入）。
 
+下載後想確認檔案沒有被換過，就算它的 SHA-256，跟[下載頁](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest)檔名旁邊的 `sha256:` 比對。發布後的檔案不能再更換。
+
+```bash
+shasum -a 256 ~/Downloads/assistant-arthur-*.dmg
+```
+
+```powershell
+Get-FileHash "$HOME\Downloads\assistant-arthur-*.exe"
+```
+
 Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有裝的話，朗讀、語言檢查、交接紀錄照樣可以用，但 `/arthur`、`/speak` 這些 skill 的指令是 bash 腳本，備份也要用到 Git，裝了才能用。沒有 `/speak` 時，要念哪些對話，在控制台「互動」頁的「哪些對話要念出來」選。
 
 ### Mac
@@ -208,7 +220,7 @@ Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有�
 5. 以前備份過的話，按「從備份拿回來」：先列出會補上和會改到什麼，確認後一次拿回人物、設定、紀錄、自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。這台已經有、內容不同的，勾起來才會換掉。微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填；看起來有金鑰的檔案也沒有備份。
 6. 第一次裝的話，選還要打開哪些功能，再到「建模」頁做自己的人物。
 
-更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除助教阿蛇…」。
+更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除助教阿蛇…」。你填的金鑰會留著，不要的話刪掉 `~/.config/assistant-arthur`。
 
 用 GitHub 登入過的話，移除之後登入會留在這台電腦上。不要的話，到 https://github.com/settings/applications 的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
 
@@ -219,7 +231,7 @@ Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有�
 3. 裝完會自動打開，在設定視窗按「開始設定」。
 4. 以前備份過的話，按「從備份拿回來」。
 
-更新時直接執行新的安裝檔，會裝到原本的位置。要移除，到「設定」→「應用程式」→「助教阿蛇」按「解除安裝」；人物、設定和紀錄會留著，重裝可以接著用。GitHub 的登入也會留著，取消的方法跟上面 Mac 的一樣。
+更新時直接執行新的安裝檔，會裝到原本的位置。要移除，到「設定」→「應用程式」→「助教阿蛇」按「解除安裝」；人物、設定、紀錄和你填的金鑰會留著，重裝可以接著用；不要金鑰的話，刪掉 `%USERPROFILE%\.config\assistant-arthur`。GitHub 的登入也會留著，取消的方法跟上面 Mac 的一樣。
 
 ### 自己做安裝檔
 
@@ -543,10 +555,12 @@ The point of the backup is that Claude on a new machine can read it and know how
 - Choose the projects folder on the control panel's settings page; until then it is guessed as the repo's parent, or `~/Codebase` when installed from an installer.
 - Steps are announced only when Claude keeps a task list: the desktop app's task list, or TaskCreate and TaskUpdate (TodoWrite in older versions) in the terminal version. With newer models the terminal version does not offer these tools by default, so nothing is announced; to use them, set the environment variable `CLAUDE_CODE_ENABLE_TODO_TOOLS` to `1` before starting Claude Code ([official documentation](https://code.claude.com/docs/en/tools-reference#task-tool-availability)).
 - On Windows without Git for Windows, skills such as `/arthur` and `/speak` and the backups do not work; read-aloud, the language check and handoff notes still do, and you choose which conversations are read aloud on the control panel's 「互動」 page.
-- Microsoft speech runs on the free tier with a monthly character limit; beyond it, the built-in voice is used.
+- Microsoft speech runs on the free tier with a monthly character limit; beyond it, the built-in voice is used. If the computer has no Chinese system voice, the built-in voice cannot read Chinese, and the control panel's 「互動」 page says so.
 - When making a character, cutting pictures uses a free Hugging Face service with a usage limit; the picture is sent to that site.
 - The machine-information scan is pattern based and can misfire: a memory file that merely mentions a public email address is skipped too.
 - Scheduled-task timetables live inside the Claude desktop app; the backup holds only the task contents, so schedules must be recreated in the app after restoring.
+- Two user accounts on one computer cannot use it at the same time: the background service uses a fixed port, so the account that starts later sees an explanation and cannot connect to the other one's.
+- The background service and the app keep out other accounts and outside websites. Programs running under your own account can already do whatever you can, so they are not kept out.
 
 ---
 
@@ -582,6 +596,16 @@ Follow the official instructions: https://code.claude.com/docs/en/setup . Open C
 
 If you only want to use it, [the installer](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest) is enough: no clone, no separate uv or Python (you still need Claude Code from Part A; you sign in to GitHub in the setup window).
 
+To check that a download was not tampered with, compute its SHA-256 and compare it with the `sha256:` next to the file name on the [download page](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest). Files cannot be replaced once released.
+
+```bash
+shasum -a 256 ~/Downloads/assistant-arthur-*.dmg
+```
+
+```powershell
+Get-FileHash "$HOME\Downloads\assistant-arthur-*.exe"
+```
+
 On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first. Without it, read-aloud, the language check and handoff notes still work, but skills such as `/arthur` and `/speak` run bash scripts and backups need Git, so those only work once it is installed. Without `/speak`, choose which conversations are read aloud under 「哪些對話要念出來」 on the control panel's 「互動」 page.
 
 ### Mac
@@ -593,7 +617,7 @@ On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first. 
 5. If you have a backup, click 「從備份拿回來」. It first lists what will be added or changed, then brings back characters, settings, records, your own skills, the global CLAUDE.md and Claude's memory. Files that already exist with different content are only replaced if you tick them. The Microsoft speech, Claude API and Hugging Face keys are not backed up, so enter them again if this computer does not have them; files that look like they hold a key are not backed up either.
 6. On a first install, choose which other features to turn on, then make your own character on the 「建模」 page.
 
-To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除助教阿蛇…」 at the bottom of the settings page.
+To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除助教阿蛇…」 at the bottom of the settings page. The keys you entered stay; delete `~/.config/assistant-arthur` if you do not want them.
 
 If you signed in with GitHub, that sign-in stays on the computer after removal. To cancel it, revoke "GitHub CLI" under "Authorized OAuth Apps" at https://github.com/settings/applications ; other computers signed in with it may have to sign in again.
 
@@ -604,7 +628,7 @@ If you signed in with GitHub, that sign-in stays on the computer after removal. 
 3. The app opens when the installer finishes. Click 「開始設定」 in the setup window.
 4. If you have a backup, click 「從備份拿回來」.
 
-To update, run a newer installer; it installs to the same place. To remove it, choose 「助教阿蛇」 in Settings → Apps and uninstall. Characters, settings and records stay, so a later install picks them up again. The GitHub sign-in stays too; cancel it the same way as on Mac, above.
+To update, run a newer installer; it installs to the same place. To remove it, choose 「助教阿蛇」 in Settings → Apps and uninstall. Characters, settings, records and the keys you entered stay, so a later install picks them up again; to drop the keys, delete `%USERPROFILE%\.config\assistant-arthur`. The GitHub sign-in stays too; cancel it the same way as on Mac, above.
 
 ### Build the installer yourself
 

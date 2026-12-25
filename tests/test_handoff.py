@@ -143,6 +143,40 @@ def test_compact_summary_is_not_something_the_user_asked_for(tmp_path):
     assert "being continued" not in doc and "Background command" not in doc
 
 
+def _added(prompt, kind="human"):
+    """在 Claude 做事途中送出的訊息：記成附件，不是一般的使用者訊息。"""
+    return {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": prompt, "origin": {"kind": kind}}}
+
+
+def test_what_the_user_adds_while_claude_is_working_is_kept(tmp_path):
+    from assistant_arthur import transcript
+
+    path = tmp_path / "t.jsonl"
+    entries = [
+        {"type": "user", "message": {"content": "幫我重構結帳頁"}, "timestamp": "2026-01-01T00:00:00Z"},
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "先看程式。"}, {"type": "tool_use", "name": "Read", "input": {}}]}},
+        _added("順便把運費改成免運<system-reminder>系統的話</system-reminder>"),
+        _added([{"type": "image", "source": {}}, {"type": "text", "text": "照這張圖排"}]),
+        _added("<cross-session-message>別的對話說的</cross-session-message>", "peer"),
+        _added("<task-notification>測試跑完了</task-notification>", "task-notification"),
+        {"type": "assistant", "message": {"content": [{"type": "text", "text": "結帳頁改好了。"}]}},
+    ]
+    path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in entries), encoding="utf-8")
+    doc = handoff.build(str(path), str(tmp_path / "proj"))
+    asked = [line for line in doc.splitlines() if line.startswith("- ")]
+    assert asked == ["- 幫我重構結帳頁", "- 順便把運費改成免運", "- 照這張圖排"]
+    # 還是同一輪：朗讀和進度取到的回覆不變
+    (turn,) = transcript.turns(str(path))
+    assert transcript.final_text(turn["blocks"]) == "結帳頁改好了。"
+    # 背景通知開始的那一輪，途中說的也算
+    path.write_text("\n".join(json.dumps(e, ensure_ascii=False) for e in [
+        {"type": "user", "message": {"content": "<task-notification>測試跑完了</task-notification>"}}, _added("先不要發布")]), encoding="utf-8")
+    assert transcript.last_user_prompt(str(path)) == "先不要發布"
+    # 壓縮過的對話，開頭就是途中說的話
+    path.write_text(json.dumps(_added("先不要發布"), ensure_ascii=False), encoding="utf-8")
+    assert transcript.last_user_prompt(str(path)) == "先不要發布"
+
+
 def test_a_transcript_that_starts_with_a_summary_is_still_saved(tmp_path, monkeypatch):
     """從壓縮過的對話分支出來的，紀錄檔開頭就是摘要，前面沒有使用者說的話。"""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))

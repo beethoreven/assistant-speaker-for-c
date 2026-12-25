@@ -121,7 +121,10 @@ static class ChatView
             Place.Existing(var session, var from) => Compose(session, "", from),
             _ => Categories(),
         }),
-        new Live(() => Talk.Note, () => Talk.Note.Length == 0 ? null : Kit.Caption(Talk.Note).Muted()));
+        new Live(() => Talk.Note, () => Talk.Note.Length == 0 ? null : Kit.Column(4, Kit.Caption(Talk.Note).Muted(), Install(Talk.Note))));
+
+    /// <summary>原因是還沒安裝終端機版的，放一個可以按的連結：文字裡的網址按不了。</summary>
+    internal static UIElement? Install(string reason) => reason.Contains(Claude.Guide) ? Small("打開安裝說明", () => Ui.Browse(Claude.Guide)).Left() : null;
 
     /// <summary>對話框上面那一排：回上一步、標題、收起來。</summary>
     private static UIElement Bar(Func<string> title, Func<string>? detail = null, Action? back = null, UIElement? badge = null) => Kit.Row(8,
@@ -257,7 +260,7 @@ static class ChatView
             }).ToList();
             if (items.Length > shown.Length) rows.Add(Kit.Small($"前面還有 {items.Length - shown.Length} 句").Muted());
             if (items.FirstOrDefault(i => i.State == Delivery.Waiting && i.Problem.Length > 0) is { } stuck)
-                rows.Add(Kit.Row(8, Kit.Caption(stuck.Problem).Ink("Warn").Fill(), Small("再試一次", () => App.Retry(session))));
+                rows.Add(Kit.Column(3, Kit.Row(8, Kit.Caption(stuck.Problem).Ink("Warn").Fill(), Small("再試一次", () => App.Retry(session))), Install(stuck.Problem)));
             return new Border { CornerRadius = new(10), Padding = new(9), Child = Kit.Column(5, [.. rows]) }.Use(Border.BackgroundProperty, "FieldBack");
         });
     }

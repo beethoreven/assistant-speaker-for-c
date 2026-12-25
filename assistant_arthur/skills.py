@@ -252,14 +252,15 @@ echo "完成。重新開啟 Claude Code 讓新的 skill 生效。"
 """
 
 
-def package(names: list[str]) -> tuple[bytes, str, list[str]]:
-    """把指定的 skill 打包。回傳（zip 內容, 檔名, 沒放進去的檔案說明）。"""
+def package(names: list[str]) -> tuple[bytes, str, list[str], list[str]]:
+    """把指定的 skill 打包。回傳（zip 內容, 檔名, 沒放進去的檔案說明, 放進去了但含有個人資訊的檔案說明）。"""
     available = {s["name"]: s for s in list_skills()}
     chosen = [n for n in dict.fromkeys(names) if n in available]
     if not chosen:
         raise ValueError("沒有選到任何 skill。")
     home = backup._home()
     skipped: list[str] = []
+    personal: list[str] = []  # 照樣放進去：可能是裝到自己的另一台，少了這個檔 skill 會壞掉
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as zf:
         for name in chosen:
@@ -279,7 +280,10 @@ def package(names: list[str]) -> tuple[bytes, str, list[str]]:
                 elif backup.find_secret(text):
                     skipped.append(f"{name}/{path.relative_to(real).as_posix()}：看起來含有金鑰或權杖")
                 else:
-                    zf.writestr(info, backup._hide_home(text, home))
+                    text = backup._hide_home(text, home)
+                    if found := backup.find_local_info(text):
+                        personal.append(f"{name}/{path.relative_to(real).as_posix()}：{'、'.join(found)}")
+                    zf.writestr(info, text)
         sh = zipfile.ZipInfo("install.sh", time.localtime()[:6])
         sh.external_attr = 0o755 << 16
         zf.writestr(sh, INSTALL_SH)
@@ -289,6 +293,7 @@ def package(names: list[str]) -> tuple[bytes, str, list[str]]:
             listing += ("\n\n注意：" + "、".join(f"`{n}`" for n in arthur) +
                         " 是助教阿蛇（assistant-arthur）的 skill，要先照 assistant-arthur 的 README 安裝好，才執行得了裡面的指令。")
         skipped_text = "\n".join(f"- {s}" for s in skipped) or "- （無）"
+        personal_text = "\n".join(f"- {s}" for s in personal) or "- （無）"
         zf.writestr("安裝說明.md", f"""# Claude Code skill 安裝包
 
 打包時間：{time.strftime('%Y-%m-%d %H:%M')}
@@ -310,6 +315,12 @@ def package(names: list[str]) -> tuple[bytes, str, list[str]]:
 ## 沒有放進安裝包的檔案
 
 {skipped_text}
+
+## 傳給別人之前先看
+
+這些檔案放進去了，但看起來含有信箱、電話或電腦位址。只裝在自己的電腦上就不用管。
+
+{personal_text}
 """)
     filename = f"skills-{time.strftime('%Y%m%d-%H%M')}.zip"
-    return buffer.getvalue(), filename, skipped
+    return buffer.getvalue(), filename, skipped, personal

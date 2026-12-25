@@ -104,7 +104,7 @@ def build(transcript_path: str, cwd: str, latest_reply: str = "") -> str:
 
 
 def _compose(turns: list[dict], cwd: str, latest_reply: str) -> str:
-    prompts = [_short(t["user"], PROMPT_CHARS) for t in turns if transcript.typed(t)]
+    prompts = [_short(words, PROMPT_CHARS) for turn in turns for words in transcript.said(turn)]
 
     edits = (
         (block.get("input") or {}).get("file_path")

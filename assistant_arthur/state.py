@@ -459,6 +459,22 @@ def emit(event: str, **fields) -> None:
         fh.write(json.dumps(record, ensure_ascii=False) + "\n")
 
 
+# ---- launchd（只有 Mac）----
+
+def load_agent(path: Path, plist: str) -> str:
+    """換上新的設定並讓它開始跑。回傳錯誤訊息，成功是空字串。"""
+    domain = f"gui/{os.getuid()}"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["launchctl", "bootout", domain, str(path)], capture_output=True)
+    path.write_text(plist, encoding="utf-8")
+    for wait in (0, 0.5, 1, 2, 4):  # bootout 不等舊的真的結束就回來，馬上載入可能會失敗
+        time.sleep(wait)
+        loaded = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
+        if loaded.returncode == 0:
+            return ""
+    return loaded.stderr.strip() or str(loaded.returncode)
+
+
 # ---- 系統通知 ----
 
 def notify(title: str, message: str) -> None:

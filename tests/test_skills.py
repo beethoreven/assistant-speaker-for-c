@@ -46,7 +46,7 @@ def test_an_empty_folder_still_has_a_time(home):
 
 
 def test_package_and_install(home, tmp_path):
-    content, name, skipped = skills.package(["mine", "multi", "secret", "不存在"])
+    content, name, skipped, _ = skills.package(["mine", "multi", "secret", "不存在"])
     assert name.endswith(".zip") and [line.split("：")[0] for line in skipped] == ["secret/key.txt", "secret/notes.md"]
     zf = zipfile.ZipFile(io.BytesIO(content))
     names = set(zf.namelist())
@@ -121,12 +121,23 @@ def test_package_refuses_what_it_cannot_check(home, tmp_path):
     outside.mkdir()
     make_link(folder / "linked", outside)
     (folder / "path.md").write_text(f"記憶在 {backup._encode(home)}-demo\n", encoding="utf-8")
-    content, _, skipped = skills.package(["mine"])
+    content, _, skipped, personal = skills.package(["mine"])
     zf = zipfile.ZipFile(io.BytesIO(content))
     names = set(zf.namelist())
     assert "skills/mine/logo.png" in names and "skills/mine/utf16.txt" not in names
     assert "utf16.txt" in "".join(skipped) and "linked：是連結" in "".join(skipped)
+    assert personal == []  # 家目錄的路徑會換掉，不算
     assert "{{HOME_ENCODED}}" in zf.read("skills/mine/path.md").decode()
+
+
+def test_package_points_out_personal_details(home):
+    """裝到自己的另一台要完整，所以照樣放進去，只是說清楚。"""
+    (home / ".claude" / "skills" / "mine" / "hosts.md").write_text("伺服器在 192.168.77.5，問 someone@gmail.com\n", encoding="utf-8")
+    content, _, skipped, personal = skills.package(["mine"])
+    zf = zipfile.ZipFile(io.BytesIO(content))
+    assert not skipped and len(personal) == 1 and personal[0].startswith("mine/hosts.md：")
+    assert "192.168.77.5" in zf.read("skills/mine/hosts.md").decode() and personal[0] in zf.read("安裝說明.md").decode()
+    assert "192.168.77.5" not in zf.read("安裝說明.md").decode()
 
 
 def test_reinstall_keeps_the_old_copy_outside_the_skills_folder(home, tmp_path):

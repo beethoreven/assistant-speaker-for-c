@@ -58,6 +58,9 @@ pub struct AskInfo {
     pub cwd: String,
     pub tool: String,
     pub input: Value,
+    /// Claude Code 說這個對話沒有人在看。App 自己在背景開的也可能是，所以由 App 決定要不要問。
+    #[serde(default)]
+    pub unattended: bool,
 }
 
 /// 對話那邊送來的消息。

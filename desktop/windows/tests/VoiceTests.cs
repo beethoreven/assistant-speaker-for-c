@@ -163,4 +163,58 @@ public class VoiceTests
         NeedsTheEngine();
         Assert.ThrowsExactly<InvalidDataException>(() => new Rig(@"Z:\沒有\這個\檔案.p2lrt"));
     }
+
+    /// <summary>引擎讀得懂的最小角色檔：一個參數、一個三角形，沒有貼圖。</summary>
+    private static byte[] Smallest()
+    {
+        static byte[] Bytes(params object[] values) => [.. values.SelectMany(value => value switch
+        {
+            byte one => [one],
+            ushort two => BitConverter.GetBytes(two),
+            int four => BitConverter.GetBytes(four),
+            long eight => BitConverter.GetBytes(eight),
+            float real => BitConverter.GetBytes(real),
+            _ => (byte[])value,
+        })];
+        const byte no = 0, yes = 1;
+        byte[] numbers = [0, 0, 0, 0], indices = [16, 0, 0, 0]; // 後面接的是一串小數，或一串頂點編號
+        (string Name, byte[] Data)[] parts =
+        [
+            ("STRS", Bytes(2, 0, 1, 2, "AM"u8.ToArray())),
+            ("CANV", Bytes(100f, 80f, 0f, 0f, -1f)),
+            ("PARM", Bytes(1, 0, 0, -1f, 1f, 0f, no)),
+            ("DEFM", Bytes(0)),
+            ("PART", Bytes(0)),
+            ("MESH", Bytes(1, 1, 1, -1, no, no, 0, (byte)12, -1, no, numbers, 6, 0f, 0f, 10f, 0f, 0f, 10f, numbers, 6, 0f, 0f, 1f, 0f, 0f, 1f, indices, 3, (ushort)0, (ushort)1, (ushort)2,
+                ushort.MaxValue, no, 500f, 1f, 1f, 1f, 1f, 0f, 0f, 0f, (ushort)0)),
+            ("DRAW", Bytes(-1, 500, no, no, 1, yes, 0)),
+        ];
+        var table = Bytes("P2LRT\0\0\0"u8.ToArray(), (ushort)2, (ushort)0, 0, parts.Length, 32, 0L);
+        byte[] body = [];
+        foreach (var (name, data) in parts)
+        {
+            table = [.. table, .. Bytes(System.Text.Encoding.ASCII.GetBytes(name), (ushort)1, (ushort)1, (long)(32 + 40 * parts.Length + 8 + body.Length), (long)data.Length, (long)data.Length, 0L)];
+            body = [.. body, .. data, .. new byte[(16 - data.Length % 16) % 16]];
+        }
+        return [.. table, .. new byte[8], .. body]; // 每一段都從 16 的倍數開始
+    }
+
+    [TestMethod]
+    public void A_character_in_use_can_still_be_replaced_renamed_and_deleted()
+    {
+        NeedsTheEngine();
+        var folder = Directory.CreateTempSubdirectory();
+        var file = Path.Combine(folder.FullName, "character.p2lrt");
+        File.WriteAllBytes(file, Smallest());
+        using (File.Open(file, FileMode.Open, FileAccess.Read, FileShare.Read)) Assert.ThrowsExactly<IOException>(() => File.Move(file, file + ".old")); // 占著的話就會失敗
+        using var rig = new Rig(file);
+        Assert.IsNotNull(rig.Parameter("A")); // 真的載入了
+        File.WriteAllBytes(file + ".new", Smallest());
+        File.Move(file + ".new", file, overwrite: true); // 重做角色時換掉正在用的
+        File.Move(file, file + ".old");
+        folder.MoveTo(folder.FullName + "-moved");
+        folder.Delete(recursive: true); // 刪角色、移除時連資料一起刪
+        rig.Update(0.1f);
+        Assert.IsNull(rig.Failure);
+    }
 }

@@ -15,7 +15,7 @@ from pathlib import Path
 from assistant_arthur import avatar, sections, state, voices
 
 DEFAULT_VOICE = "Meijia"  # macOS 內建的台灣中文聲音（美佳），只在選的聲音不能用時當備援
-# Windows 沒指定 ASSISTANT_ARTHUR_VOICE 時，挑第一個台灣中文（zh-TW）的 SAPI 聲音，沒有就用系統預設聲音
+# Windows 沒指定 ASSISTANT_ARTHUR_VOICE 時，挑第一個台灣中文（zh-TW）的 SAPI 聲音，沒有就用別的中文聲音，再沒有才用系統預設聲音
 
 _FENCE = re.compile(r"^(```|~~~).*?^\1[^\n]*$", re.S | re.M)
 _MD_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
@@ -213,8 +213,9 @@ Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
 if ($env:AA_VOICE) { $s.SelectVoice($env:AA_VOICE) }
 else {
-  $v = $s.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -eq 'zh-TW' } | Select-Object -First 1
-  if ($v) { $s.SelectVoice($v.VoiceInfo.Name) }
+  $all = @($s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })
+  $v = @($all | Where-Object { $_.Culture.Name -eq 'zh-TW' }) + @($all | Where-Object { $_.Culture.Name -like 'zh-*' }) | Select-Object -First 1
+  if ($v) { $s.SelectVoice($v.Name) } else { 'no-chinese' }
 }
 if ($env:AA_SAVE) { $s.SetOutputToWaveFile($env:AA_SAVE) }
 $s.Speak([IO.File]::ReadAllText($env:AA_TEXT, [Text.Encoding]::UTF8))
@@ -260,13 +261,35 @@ def _builtin(text: str, save_to: str = "") -> int:
             )
         finally:
             Path(path).unlink(missing_ok=True)
+        if "no-chinese" in (result.stdout or ""):
+            _no_chinese_voice(text)
     else:
-        voice = os.environ.get("ASSISTANT_ARTHUR_VOICE", DEFAULT_VOICE)
+        chosen = os.environ.get("ASSISTANT_ARTHUR_VOICE", "")
         # 前面加一個空白：文字開頭是「-」時（例如「--port 改好了」）才不會被當成 say 的選項
-        result = subprocess.run(["say", "-v", voice, *(["-o", save_to] if save_to else []), " " + text], capture_output=True, text=True)
+        say = lambda *voice: subprocess.run(["say", *voice, *(["-o", save_to] if save_to else []), " " + text], capture_output=True, text=True)
+        result = say("-v", chosen or DEFAULT_VOICE)
+        if result.returncode != 0 and not chosen:  # 這台沒有美佳
+            if voice := _mac_chinese_voice():
+                result = say("-v", voice)
+            else:
+                _no_chinese_voice(text)
+                result = say()
     if result.returncode != 0:
         state.log_error("say", RuntimeError(result.stderr.strip() or result.returncode))
     return result.returncode
+
+
+def _mac_chinese_voice() -> str:
+    """這台 Mac 裝了的中文聲音，台灣的優先；一個都沒有就是空字串。每一行是「名稱  zh_TW  # 例句」，名稱裡可能有空格。"""
+    listed = subprocess.run(["say", "-v", "?"], capture_output=True, text=True).stdout
+    found = re.findall(r"^(.+?)\s+(zh[_-]\w+)\s+#", listed, re.M)
+    return next((name for name, where in sorted(found, key=lambda one: not one[1].endswith("TW"))), "")
+
+
+def _no_chinese_voice(text: str) -> None:
+    """記下來給控制台顯示：別的語言的聲音碰到中文會直接跳過，聽起來像沒有在念。"""
+    if re.search(r"[\u4e00-\u9fff]", text):
+        state.emit("speak_error", note="這台電腦沒有裝中文的系統聲音，中文念不出來。請在系統的語音設定加上中文，或在「管理聲音」改用別的聲音。")
 
 
 def _play_voice(text: str, voice: voices.Voice, config, preview: bool = False) -> int:

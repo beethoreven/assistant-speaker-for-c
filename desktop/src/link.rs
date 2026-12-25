@@ -143,8 +143,8 @@ fn title(transcript: &PathBuf) -> String {
 
 pub fn ask() {
     let mut text = String::new();
-    if env::var("CLAUDE_CODE_SESSION_ATTENDED").is_ok_and(|value| value == "0") || io::stdin().read_to_string(&mut text).is_err() {
-        return; // 沒有人在看的自動執行：不要讓它等
+    if io::stdin().read_to_string(&mut text).is_err() {
+        return;
     }
     if let Some(answer) = serde_json::from_str(&text).ok().and_then(|input| wait_for_answer(&input)) {
         println!("{answer}");
@@ -153,7 +153,8 @@ pub fn ask() {
 
 fn wait_for_answer(input: &Value) -> Option<Value> {
     let text = |key: &str| input[key].as_str().unwrap_or_default().to_string();
-    let ask = AskInfo { session: text("session_id"), cwd: text("cwd"), tool: text("tool_name"), input: input["tool_input"].clone() };
+    let unattended = env::var("CLAUDE_CODE_SESSION_ATTENDED").is_ok_and(|value| value == "0");
+    let ask = AskInfo { session: text("session_id"), cwd: text("cwd"), tool: text("tool_name"), input: input["tool_input"].clone(), unattended };
     let mut line = serde_json::to_value(&ask).ok()?;
     line["cmd"] = json!("ask");
     let mut stream = connect()?;

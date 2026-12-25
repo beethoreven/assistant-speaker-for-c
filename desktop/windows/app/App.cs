@@ -206,6 +206,7 @@ static class App
         Change(p => p with { Visible = on });
         Stage.Show(on);
         Draw();
+        if (!on) With(c => c.Conceal(held.Ids));
     }
 
     public static void SetOnTop(bool on)
@@ -349,7 +350,10 @@ static class App
     }
 
     public static void Answer(long ask, Answer answer) => With(c => c.Answer(ask, answer));
-    public static void Dismiss(long ask) => With(c => c.Dismiss(ask));
+    public static void Dismiss(long ask)
+    {
+        if (With(c => c.PutAway(ask, held.Ids))) Stage.Note("這個對話只能在這裡回答，已經告訴 Claude 你先不回答。");
+    }
 
     /// <summary>有話要送、對話卻沒在執行：叫醒它。正在 Claude 裡開著的不能叫，等它接上。</summary>
     private static void Flush()
@@ -533,7 +537,17 @@ static class App
         public async Task<JsonNode?> Ask(Request.Ask what, CancellationToken left)
         {
             var answer = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var id = await main.InvokeAsync(() => With(c => c.Ask(what, answer)));
+            var id = await main.InvokeAsync(() =>
+            {
+                var hidden = !preferences.Visible;
+                if (hidden && held.Has(what.Session)) SetVisible(true); // 在背景的對話沒有打開的畫面，把人物叫出來問
+                return With(c =>
+                {
+                    var asked = c.Ask(what, answer, held.Ids);
+                    if (hidden) c.Conceal(held.Ids);
+                    return asked;
+                });
+            });
             await using (left.Register(() => main.BeginInvoke(() => With(c => c.Dismiss(id))))) return await answer.Task;
         }
 

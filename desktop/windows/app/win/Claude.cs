@@ -7,6 +7,10 @@ namespace AssistantArthurDesktop;
 static class Claude
 {
     private const string AlreadyOpen = "這個對話正在 Claude 裡開著，但還沒接上人物。把 Claude 結束再重新打開一次，就能從這裡說話了。";
+    /// <summary>安裝終端機版的說明。</summary>
+    public const string Guide = "https://code.claude.com/docs/en/setup";
+    /// <summary>只裝桌面版的人沒有這個指令。</summary>
+    internal const string NotInstalled = $"這台沒有終端機版的 Claude Code（claude.exe），只能對已經打開的對話說話；要叫醒或開新對話請先安裝：{Guide}";
 
     /// <summary>只認 claude.exe：npm 裝的 claude.cmd 會經過命令提示字元，使用者說的話可能被當成指令執行。</summary>
     private static string? Find() => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -24,7 +28,7 @@ static class Claude
     /// <summary>參數分開傳，內容不會被當成指令。</summary>
     private static async Task<string> Call(string folder, string[] arguments, TimeSpan? limit)
     {
-        if (Find() is not { } program) throw new ServiceError("找不到 claude.exe。請先安裝 Claude Code 的 Windows 版（原生安裝程式），再回來試一次。");
+        if (Find() is not { } program) throw new ServiceError(NotInstalled);
         if (!Directory.Exists(folder)) throw new ServiceError($"找不到資料夾：{folder}");
         var done = await Command.Run(program, arguments, folder, limit: limit);
         if (done.Code == 0) return done.Out;

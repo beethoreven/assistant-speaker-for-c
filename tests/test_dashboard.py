@@ -2,6 +2,7 @@
 
 import json
 import os
+import queue
 import socket
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import arthurctl, avatar, dashboard, features, settings_backup
+from assistant_arthur import arthurctl, avatar, dashboard, features, settings_backup, state
 
 
 @pytest.fixture
@@ -181,6 +182,37 @@ def test_a_refused_request_is_told_so(server):
         client.settimeout(5)
         client.sendall(b"}")
         assert b" 403 " in client.recv(100)
+
+
+@pytest.mark.parametrize("skipped, personal, said", [([], [], ""), (["a", "b"], [], "有 2 個檔案沒有放進去"), ([], ["c"], "有 1 個檔案含有信箱")])
+def test_a_skill_package_says_what_to_look_at(server, tmp_path, monkeypatch, skipped, personal, said):
+    told = queue.Queue()
+    monkeypatch.setattr(dashboard.skills, "package", lambda names: (b"zip", "skills.zip", skipped, personal))
+    monkeypatch.setattr(state, "notify", lambda title, message: told.put(message))
+    status, _ = request(server + "/api/skills/package", {"names": ["mine"], "file": str(tmp_path / "skills.zip")}, POST)
+    assert status == 200 and (tmp_path / "skills.zip").read_bytes() == b"zip"
+    if said:
+        assert told.get(timeout=5).startswith(said)
+    assert told.empty()
+
+
+def test_the_service_waits_for_the_old_one_to_end(tmp_path, monkeypatch):
+    """launchd 的舊服務還沒真的結束時，載入新的會失敗，等一下就好。"""
+    ran, waited, fails = [], [], [2]
+
+    def launchctl(args, **kw):
+        ran.append(args[1])
+        fails[0] -= args[1] == "bootstrap"
+        return subprocess.CompletedProcess(args, int(args[1] == "bootstrap" and fails[0] >= 0), "", "Bootstrap failed: 5: Input/output error")
+
+    monkeypatch.setattr(state.os, "getuid", lambda: 501, raising=False)
+    monkeypatch.setattr(state.subprocess, "run", launchctl)
+    monkeypatch.setattr(state.time, "sleep", waited.append)
+    assert state.load_agent(tmp_path / "LaunchAgents" / "a.plist", "新的設定") == ""
+    assert ran == ["bootout", "bootstrap", "bootstrap", "bootstrap"] and sum(waited) < 2
+    assert (tmp_path / "LaunchAgents" / "a.plist").read_text(encoding="utf-8") == "新的設定"
+    fails[0] = 99
+    assert "Input/output error" in state.load_agent(tmp_path / "LaunchAgents" / "a.plist", "新的設定")
 
 
 def test_rejects_foreign_host(server):

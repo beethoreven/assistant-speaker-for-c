@@ -87,7 +87,11 @@ static class SettingsPage
     private static UIElement Restore() => Kit.Card("從備份拿回來", "人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，原本的會另外留一份。", null,
         new Live(() => new { Setup.Step, Setup.Waiting }, () => Kit.Row(10,
             Kit.Button("看看有什麼可以拿回來…", () => { Setup.Open(Setup.Stage.Listing); Ui.Run(Setup.List); }).With(b => b.IsEnabled = Setup.Step is not (Setup.Stage.Working or Setup.Stage.Connecting or Setup.Stage.Restoring)),
-            Setup.Waiting ? Kit.Button("設定助教阿蛇…", Setup.Open) : null)));
+            Setup.Waiting ? Kit.Button("設定助教阿蛇…", Setup.Open) : null)),
+        new Live(() => Directory.Exists(Store.Replaced), () => Replaced(Store.Replaced)));
+
+    internal static UIElement? Replaced(string folder) => !Directory.Exists(folder) ? null
+        : Kit.Item("換掉之前的舊檔案，確定不需要可以自己刪。", Kit.Button("打開資料夾", () => Ui.Browse(folder)));
 
     /// <summary>移除資料之後，從備份也拿不回來的。</summary>
     private static string Lost()

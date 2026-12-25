@@ -372,15 +372,34 @@ impl Chat {
         false
     }
 
-    pub fn ask(&mut self, info: AskInfo, answer: Sender<Value>) -> u64 {
+    /// `ours` 是 App 在背景開的對話。其他沒有人在看的對話不問，不要讓它等。
+    pub fn ask(&mut self, info: AskInfo, answer: Sender<Value>, ours: &[String]) -> u64 {
         let id = self.tick();
-        self.asks.push(Ask { id, info, answer });
+        if !info.unattended || ours.contains(&info.session) {
+            self.asks.push(Ask { id, info, answer });
+        }
         id
     }
 
     /// 不回答就收起來；Claude 的視窗仍然可以回答。
     pub fn dismiss(&mut self, id: u64) {
         self.asks.retain(|ask| ask.id != id);
+    }
+
+    /// 使用者按了收起來。App 在背景開的對話（`ours`）沒有別的畫面可以回答，不回答會一直等下去，所以告訴 Claude 先不回答；這時回傳 `true`。
+    pub fn put_away(&mut self, id: u64, ours: &[String]) -> bool {
+        let only_here = self.asks.iter().any(|ask| ask.id == id && ours.contains(&ask.info.session));
+        if only_here {
+            self.answer(id, &Answer { allow: false, answers: Default::default(), message: "使用者先不回答。".into() });
+        } else {
+            self.dismiss(id);
+        }
+        only_here
+    }
+
+    /// 人物隱藏時，沒有人看得到這裡的問題：不回答就收起來，讓 Claude 自己的畫面去問。`ours` 是 App 在背景開的對話，沒有打開的畫面，要留著。
+    pub fn conceal(&mut self, ours: &[String]) {
+        self.asks.retain(|ask| ours.contains(&ask.info.session));
     }
 
     pub fn answer(&mut self, id: u64, answer: &Answer) {
@@ -565,7 +584,7 @@ mod tests {
     }
 
     fn ask(tool: &str, input: Value) -> AskInfo {
-        AskInfo { session: "a".into(), cwd: "/code/a".into(), tool: tool.into(), input }
+        AskInfo { session: "a".into(), cwd: "/code/a".into(), tool: tool.into(), input, unattended: false }
     }
 
     fn status(chat: &mut Chat, connection: u64, status: &str) {
@@ -600,7 +619,7 @@ mod tests {
             json!({"questions": [{"question": "選哪個", "options": ["甲"]}]}), json!({"questions": [{"question": " "}]})] {
             let mut chat = Chat::default();
             let info = ask("AskUserQuestion", input.clone());
-            chat.ask(info.clone(), channel().0);
+            chat.ask(info.clone(), channel().0, &[]);
             let shown = &chat.view().1[0];
             assert_eq!((&shown["kind"], &shown["questions"]), (&json!("permission"), &Value::Null), "{input}");
             assert_eq!(shown["detail"], json!(serde_json::to_string_pretty(&input).unwrap()));
@@ -608,7 +627,7 @@ mod tests {
             assert_eq!(decision(&info, &answer)["hookSpecificOutput"]["decision"]["updatedInput"], input);
         }
         let mut chat = Chat::default();
-        chat.ask(ask("AskUserQuestion", json!({"questions": [{"question": "選哪個", "header": null, "options": [{"label": "甲"}]}]})), channel().0);
+        chat.ask(ask("AskUserQuestion", json!({"questions": [{"question": "選哪個", "header": null, "options": [{"label": "甲"}]}]})), channel().0, &[]);
         assert_eq!(chat.view().1[0]["kind"], "question");
     }
 
@@ -887,14 +906,14 @@ mod tests {
         let mut chat = Chat::default();
         let (answer, answered) = channel();
         let questions = json!({"questions": [{"question": "貓還是狗？", "options": [{"label": "貓"}, {"label": "狗"}]}]});
-        let id = chat.ask(ask("AskUserQuestion", questions.clone()), answer.clone());
+        let id = chat.ask(ask("AskUserQuestion", questions.clone()), answer.clone(), &[]);
         assert_eq!(chat.view().1[0]["kind"], "question");
         chat.answer(id, &Answer { allow: true, answers: [("貓還是狗？".into(), "狗".into())].into(), message: String::new() });
         let decision = &answered.recv().unwrap()["hookSpecificOutput"]["decision"];
         assert_eq!(decision["updatedInput"]["answers"]["貓還是狗？"], "狗");
         assert_eq!(decision["updatedInput"]["questions"], questions["questions"]);
 
-        let id = chat.ask(ask("Bash", json!({"command": "ls"})), answer);
+        let id = chat.ask(ask("Bash", json!({"command": "ls"})), answer, &[]);
         chat.answer(id, &Answer { allow: false, answers: BTreeMap::new(), message: "先不要".into() });
         let decision = &answered.recv().unwrap()["hookSpecificOutput"]["decision"];
         assert_eq!((decision["behavior"].as_str(), decision["message"].as_str()), (Some("deny"), Some("先不要")));
@@ -907,14 +926,53 @@ mod tests {
         let (send, _keep) = channel();
         let (answer, answered) = channel();
         chat.open(1, info("a"), send);
-        chat.ask(ask("Bash", json!({"command": "ls"})), answer.clone());
+        chat.ask(ask("Bash", json!({"command": "ls"})), answer.clone(), &[]);
         chat.event(1, SessionEvent::State { status: "waiting".into() });
         assert_eq!(chat.counts().1, 1);
         chat.event(1, SessionEvent::State { status: "busy".into() });
         assert_eq!(chat.counts().1, 0);
-        let id = chat.ask(ask("Bash", json!({"command": "ls"})), answer);
+        let id = chat.ask(ask("Bash", json!({"command": "ls"})), answer, &[]);
         chat.dismiss(id);
         assert!(answered.recv().is_err()); // 沒有任何回答送出去
+    }
+
+    #[test]
+    fn an_unattended_conversation_is_asked_about_only_when_the_app_started_it() {
+        let mut chat = Chat::default();
+        for (session, asked) in [("background", 1), ("scheduled", 0)] {
+            let (answer, answered) = channel();
+            let info = AskInfo { session: session.into(), unattended: true, ..ask("Bash", json!({"command": "ls"})) };
+            let id = chat.ask(info, answer, &["background".to_string()]);
+            assert_eq!(chat.counts().1, asked);
+            chat.dismiss(id);
+            assert!(answered.recv().is_err()); // 沒有回答，也沒有一直等
+        }
+    }
+
+    #[test]
+    fn putting_away_a_question_nobody_else_can_ask_does_not_leave_claude_waiting() {
+        let mut chat = Chat::default();
+        for (session, told) in [("background", true), ("a", false)] {
+            let (answer, answered) = channel();
+            let id = chat.ask(AskInfo { session: session.into(), ..ask("Bash", json!({"command": "ls"})) }, answer, &[]);
+            assert_eq!(chat.put_away(id, &["background".to_string()]), told);
+            assert_eq!(answered.recv().ok().map(|decision| decision["behavior"] == "deny"), told.then_some(true));
+            assert_eq!(chat.counts().1, 0);
+        }
+    }
+
+    #[test]
+    fn hiding_the_character_leaves_only_the_questions_nobody_else_can_ask() {
+        let mut chat = Chat::default();
+        let (answer, answered) = channel();
+        chat.ask(ask("Bash", json!({"command": "ls"})), answer, &[]);
+        let (keep, kept) = channel();
+        let id = chat.ask(AskInfo { session: "background".into(), ..ask("Bash", json!({"command": "ls"})) }, keep, &[]);
+        chat.conceal(&["background".to_string()]);
+        assert!(answered.recv().is_err()); // 沒有回答，Claude 自己的畫面會問
+        assert_eq!(chat.counts().1, 1);
+        chat.answer(id, &Answer { allow: true, answers: Default::default(), message: String::new() });
+        assert!(kept.recv().is_ok());
     }
 
     #[test]
@@ -966,7 +1024,7 @@ mod tests {
         ] {
             let mut chat = Chat::default();
             let (answer, answered) = channel();
-            let id = chat.ask(ask(tool, serde_json::from_str(input).unwrap()), answer);
+            let id = chat.ask(ask(tool, serde_json::from_str(input).unwrap()), answer, &[]);
             let shown = &chat.view().1[0];
             assert_eq!((&shown["detail"], &shown["note"]), (&json!(detail), &json!(note)));
             chat.answer(id, &Answer { allow: true, answers: BTreeMap::new(), message: String::new() });

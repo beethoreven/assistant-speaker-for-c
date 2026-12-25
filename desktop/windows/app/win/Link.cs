@@ -132,13 +132,13 @@ static class Link
 
     public static async Task Ask()
     {
-        if (Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ATTENDED") == "0") return; // 沒有人在看的自動執行：不要讓它等
         try
         {
             using var input = Input();
             var data = JsonNode.Parse(await input.ReadToEndAsync());
             string Text(string key) => data?[key]?.ToString() ?? "";
-            var ask = new Request.Ask(Text("session_id"), Text("tool_name"), data?["tool_input"]?.DeepClone(), Text("cwd"));
+            var ask = new Request.Ask(Text("session_id"), Text("tool_name"), data?["tool_input"]?.DeepClone(), Text("cwd"),
+                Environment.GetEnvironmentVariable("CLAUDE_CODE_SESSION_ATTENDED") == "0");
             if (Connect() is not { } pipe) return;
             await using (pipe)
             {

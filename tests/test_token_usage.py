@@ -173,6 +173,28 @@ def test_stop_without_start_and_start_twice(desk, capsys):
     assert not (tmp_path / "token_record.md").exists()
 
 
+def test_a_recording_from_before_clear_can_still_be_settled(desk, capsys, monkeypatch):
+    """用過 /clear 之後，同一個視窗是新的對話編號。"""
+    tmp_path, base, clock = desk
+    tokenctl.main(["start"])
+    clock["now"] = T0 + timedelta(minutes=5)
+    (base / "new.jsonl").write_text((base / "sid.jsonl").read_text(encoding="utf-8"), encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "new")
+    capsys.readouterr()
+    assert tokenctl.main(["stop"]) == 1 and "--session sid" in capsys.readouterr().out
+    assert tokenctl.main(["stop", "--session", "sid"]) == 0 and (tmp_path / "token_record.md").exists()
+    assert tokenctl.main(["stop"]) == 1 and "--session" not in capsys.readouterr().out.split("寫入：")[-1]
+
+
+def test_a_recording_whose_conversation_is_gone_does_not_stay_forever(desk, capsys):
+    _, base, _ = desk
+    tokenctl.main(["start"])
+    (base / "sid.jsonl").unlink()
+    assert tokenctl.main(["stop"]) == 1 and "已經拿掉" in capsys.readouterr().out
+    tokenctl.main(["status"])
+    assert "記錄中" not in capsys.readouterr().out
+
+
 def test_usage_elsewhere_is_reported(desk, capsys):
     _, base, clock = desk
     write(base / "other.jsonl", line("big", -20, output=10_000_000))

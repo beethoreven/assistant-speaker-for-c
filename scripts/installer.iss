@@ -64,7 +64,7 @@ zh.ExitSetupMessage=還沒裝好，現在要離開嗎？
 zh.WizardUninstalling=正在移除
 zh.UninstallStatusLabel=大約要半分鐘。
 zh.UninstalledAll=%1移除好了。
-zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定和紀錄會留在這台電腦上，之後重裝可以接著用。%n%n用 GitHub 登入過的話，登入也會留著。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
+zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定、紀錄和你填的金鑰會留在這台電腦上，之後重裝可以接著用。不要金鑰的話，刪掉使用者資料夾裡的 .config\assistant-arthur。%n%n用 GitHub 登入過的話，登入也會留著。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
 
 [InstallDelete]
 ; 整個換新，新版已經不用的檔案才不會留著。backend 要最後刪：Upgrading 每一行都重新判斷，要看 backend 裡的檔案

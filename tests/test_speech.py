@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import speech, state
+from assistant_arthur import dashboard, speech, state
 from assistant_arthur.speech import to_speech_text
 
 
@@ -144,6 +144,52 @@ def test_cleanup_removes_old_files_but_keeps_todos(tmp_path, monkeypatch):
     state.cleanup()
     assert not any(p.exists() for p in gone) and all(p.exists() for p in kept)
     assert not (root / "handoffs/a-1").exists() and state.speak_mode("s1") == "on"
+
+
+VOICES = """Alex                en_US    # Most people recognize me by my voice.
+Ting-Ting           zh_CN    # 您好，我叫Ting-Ting。
+"""
+
+
+@pytest.mark.parametrize("listed, used, silent", [
+    (VOICES + "Li-mu (Enhanced)    zh_TW    # 你好，我叫 Li-mu。\n", ["-v", "Li-mu (Enhanced)"], False),
+    (VOICES, ["-v", "Ting-Ting"], False),
+    (VOICES.splitlines()[0], [], True),
+])
+def test_a_mac_without_the_usual_voice_uses_another_chinese_one(tmp_path, monkeypatch, listed, used, silent):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.delenv("ASSISTANT_ARTHUR_VOICE", raising=False)
+    monkeypatch.setattr(state, "IS_WINDOWS", False)
+    ran = []
+
+    def say(args, **kw):
+        ran.append(args[1:-1])
+        return subprocess.CompletedProcess(args, int("Meijia" in args), listed if args[-1] == "?" else "", "Voice `Meijia' not found.")
+
+    monkeypatch.setattr(speech.subprocess, "run", say)
+    assert speech._builtin("改好了") == 0 and ran[-1] == used
+    assert ("中文念不出來" in dashboard.speech_state()["problem"]) is False  # 還沒有朗讀過，不顯示
+    state.emit("speak_start", text="念")
+    speech._builtin("改好了"), speech._builtin("也推送了")
+    assert dashboard.speech_state()["problem"].count("中文念不出來") == int(silent)
+    state.emit("speak_start", text="念")
+    speech._builtin("done")  # 沒有中文，別的語言的聲音念得出來
+    assert dashboard.speech_state()["problem"] == ""
+
+
+@pytest.mark.skipif(not state.IS_WINDOWS, reason="Windows 的內建聲音")
+@pytest.mark.parametrize("cultures, wanted, silent", [
+    (["en-US", "zh-CN", "zh-TW"], "v-zh-TW", False), (["en-US", "zh-HK"], "v-zh-HK", False), (["en-US"], "", True),
+])
+def test_windows_picks_a_chinese_voice(cultures, wanted, silent):
+    """用假的語音清單跑挑選的那一段。"""
+    voices_listed = ",".join(f"[pscustomobject]@{{Enabled=$true; VoiceInfo=[pscustomobject]@{{Name='v-{c}'; Culture=[pscustomobject]@{{Name='{c}'}}}}}}" for c in cultures)
+    pick = speech._SAPI[speech._SAPI.index("else {"):speech._SAPI.index("if ($env:AA_SAVE)")].strip()
+    script = ("$s = New-Object psobject; $s | Add-Member ScriptMethod GetInstalledVoices { @(" + voices_listed + ") };"
+              "$s | Add-Member ScriptMethod SelectVoice { param($n) 'chose=' + $n | Out-Host };\nif ($false) {} " + pick)
+    said = subprocess.run([state.system_tool("powershell"), "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True)
+    assert said.returncode == 0, said.stderr
+    assert (f"chose={wanted}" in said.stdout) == bool(wanted) and ("no-chinese" in said.stdout) == silent
 
 
 def test_builtin_voice_does_not_take_text_as_options(monkeypatch):

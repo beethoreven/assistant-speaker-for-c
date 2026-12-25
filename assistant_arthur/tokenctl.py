@@ -236,11 +236,18 @@ def cmd_stop(args) -> int:
     active = folder() / "active" / f"{state._safe(session)}.json"
     if not session or not active.exists():
         print("這個對話沒有在記錄。請先用 /start-record-token 開始（要在同一個對話裡開始和停止）。")
+        found = find_transcript(session) if session else None
+        here = state.project_folder((found and tu.parse_file(found).cwd) or os.getcwd())
+        for other in _recording():
+            if os.path.normcase(other["cwd"]) == os.path.normcase(here):
+                print(f"這個專案另外有一段從 {local_time(other['start'])} 開始、還沒結算的（用過 /clear 之後，對話會換編號）。"
+                      f"要結算那一段，加上 --session {other['session']}")
         return 1
     begun = json.loads(state.read_text(active))
     transcript = Path(begun["transcript"])
     if not transcript.is_file():
-        print("對話紀錄檔不見了，沒辦法結算。")
+        print("對話紀錄檔不見了，沒辦法結算，這次記錄已經拿掉。")
+        active.unlink()
         return 1
     at, found = now(), official(args)
     observe(found, at)
@@ -311,9 +318,13 @@ def cmd_cancel(args) -> int:
     return 0
 
 
+def _recording() -> list[dict]:
+    """正在記錄的每一段，由舊到新。"""
+    return sorted((json.loads(state.read_text(path)) for path in (folder() / "active").glob("*.json")), key=lambda one: one["start"])
+
+
 def cmd_status(args) -> int:
-    for path in sorted((folder() / "active").glob("*.json")):
-        data = json.loads(state.read_text(path))
+    for data in _recording():
         print(f"記錄中：{Path(data['cwd']).name}，從 {local_time(data['start'])} 開始")
     current = ledger().rates(now())
     for kind, label in (("five", "5 小時"), ("week", "週")):

@@ -12,6 +12,10 @@ import SwiftUI
         let home = variables["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
         return (base ?? home.appending(path: ".local/state")).appending(path: "assistant-arthur")
     }()
+    /// 從備份拿回來時，被換掉的舊檔案。背景服務放的，沒有換過就沒有這個資料夾。
+    nonisolated static let replaced = stateFolder.appending(path: "before-restore")
+    /// 終端機版的安裝說明。
+    nonisolated static let guide = URL(string: "https://code.claude.com/docs/en/setup")!
 
     enum Step: Equatable { case locked(Claude), checking, features(String), ask, misplaced, working, place, connecting, ready, listing, choose(Restorable), restoring, done(String), failed(String) }
     /// 沒有能用的 Claude Code：沒裝，或裝了沒登入。
@@ -370,7 +374,7 @@ private struct LockedView: View {
                 Text("1. 桌面版：安裝 Claude，登入之後打開「Code」頁，隨便說一句話。")
                 Link("下載 Claude 桌面版", destination: URL(string: "https://claude.com/download")!)
                 Text("2. 終端機：照官方說明安裝，打開終端機輸入 `claude`，照畫面登入。")
-                Link("Claude Code 安裝說明", destination: URL(string: "https://code.claude.com/docs/en/setup")!)
+                Link("Claude Code 安裝說明", destination: Setup.guide)
             } else {
                 Text("1. 打開「終端機」，輸入 `claude auth login`，照畫面在瀏覽器登入。")
                 Text("2. 只用桌面版的話，打開 Claude 登入，到「Code」頁隨便說一句話。")
@@ -421,6 +425,9 @@ struct RestoreCard: View {
             HStack {
                 Button("看看有什麼可以拿回來…") { setup.open(at: .listing); Task { await setup.list() } }.disabled(setup.busy)
                 if setup.waiting { Button("設定助教阿蛇…") { setup.open() } }
+            }
+            if FileManager.default.fileExists(atPath: Setup.replaced.path) {
+                LabeledContent("換掉之前的舊檔案，確定不需要可以自己刪。") { Button("打開資料夾") { NSWorkspace.shared.open(Setup.replaced) } }
             }
         }
     }

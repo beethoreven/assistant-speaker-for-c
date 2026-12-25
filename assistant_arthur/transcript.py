@@ -34,6 +34,17 @@ def _prompt_text(entry: dict) -> str | None:
     return text.strip() or None
 
 
+def _added_text(entry: dict) -> str:
+    """使用者在 Claude 做事途中打的字：不是一般的使用者訊息，記成附件。背景通知和別的對話傳來的也是這種附件，看 origin 分。"""
+    added = entry.get("attachment")
+    if not isinstance(added, dict) or added.get("type") != "queued_command" or (added.get("origin") or {}).get("kind") != "human":
+        return ""
+    content = added.get("prompt")
+    if isinstance(content, list):  # 有貼圖的
+        content = "\n".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
+    return _REMINDER.sub("", content).strip() if isinstance(content, str) else ""
+
+
 def start_folder(transcript_path: str | Path) -> str:
     """這個對話開始時的資料夾。session 中途會切到子資料夾，要依專案分類時用這個，不用當下的位置。"""
     try:
@@ -53,7 +64,7 @@ def start_folder(transcript_path: str | Path) -> str:
 
 
 def turns(transcript_path: str) -> list[dict]:
-    """依使用者訊息切成一輪一輪，每輪記下使用者原文、Claude 的內容區塊，與最後一次有動靜的時間。"""
+    """依使用者訊息切成一輪一輪，每輪記下使用者原文、途中又說的話、Claude 的內容區塊，與最後一次有動靜的時間。"""
     result: list[dict] = []
     current: dict | None = None
     with Path(transcript_path).open(encoding="utf-8") as fh:
@@ -67,11 +78,16 @@ def turns(transcript_path: str) -> list[dict]:
             content = (entry.get("message") or {}).get("content")
             prompt = _prompt_text(entry)
             if prompt is not None:
-                current = {"user": prompt, "blocks": [], "time": entry.get("timestamp")}
+                current = {"user": prompt, "added": [], "blocks": [], "time": entry.get("timestamp")}
                 result.append(current)
+            elif added := _added_text(entry):
+                if current is None:
+                    current = {"user": "", "added": [], "blocks": [], "time": entry.get("timestamp")}
+                    result.append(current)
+                current["added"].append(added)
             elif entry.get("type") == "assistant":
                 if current is None:  # 從壓縮摘要接著開始的紀錄，前面沒有使用者打的話
-                    current = {"user": "", "blocks": []}
+                    current = {"user": "", "added": [], "blocks": []}
                     result.append(current)
                 current["time"] = entry.get("timestamp")
                 if isinstance(content, list):
@@ -79,9 +95,10 @@ def turns(transcript_path: str) -> list[dict]:
     return result
 
 
-def typed(turn: dict) -> bool:
-    """這一輪是不是使用者打字開始的。背景工作做完的通知也會開始新的一輪，紀錄裡跟使用者打的字長得一樣。"""
-    return bool(turn["user"]) and not _NOTICE.search(turn["user"])
+def said(turn: dict) -> list[str]:
+    """這一輪裡使用者親手打的話。背景工作做完的通知也會開始新的一輪，紀錄裡跟使用者打的字長得一樣，不算。"""
+    first = [turn["user"]] if turn["user"] and not _NOTICE.search(turn["user"]) else []
+    return first + turn["added"]
 
 
 def final_text(blocks: list[dict]) -> str:
@@ -95,12 +112,12 @@ def final_text(blocks: list[dict]) -> str:
 
 
 def last_user_prompt(transcript_path: str) -> str:
-    """使用者最後一次親手打的話。"""
+    """使用者最近一輪親手打的話。途中又說的接在後面，開頭那句的要求（例如用英文寫）仍然算數。"""
     try:
         all_turns = turns(transcript_path)
     except OSError:
         return ""
-    return next((t["user"] for t in reversed(all_turns) if typed(t)), "")
+    return next(("\n".join(words) for t in reversed(all_turns) if (words := said(t))), "")
 
 
 def previous_reply(transcript_path: str) -> str:

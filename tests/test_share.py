@@ -226,6 +226,26 @@ def test_a_character_that_unpacks_into_something_huge_is_refused(chunks, said, t
     assert characters.listing() == []
 
 
+def picture(width, height):
+    return b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", width, height) + b"\x08\x06\0\0\0"
+
+
+@pytest.mark.parametrize("wrap", [
+    lambda data: model((0, data, len(data))),
+    lambda data: model((1, zlib.compress(data), len(data))),
+    lambda data: model((2, zstd.compress(data), len(data))),
+    lambda data: model(version=1) + data,
+])
+def test_pictures_that_unpack_into_something_huge_are_refused(wrap, tmp_path):
+    normal = picture(4096, 4096)
+    share.bring_in(saved(tmp_path, pack(character__p2lrt=wrap(b"head" + 16 * normal))))
+    for data in (picture(8193, 1), picture(1, 60000), 17 * normal):
+        with pytest.raises(ValueError, match="太大"):
+            share.bring_in(saved(tmp_path, pack(character__p2lrt=wrap(data))))
+    with pytest.raises(ValueError, match="太大"):  # 分在幾個區塊裡也要加起來
+        share.bring_in(saved(tmp_path, pack(character__p2lrt=model(*[(0, 9 * normal, 9 * len(normal))] * 2))))
+
+
 @pytest.mark.parametrize("place", [10, 11])
 def test_nothing_after_the_version_skips_the_check(place, tmp_path):
     """版本只有兩個位元組，後面兩個不管寫什麼，桌面人物都照樣解開。"""

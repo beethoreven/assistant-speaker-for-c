@@ -172,3 +172,14 @@ def test_a_run_nobody_is_watching_is_not_checked(tmp_path, env):
     assert json.loads(run(payload, env | {"CLAUDE_CODE_SESSION_ATTENDED": "1"}).stdout)["decision"] == "block"
     res = run(payload, env | {"CLAUDE_CODE_SESSION_ATTENDED": "0"})
     assert res.returncode == 0 and res.stdout.strip() == ""
+
+
+@pytest.mark.parametrize("first, added", [("幫我寫 README，用英文寫", "標題短一點"), ("幫我寫 README", "用英文寫")])
+def test_a_request_for_english_counts_wherever_the_user_says_it(tmp_path, env, first, added):
+    """Claude 做事途中又說了別的，開頭要求的英文仍然算數；途中才要求的也算。"""
+    path = _write_jsonl(tmp_path, [
+        {"type": "user", "message": {"content": first}},
+        {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Read", "input": {}}]}},
+        {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": added, "origin": {"kind": "human"}}},
+    ])
+    assert run({"session_id": "s1", "transcript_path": path, "last_assistant_message": ENGLISH}, env).stdout.strip() == ""

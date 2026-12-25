@@ -75,12 +75,12 @@ Mac 連到狀態資料夾裡的 `desktop.sock`，一行一個 JSON，每個指�
 | `{"cmd":"quit"}` | 結束 App |
 | `{"cmd":"status"}` | 目前狀態與每個角色會做的表情 |
 
-`session` 與 `ask` 只接受同一支程式的連線。沒有任何指令能替使用者說話或回答：這兩件事只會從視窗上的操作送出去。
+`session` 與 `ask` 只接受同一支程式的連線。沒有任何指令能替使用者說話或回答：這兩件事只會從視窗上的操作送出去。這個檢查防的是別的帳號和意外的連線，擋不住同一個帳號底下的程式。
 
 ## 接上 Claude Code
 
 - 把 App 裡的 `Contents/Resources/mod`（Windows 是安裝資料夾的 `mod`）連結到 `~/.claude/skills/assistant-arthur-desktop`，新開的對話就會自動接上。
-- 在 `~/.claude/settings.json` 的 `PermissionRequest` hook 執行 `assistant-arthur-desktop --ask`，Claude 的問題和權限詢問就會同時出現在人物旁邊。App 沒開或沒有回答時，照舊由 Claude 自己的視窗詢問。
+- 在 `~/.claude/settings.json` 的 `PermissionRequest` hook 執行 `assistant-arthur-desktop --ask`，Claude 的問題和權限詢問就會同時出現在人物旁邊。App 沒開、人物隱藏或沒有回答時，照舊由 Claude 自己的視窗詢問；App 在背景開的對話沒有打開的畫面，會把人物叫出來問，按「收起來」就當成先不回答，不會讓它一直等。其他沒有人在看的自動執行（`CLAUDE_CODE_SESSION_ATTENDED` 是 0）不問。
 
 在 Claude Code 2.1.353 測試過。
 

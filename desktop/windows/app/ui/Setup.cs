@@ -457,7 +457,7 @@ sealed class SetupWindow : Window
             yield return Kit.Text("1. 桌面版：安裝 Claude，登入之後打開「Code」頁，隨便說一句話。");
             yield return Kit.Words("下載 Claude 桌面版", () => Ui.Browse("https://claude.com/download"));
             yield return Kit.Text("2. 終端機：照官方說明安裝，打開 PowerShell 輸入 claude，照畫面登入。");
-            yield return Kit.Words("Claude Code 安裝說明", () => Ui.Browse("https://code.claude.com/docs/en/setup"));
+            yield return Kit.Words("Claude Code 安裝說明", () => Ui.Browse(Claude.Guide));
             yield break;
         }
         yield return Kit.Text("1. 打開 PowerShell，輸入 claude auth login，照畫面在瀏覽器登入。");
