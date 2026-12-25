@@ -178,7 +178,8 @@ static class RestoreList
         }
 
         UIElement?[] top = [
-            found.Computers is { Length: > 1 } all ? Kit.Row(8, Kit.Text("用哪一台的備份"), Kit.Picker("用哪一台的備份", all.Select(one => new Kit.Choice(one.Key, one.Name)), found.From, pick)) : null,
+            found.Computers is { Length: > 1 } all ? Kit.Row(8, Kit.Text("用哪一台的備份"), Kit.Picker("用哪一台的備份", all.Select(one => new Kit.Choice(one.Key, one.Name)), found.From, pick))
+                : found.Computers is [var only] ? Kit.Callout($"用的是{only.Name}").Muted() : null,
             found.SettingsProblem.Length > 0 ? Kit.Warn(found.SettingsProblem) : null,
         ];
         if (found.Nothing) return Kit.Column(12, [.. top, Kit.Text("備份裡沒有這種電腦可以拿回來的東西。")]);

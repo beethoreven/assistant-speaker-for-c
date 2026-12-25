@@ -340,9 +340,14 @@ def _taken(tree: Path, name: str, *paths: str) -> bool:
 
 
 def _move(tree: Path, left: str, name: str) -> list[str]:
-    """把 left 裡還是這台的東西搬到 name，回傳動過的路徑。留著的話，別台之後認領 left，兩台的東西就混在一起。專案一個一個看。"""
-    moved, project = [], AREAS[-1]
-    units = [f"{area}/{{}}" for area in AREAS[:-1]] + [f"{project}/{{}}/{path.name}" for path in (tree / project / left).glob("*")]
+    """把 left 裡還是這台的東西搬到 name，回傳動過的路徑。留著的話，別台之後認領 left，兩台的東西就混在一起。
+
+    專案一個一個看，只搬這台備份過的：以前的版本時代就共用一個位置的話，裡面也有別台的專案。"""
+    from assistant_arthur import backup
+
+    moved, project, times = [], AREAS[-1], backup.project_backup_times()
+    mine = [path.name for path in (tree / project / left).glob("*") if saved_at(tree, f"{project}/{left}", path.name) <= times.get(path.name, 0)]
+    units = [f"{area}/{{}}" for area in AREAS[:-1]] + [f"{project}/{{}}/{one}" for one in mine]
     for unit in units:
         old, new = unit.format(left), unit.format(name)
         if (tree / old).exists() and not _taken(tree, left, old):

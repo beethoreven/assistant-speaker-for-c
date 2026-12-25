@@ -65,7 +65,9 @@ public class BackupTests
         picker.SelectedIndex = 1;
         Assert.AreEqual("windows", picked);
         var one = nothing with { Computers = [new("a1", "這台")], SettingsProblem = "" };
-        Assert.IsFalse(Parts(RestoreList.Build(one, () => true, _ => { }, [], _ => { })).OfType<System.Windows.Controls.ComboBox>().Any()); // 只有一台就不用選
+        var alone = RestoreList.Build(one, () => true, _ => { }, [], _ => { });
+        Assert.IsFalse(Parts(alone).OfType<System.Windows.Controls.ComboBox>().Any()); // 只有一台就不用選，但要說是哪一台的
+        CollectionAssert.Contains(Words(alone).ToArray(), "用的是這台");
     }
 
     private static IEnumerable<object> Parts(object thing) =>

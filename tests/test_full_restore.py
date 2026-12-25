@@ -545,6 +545,7 @@ def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkey
         with pytest.raises(backup.BackupError):
             vault.backup()
     assert not told and shown()[1] == names
+    write(backup.output_root() / "global_backup" / SECOND / "claude" / "CLAUDE.md", "搬到一半就中斷")  # 不清掉的話，會以為那個位置有人用
     fleet.use("new")
     assert shown()[1] == ["這台）", "另一台，只有助教阿蛇的設定）"] and len(told) == 1
     assert backup.project_changes(str(novel))["state"] == "same"  # 專案的備份跟著搬了
@@ -558,6 +559,47 @@ def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkey
     assert set(kept) == {"+20%", "+10%"}
     full_restore.run(True, ["claude-md"], kept["+20%"])
     assert state.read_text(Path.home() / ".claude" / "CLAUDE.md") == "新的\n"
+
+
+@pytest.mark.parametrize("fleet", [1], indirect=True)
+def test_moving_never_takes_the_projects_of_another_computer(fleet, tmp_path, monkeypatch):
+    monkeypatch.setattr(state, "notify", lambda title, text: None)
+    novel = write(tmp_path / "Codebase" / "novel" / "CLAUDE.md", "小說\n").parent
+    move(tmp_path, monkeypatch, "new")
+    github.connect()
+    old = tmp_path / "old-clone"
+    git("clone", "-q", github.place()["global"], old)
+
+    def older(name, text):
+        """1.1.0 在另一台備份一個專案。"""
+        git("-C", old, "pull", "-q", "--rebase")
+        write(old / "project_backup" / HERE / name / "CLAUDE.md", text)
+        git("-C", old, "add", "-A")
+        git("-C", old, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", f"專案設定備份（{HERE}）：{name}")
+        git("-C", old, "push", "-q")
+
+    older("theirs", "以前的版本時代就放在一起\n")
+    write(state.state_dir() / "backup-last.txt", "2026-01-01 12:00:00 已提交並推上 GitHub。")
+    fleet.use("new", "新的", "+20%")
+    backup.project_backup(novel)
+    older("later", "認領之後才寫的\n")
+    real, raced = github.claim, []
+
+    def claim(tree, kind):
+        done = real(tree, kind)
+        if not raced:
+            raced.append(older("novel", "另一台的小說\n"))
+        return done
+
+    with monkeypatch.context() as patch:
+        patch.setattr(github, "claim", claim)
+        assert "失敗" in backup.run()  # 剛好同時推：不能把另一台的小說合併到這台的新位置
+    fleet.use("new")
+    kept = set(git("--git-dir", github.place()["global"], "ls-tree", "-r", "--name-only", "main", "project_backup").split())
+    assert {f"project_backup/{HERE}/{name}/CLAUDE.md" for name in ("theirs", "later", "novel")} <= kept
+    assert not any(path.startswith(f"project_backup/{SECOND}/") for path in kept)
+    assert git("--git-dir", github.place()["global"], "show", f"main:project_backup/{HERE}/novel/CLAUDE.md") == "另一台的小說\n"
+    assert fleet.saved(SECOND) == ("新的", "+20%")
 
 
 def test_what_the_owner_changes_on_github_is_not_another_computer(fleet, hub, tmp_path):

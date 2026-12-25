@@ -183,6 +183,8 @@ struct RestoreList: View {
                     Picker("用哪一台的備份", selection: Binding(get: { found.from }, set: { pick($0) })) {
                         ForEach(found.computers) { Text(verbatim: $0.name).tag($0.key) }
                     }
+                } else if let only = found.computers.first {
+                    Text(verbatim: "用的是\(only.name)").font(.callout).foregroundStyle(look.theme.muted)
                 }
                 if !found.settings_problem.isEmpty {
                     Label { Text(verbatim: found.settings_problem) } icon: { Image(systemName: "exclamationmark.triangle.fill") }

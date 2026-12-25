@@ -648,6 +648,7 @@ def _aligned(url: str) -> Path:
     else:
         # 這個工作區只放程式產生的備份，對齊遠端不會丟掉任何人的東西
         _git("reset", "-q", "--hard", f"origin/{branch}", cwd=tree, check=True)
+        _git("clean", "-fdxq", cwd=tree, check=True)  # 上次做到一半留下的檔案，會被當成那個位置有人用
     return tree
 
 
@@ -696,7 +697,8 @@ def _push(ws: Path) -> subprocess.CompletedProcess:
         nothing_new = _git("merge-base", "--is-ancestor", f"origin/{branch}", "HEAD", cwd=ws).returncode == 0
         if attempt and nothing_new:
             break
-        rebased = _git("rebase", "-q", f"origin/{branch}", cwd=ws)
+        # 不認改名：剛搬走的位置有別台推了新的內容時要算衝突，不然會被合併到這台的新位置
+        rebased = _git("rebase", "-q", "-X", "no-renames", f"origin/{branch}", cwd=ws)
         if rebased.returncode != 0:
             _git("rebase", "--abort", cwd=ws)
             return rebased
