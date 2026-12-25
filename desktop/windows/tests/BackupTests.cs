@@ -47,16 +47,34 @@ public class BackupTests
     {
         Restorable.Item Item(string name, string group, params string[] runs) => new(name, name, group, false, [name], $"~/.claude/{name}", runs);
         var found = new Restorable([Item("mine", "skill"), Item("demo", "記憶")], [Item("settings.json", "設定", "python3 guard.py", "echo [1](2)")], "~/state", ["小青"], true, false);
-        var words = Words(RestoreList.Build(found, () => true, _ => { }, [])).ToArray();
+        var words = Words(RestoreList.Build(found, () => true, _ => { }, [], _ => { })).ToArray();
         CollectionAssert.IsSubsetOf(new[] { "~/.claude/settings.json", "還原後 Claude Code 會自動執行這些指令：", "python3 guard.py", "echo [1](2)", "~/state", "mine：~/.claude/mine", "demo：~/.claude/demo" }, words);
-        Assert.IsFalse(Words(RestoreList.Build(found with { Changed = [] }, () => true, _ => { }, [])).Any(word => word.Contains("自動執行"))); // 沒有就不用提
+        Assert.IsFalse(Words(RestoreList.Build(found with { Changed = [] }, () => true, _ => { }, [], _ => { })).Any(word => word.Contains("自動執行"))); // 沒有就不用提
 
-        static IEnumerable<string> Words(object thing) => thing switch
-        {
-            System.Windows.Controls.TextBlock text => [text.Text],
-            System.Windows.Controls.TextBox box => [box.Text],
-            System.Windows.DependencyObject parent => System.Windows.LogicalTreeHelper.GetChildren(parent).Cast<object>().SelectMany(Words),
-            _ => [],
-        };
     }
+
+    [STATestMethod]
+    public void Another_computer_can_be_picked_even_when_this_one_has_nothing_to_bring_back()
+    {
+        var picked = "";
+        var nothing = new Restorable([], [], "~/state", [], false, true, "這台的設定檔是唯讀的。", [new("a1", "這台"), new("windows", "另一台")], "a1");
+        var view = RestoreList.Build(nothing, () => true, _ => { }, [], key => picked = key);
+        CollectionAssert.Contains(Words(view).ToArray(), "這台的設定檔是唯讀的。");
+        var picker = Parts(view).OfType<System.Windows.Controls.ComboBox>().Single();
+        Assert.AreEqual("a1", ((System.Windows.Controls.ComboBoxItem)picker.SelectedItem).Tag);
+        picker.SelectedIndex = 1;
+        Assert.AreEqual("windows", picked);
+        var one = nothing with { Computers = [new("a1", "這台")], SettingsProblem = "" };
+        Assert.IsFalse(Parts(RestoreList.Build(one, () => true, _ => { }, [], _ => { })).OfType<System.Windows.Controls.ComboBox>().Any()); // 只有一台就不用選
+    }
+
+    private static IEnumerable<object> Parts(object thing) =>
+        thing is System.Windows.DependencyObject parent ? System.Windows.LogicalTreeHelper.GetChildren(parent).Cast<object>().SelectMany(Parts).Prepend(thing) : [thing];
+
+    private static IEnumerable<string> Words(object thing) => Parts(thing).Select(part => part switch
+    {
+        System.Windows.Controls.TextBlock text => text.Text,
+        System.Windows.Controls.TextBox box => box.Text,
+        _ => "",
+    }).Where(word => word.Length > 0);
 }

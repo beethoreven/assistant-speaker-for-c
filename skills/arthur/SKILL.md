@@ -34,4 +34,4 @@ description: assistant-arthur 外掛的控制台與總開關：列出所有外�
 | 「上次備份的結果」「備份狀況」 | `backupctl status` |
 | 「在新電腦還原設定」 | 先 `backupctl restore` 預覽並把清單給使用者看，同意後才 `backupctl restore --apply` |
 
-新電腦還原的完整說明在備份 repo 的 `global_backup/<平台>/README.md`（兩台的備份分在 `mac/`、`windows/`，各有自己的 README；看另一台的用 `backupctl restore --from mac|windows`，只能預覽）。
+新電腦還原的完整說明在備份 repo 的 `global_backup/<平台>/README.md`（每台電腦各一個資料夾：`mac/`、`windows/`，同一種系統的第二台是 `mac-2/`、`windows-2/`，各有自己的 README）。預設用這台自己的備份，這台還沒備份過就用同一種系統裡最近更新的，第一行會印出用了哪一份。要用別的用 `backupctl restore --from windows-2` 指定；不同系統的只能預覽。

@@ -67,7 +67,7 @@ def at(tmp_path, monkeypatch):
     monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": str(remote), "characters": str(remote)})
     monkeypatch.setattr(vault, "_require_private", lambda url: None)
     monkeypatch.setattr(vault, "_backup_records", lambda: "")
-    monkeypatch.setattr(vault, "_restore_records", lambda: [])
+    monkeypatch.setattr(vault, "_restore_records", lambda wanted: [])
     monkeypatch.setattr(category_sync, "start", lambda every=0: None)  # 背景的那一段另外測
     for key in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{key}_NAME", "t")
@@ -194,7 +194,7 @@ def test_a_failed_push_is_tried_again_without_losing_either_side(at, monkeypatch
     category_sync.sync()
     skills.place("beta", ("工作", "檢查"))
     push = vault._push
-    monkeypatch.setattr(vault, "_push", lambda *a: vault._align(vault.folder()) or "連不上")
+    monkeypatch.setattr(vault, "_push", lambda *a: (vault._align(vault.folder()), "連不上")[1])
     with pytest.raises(BackupError, match="連不上"):
         category_sync.sync()
     monkeypatch.setattr(vault, "_push", push)
@@ -352,6 +352,42 @@ def test_arranging_does_not_undo_what_arrived_meanwhile(at):
 
 
 # ---- 在背景做 ----
+
+def test_the_background_check_connects_only_when_there_is_something_to_do(at, tmp_path, monkeypatch):
+    started = []
+    monkeypatch.setattr(category_sync, "start", lambda every=0: started.append(1))
+
+    def connects():
+        started.clear()
+        category_sync.check()
+        return started == [1]
+
+    at("mac")
+    category_sync.sync()
+    assert not connects()
+    skills.put("alpha", ("其他", "外面的"))
+    assert connects()
+    category_sync.sync()
+    assert not connects()
+    with monkeypatch.context() as patch:
+        patch.setattr(vault, "_push", lambda *a: "連不上")
+        skills.put("alpha", ("工作", "寫程式"))
+        with pytest.raises(BackupError):
+            category_sync.sync()
+        skills.put("alpha", ("其他", "外面的"))
+    assert connects()  # 改回原本的樣子，但上次沒做成：另一台有沒有改過還不知道
+    category_sync.sync()
+    assert not connects()
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "x"})  # 換了備份的地方
+    assert connects()
+
+
+def test_the_background_check_is_quiet_when_nobody_sorted_anything(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "x"})
+    monkeypatch.setattr(category_sync, "start", lambda every=0: pytest.fail("不用連網路"))
+    category_sync.check()
+
 
 def test_the_page_never_waits_and_changes_made_meanwhile_are_not_missed(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))

@@ -139,7 +139,7 @@ def test_one_broken_chore_does_not_stop_the_others(tmp_path, monkeypatch):
 
     monkeypatch.setattr(dashboard.state, "cleanup", lambda: done.append("cleanup"))
     monkeypatch.setattr(dashboard.updates, "check", lambda: done.append("updates"))
-    monkeypatch.setattr(dashboard.category_sync, "start", locked)
+    monkeypatch.setattr(dashboard.category_sync, "check", locked)
     monkeypatch.setattr(dashboard.projects, "clean", lambda: done.append("projects"))
     monkeypatch.setattr(dashboard.tokenctl, "ledger", lambda: None)
     monkeypatch.setattr(dashboard.tokenctl, "save_weeks", lambda book: done.append("weeks"))
@@ -194,6 +194,15 @@ def test_a_skill_package_says_what_to_look_at(server, tmp_path, monkeypatch, ski
     if said:
         assert told.get(timeout=5).startswith(said)
     assert told.empty()
+
+
+def test_the_computer_to_restore_from_is_passed_on(server, monkeypatch):
+    asked = queue.Queue()
+    monkeypatch.setattr(dashboard.full_restore, "preview", lambda wanted: {"from": wanted})
+    monkeypatch.setattr(dashboard.full_restore, "run", lambda *arguments: asked.put(arguments) or "好了")
+    assert request(server + "/api/restore?from=a1")[1] == {"from": "a1"} and request(server + "/api/restore")[1] == {"from": ""}
+    assert request(server + "/api/restore", {"settings": True, "replace": ["claude-md"], "from": "a1"}, POST)[0] == 200
+    assert asked.get(timeout=5) == (True, ["claude-md"], "a1")
 
 
 def test_the_service_waits_for_the_old_one_to_end(tmp_path, monkeypatch):
@@ -580,13 +589,13 @@ def test_speaking_needs_a_living_process(server):
 
 def test_polling_starts_no_processes(server, tmp_path, monkeypatch):
     repo = tmp_path / "repo"
-    (repo / dashboard.backup.PROJECT_DIR / "demo").mkdir(parents=True)
+    (repo / dashboard.backup.project_dir() / "demo").mkdir(parents=True)
     monkeypatch.setattr(dashboard.backup, "output_root", lambda: repo)
     monkeypatch.setattr(dashboard, "_projects_cache", {"key": None, "value": []})
     monkeypatch.setattr(dashboard, "_schedule_cache", {"at": 0.0, "value": False})
     started = []
     asked = []
-    done = type("Done", (), {"stdout": f"@1700000000\n\n{dashboard.backup.PROJECT_DIR}/demo/CLAUDE.md\n"})()
+    done = type("Done", (), {"stdout": f"@1700000000\n\n{dashboard.backup.project_dir()}/demo/CLAUDE.md\n"})()
     monkeypatch.setattr(dashboard.state, "run_hidden", lambda args, **kw: started.append(args) or done)
     monkeypatch.setattr(dashboard.backup, "schedule_installed", lambda: asked.append(1) or True)
     for key in ("backup", "global_backup"):

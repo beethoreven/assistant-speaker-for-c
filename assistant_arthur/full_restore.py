@@ -3,18 +3,19 @@
 先用 preview() 列出會新增、會改到什麼給使用者看，再由 run() 做。
 - 這台沒有的檔案直接補上。這台有、內容不同的預設不動，使用者勾了才換，原本的留在狀態資料夾的 before-restore/。
 - settings.json 裡助教阿蛇自己的 hook 記著備份那時程式的位置，一律換成現在這一份的。
-- 只還原同一種系統的備份：另一種系統的路徑和 hook 寫法不同，放回來會壞。
+- 只還原同一種系統的備份：另一種系統的路徑和 hook 寫法不同，放回來會壞。這台自己的優先，這台還沒備份過就用最近更新的。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from assistant_arthur import avatar, backup, features, install, settings_backup, state
+from assistant_arthur import avatar, backup, features, github, install, settings_backup, state
 from assistant_arthur.modeling import vault
 
 LABELS = {"claude-md": "全域 CLAUDE.md", "settings": "Claude Code 的全域設定", "hooks": "全域 hook", "scheduled-tasks": "排程任務",
@@ -83,19 +84,32 @@ def _comparable(key: str, text: str) -> str:
     return text.replace("\r\n", "\n")
 
 
-def _source() -> tuple[Path | None, float]:
-    """這種系統的全域備份在哪裡、什麼時候備份的。沒有備份過就是 None。"""
+def _source(wanted: str) -> tuple[Path | None, float]:
+    """要還原的全域備份在哪裡、什麼時候備份的。沒有備份過就是 None。"""
     root = backup.workspace()
-    folder = backup._long(root / backup.BACKUP_DIR)
+    name = github.source(root, "global", backup.BACKUP_ROOT, wanted)
+    folder = backup._long(root / backup.BACKUP_ROOT / name)
     if not (folder / "MANIFEST.json").is_file():
         return None, 0.0
-    when = backup._git("log", "-1", "--format=%ct", "--", backup.BACKUP_DIR, cwd=root).stdout.strip()
-    return folder, float(when or 0)
+    return folder, github.saved_at(root, backup.BACKUP_ROOT, name)
 
 
-def units() -> tuple[list[Unit], list[str]]:
-    """要放回來的，以及不能放的和原因。"""
-    folder, when = _source()
+def _computers() -> list[dict]:
+    """可以從哪幾台的備份拿回來，這台的排第一，其他的新的在前。備份比這台自己的舊或新都列：
+    新電腦還沒拿回來就先備份過的話，這台已經有自己的一份，使用者要的卻是另一台的。"""
+    found: dict[str, dict] = {}
+    for tree, kind, area in ((backup.output_root(), "global", backup.BACKUP_ROOT), (vault.folder(), "characters", "settings")):
+        for key, slot in github.computers(tree, kind, area).items():
+            one = found.setdefault(key, {"key": key, "slot": slot, "time": 0})
+            one["time"] = max(one["time"], github.saved_at(tree, area, slot))
+    mine = github.machine()["id"]
+    return [{"key": one["key"], "name": f"{'這台' if one['key'] == mine else '另一台'}（{one['slot']}，{time.strftime('%Y-%m-%d %H:%M', time.localtime(one['time']))} 備份）"}
+            for one in sorted(found.values(), key=lambda one: (one["key"] != mine, -one["time"]))]
+
+
+def units(wanted: str = "") -> tuple[list[Unit], list[str]]:
+    """要放回來的，以及不能放的和原因。wanted：從哪一台的備份，見 github.source()。"""
+    folder, when = _source(wanted)
     if folder is None:
         return [], []
     home = backup._home()
@@ -126,15 +140,39 @@ def units() -> tuple[list[Unit], list[str]]:
     return found, refused
 
 
-def preview() -> dict:
-    """會新增和會改到什麼。會連網路。"""
+def preview(wanted: str = "") -> dict:
+    """會新增和會改到什麼。會連網路。wanted：從哪一台的備份，見 github.source()。"""
     try:
         with backup._backup_lock():  # 正在備份時不能同時對齊同一個工作區
-            items, _ = units()
+            items, _ = units(wanted)
             new, changed = [_shown(unit) for unit in items if unit.missing], [_shown(unit) for unit in items if unit.different]
     except TimeoutError as error:
         raise backup.BackupError("另一個備份正在執行，稍後再試。") from error
-    return {"new": new, "changed": changed, "place": _short(state.state_dir()), **vault.preview()}  # place：人物和助教阿蛇的設定放在這裡
+    found = {"new": new, "changed": changed, "place": _short(state.state_dir()), "settings_problem": _settings_problem(), **vault.preview(wanted)}  # place：人物和助教阿蛇的設定放在這裡
+    computers = _computers()  # 上面兩個都對齊過 GitHub 了才看
+    if not wanted and len(computers) > 1:  # 每一種備份各自挑的話，清單裡可能混著兩台的
+        return preview(computers[0]["key"])
+    return {**found, "computers": computers, "from": wanted or (computers[0]["key"] if computers else "")}
+
+
+def _settings_problem() -> str:
+    """這台的 settings.json 改不了的原因，寫給使用者看；沒問題就是空字串。規則跟 install.change_settings 一樣，只看不改。"""
+    path = backup._home() / ".claude" / "settings.json"
+    try:
+        content = install._content(path)
+        if content is None:
+            return ""
+        install.hook_events(install._parse(content))
+        json.loads(content.decode("utf-8-sig"), object_pairs_hook=install._once)
+    except PermissionError:
+        why = "讀不到，或正被別的程式使用"
+    except ValueError as error:
+        why = _seen(str(error))
+    else:
+        if os.access(path.resolve(), os.W_OK):
+            return ""
+        why = "是唯讀的"
+    return f"這台的 {_short(path)} {why}。拿回來之後，Claude Code 的設定和「跟人物對話」可能不會生效，最好先改好這個檔案。"
 
 
 def _shown(unit: Unit) -> dict:
@@ -167,15 +205,16 @@ def _runs(source: Path, target: Path) -> list[str]:
     return list(dict.fromkeys(_seen(backup._show_home(line, home)) for line in lines))
 
 
-def run(settings_too: bool, replace: list[str]) -> str:
-    """真的拿回來。replace 是使用者勾選要換成備份的項目；做的時候重新比對一次，不靠先前列出的清單。"""
+def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
+    """真的拿回來。replace 是使用者勾選要換成備份的項目；做的時候重新比對一次，不靠先前列出的清單。
+    wanted：從哪一台的備份，見 github.source()。"""
     home, notes, counts = backup._home(), [], {}
     old = state.state_dir() / "before-restore" / time.strftime("%Y%m%d-%H%M%S") / "home"
     try:
         with backup._backup_lock():
             if settings_too:
-                settings_backup.restore_codebase(vault._settings())
-            found, refused = units()
+                settings_backup.restore_codebase(vault.settings_source(wanted))
+            found, refused = units(wanted)
             for unit in found:
                 chosen = unit.missing + (unit.different if unit.key in replace else [])
                 done = 0
@@ -193,7 +232,7 @@ def run(settings_too: bool, replace: list[str]) -> str:
     if "設定" in counts:
         notes.append("、".join(counts["設定"]))
     notes += [f"{len(counts[group])} {word}" for group, word in (("skill", "個 skill"), ("記憶", "個專案的記憶")) if group in counts]
-    result = vault.restore(settings_too=settings_too)
+    result = vault.restore(settings_too=settings_too, wanted=wanted)
     if "設定" in counts and not settings_too:  # 換過 settings.json，跟人物對話的 hook 要照目前的開關補回去
         avatar.apply_chat(features.switched_on("avatar_chat"))
     if notes:

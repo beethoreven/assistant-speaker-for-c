@@ -4,6 +4,7 @@
 - 主分支：做好的角色、畫風規格（使用者按了才備份）、助教阿蛇的設定（按了會備份，每天中午也會）、
   每台電腦共用的 skill 分類（shared/，有變更就在背景同步，見 category_sync.py）。
 - records-<平台> 分支：做到一半的角色和紀錄，永遠只有最新一份（內容見 settings_backup.py）。
+平台是 mac 或 windows；同一種系統的第二台是 mac-2、windows-2，由 github.slot() 決定。
 本機有一份 clone（狀態資料夾的 character-backup/），內容永遠等於 GitHub 上的，拿它比對就知道哪些還沒備份，不用連線。
 只有正在推送、或推到一半被中斷時不是，這時靠 UNSENT 記下的名字，見 _sending()。
 好幾台電腦可以共用一份備份：是哪一邊改過的由 merge.py 判斷，備份比較新時不蓋掉它，兩邊都改過就請使用者選。
@@ -21,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from assistant_arthur import avatar, category_sync, github, settings_backup, state, voices
-from assistant_arthur.backup import NO_PLACE, BackupError, _ignored, _require_private, same_remote
+from assistant_arthur.backup import NO_PLACE, SCHEDULE_WAIT, BackupError, _ignored, _require_private, same_remote
 from assistant_arthur.modeling import characters, merge, style
 
 CHARACTERS, STYLE, VOICE = "characters", "style-dna", "voice.txt"
@@ -61,7 +62,13 @@ def _content(root: Path) -> dict[str, str]:
 
 
 def _settings() -> Path:
-    return folder() / "settings" / state.platform_name()
+    """這台的設定在備份裡的位置。"""
+    return folder() / "settings" / github.slot(folder(), "characters")
+
+
+def settings_source(wanted: str = "") -> Path:
+    """還原設定和紀錄用的，見 github.source()。"""
+    return folder() / "settings" / github.source(folder(), "characters", "settings", wanted)
 
 
 def started() -> bool:
@@ -171,12 +178,22 @@ def _name(path: Path) -> str:
 
 def _sync() -> Path:
     """讓本機的 clone 跟 GitHub 上一模一樣。這個資料夾只放程式寫的備份，對齊不會丟掉任何人的東西。"""
+    try:
+        return _aligned()
+    except (BackupError, github.GitHubError):
+        if not github.discard_broken(folder()):
+            raise
+        return _aligned()
+
+
+def _aligned() -> Path:
     tree = folder()
     url = address()
     known = same_remote(tree, url)
     if known:
-        _align(tree)  # 上次可能做到一半：沒推上去的要先退掉，不然會被記成兩邊一致，變成「備份比較新」
-        _agree()  # 拿新的之前，這份 clone 是這台上次看到的樣子
+        # 上次可能做到一半：沒推上去的要先退掉，不然會被記成兩邊一致，變成「備份比較新」
+        if _align(tree):  # 上次抓到的讀不到就不能信：空的 clone 會把比對的紀錄整份清掉
+            _agree()  # 拿新的之前，這份 clone 是這台上次看到的樣子
         # 以前的版本會連每台電腦的紀錄分支一起抓，這裡用不到
         github.git("branch", "-q", "-r", "-D", "origin/records-mac", "origin/records-windows", cwd=tree)
     else:
@@ -219,15 +236,17 @@ def _agree(learn: bool = False) -> None:
         merge.write(base, after_check=learn)
 
 
-def _align(tree: Path) -> None:
-    """讓 clone 的內容跟最近一次從 GitHub 抓到的一模一樣。不連網路。"""
-    if github.git("rev-parse", "-q", "--verify", "origin/main", cwd=tree).returncode == 0:
+def _align(tree: Path) -> bool:
+    """讓 clone 的內容跟最近一次從 GitHub 抓到的一模一樣。不連網路。回傳抓到過東西沒有。"""
+    fetched = github.git("rev-parse", "-q", "--verify", "origin/main", cwd=tree).returncode == 0
+    if fetched:
         github.git("reset", "-q", "--hard", "origin/main", cwd=tree, check=True)
     else:  # GitHub 上還是空的
         github.git("update-ref", "-d", "HEAD", cwd=tree, check=True)
         github.git("read-tree", "--empty", cwd=tree, check=True)
     github.git("clean", "-fdxq", cwd=tree, check=True)  # x：被忽略規則擋掉的也要清，不然會被當成備份過了
     _mark(tree, [])
+    return fetched
 
 
 @contextlib.contextmanager
@@ -248,9 +267,9 @@ LOCK_WAIT = 20  # 秒。分類在背景同步要幾秒，使用者剛好按了�
 
 
 @contextlib.contextmanager
-def _lock():
-    """動這份 clone 都要拿。git 的錯誤在這裡換成 BackupError。"""
-    with state.FileLock("character-backup.lock", wait=LOCK_WAIT), github.transfer_budget():
+def _lock(wait: float = 0):
+    """動這份 clone 都要拿。git 的錯誤在這裡換成 BackupError。wait：最多等幾秒，至少會等 LOCK_WAIT。"""
+    with state.FileLock("character-backup.lock", wait=max(wait, LOCK_WAIT)), github.transfer_budget():
         try:
             if github.clear_stale_locks(folder()):
                 category_sync.forget()  # 以前的版本有鎖定檔時照樣記成已同步，不能信
@@ -262,7 +281,7 @@ def _lock():
 def daily() -> str:
     """每天中午跟著全域備份跑：只備份設定和紀錄，人物由使用者按了才備份。"""
     try:
-        result = backup(characters_too=False)
+        result = backup(characters_too=False, wait=SCHEDULE_WAIT)
     except Exception as error:  # 排程裡跑的：什麼錯都要留紀錄、跳通知，不然沒有人知道
         state.log_error("settings-backup", error)
         busy = isinstance(error, PermissionError)  # Windows：檔案正被別的程式開著
@@ -274,9 +293,9 @@ def daily() -> str:
     return f"設定：{result}"
 
 
-def backup(characters_too: bool = True) -> str:
+def backup(characters_too: bool = True, wait: float = 0) -> str:
     try:
-        with _lock():
+        with _lock(wait):
             return _backup(characters_too)
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
@@ -291,6 +310,8 @@ def _backup(characters_too: bool) -> str:
             result += _backup_records()
             state.write_atomic(state.state_dir() / "character-backup.json", json.dumps({"time": time.time()}))
             return result
+    if github.discard_broken(folder()):
+        return _backup(characters_too)
     raise BackupError(f"推不上 GitHub：{problem[-160:]}")
 
 
@@ -353,7 +374,7 @@ NOT_SAVED = "個檔案沒有備份"
 
 def _backup_records() -> str:
     """每次重新做一份只有一個提交的紀錄，蓋掉遠端原本的：過期刪掉的東西不會留在提交紀錄裡。"""
-    tree, branch = state.state_dir() / "records-backup", f"records-{state.platform_name()}"
+    tree, branch = state.state_dir() / "records-backup", f"records-{_settings().name}"
     state.remove_tree(tree)
     tree.mkdir()
     try:
@@ -362,7 +383,7 @@ def _backup_records() -> str:
         github.git("add", "-A", cwd=tree, check=True)
         skipped += [f"{name}：被 git 的忽略規則擋掉" for name in _ignored(tree, ".")]
         note = f"有 {len(skipped)} {NOT_SAVED}：{'、'.join(skipped[:3])}。" if skipped else ""
-        done = github.git("commit", "-q", "-m", f"紀錄（{state.platform_name()}）：只留最新一份", cwd=tree)
+        done = github.git("commit", "-q", "-m", f"紀錄（{_settings().name}）：只留最新一份", cwd=tree)
         if done.returncode != 0:
             raise BackupError(f"紀錄提交失敗：{done.stderr.strip()[-160:]}")
         trees = lambda name: github.git("rev-parse", "-q", "--verify", f"{name}^{{tree}}", cwd=tree).stdout.strip()
@@ -376,12 +397,12 @@ def _backup_records() -> str:
         state.remove_tree(tree)
 
 
-def _restore_records() -> list[str]:
+def _restore_records(wanted: str) -> list[str]:
     tree = state.state_dir() / "records-backup"
     state.remove_tree(tree)
     try:
         # 沒有這個分支就是還沒備份過紀錄；連不連得上，前面對齊主分支時已經確認過
-        if github.git("clone", "-q", "--depth", "1", "--branch", f"records-{state.platform_name()}", address(), str(tree), cwd=tree.parent).returncode != 0:
+        if github.git("clone", "-q", "--depth", "1", "--branch", f"records-{settings_source(wanted).name}", address(), str(tree), cwd=tree.parent).returncode != 0:
             return []
         return settings_backup.restore_records(tree)
     finally:
@@ -395,6 +416,7 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
     shared = category_sync.take(tree, address())  # 以前的版本把分類放在 settings/ 裡，要在換掉它之前讀
     note = _left(now) if characters_too else ""
     with _sending(tree, names):
+        github.claim(tree, "characters")
         settings_backup.save(_settings())
         category_sync.put(tree, shared)
         for unit in _units() if characters_too else ():
@@ -456,22 +478,24 @@ def _left(now: dict) -> str:
     return said
 
 
-def preview() -> dict:
-    """拿回來的話會多出哪些角色、有沒有設定可以換。會連網路。"""
+def preview(wanted: str = "") -> dict:
+    """拿回來的話會多出哪些角色、有沒有設定可以換。會連網路。wanted：從哪一台的備份，見 github.source()。"""
     try:
         with _lock():
             tree = _sync()
-            differs = _settings().is_dir() and not settings_backup.same(_settings())
+            saved = settings_source(wanted)
+            differs = saved.is_dir() and not settings_backup.same(saved)
             now = status()
             return {"characters": now["missing"] + now["newer"], "settings": differs, "empty": not _saved() and not (tree / "settings").is_dir()}
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
 
 
-def restore(settings_too: bool = False) -> str:
+def restore(settings_too: bool = False, wanted: str = "") -> str:
     """拿回這台沒有的角色、畫風規格和紀錄。已經有的，備份比較新才換（原本的另外留一份）；這台改過的不動，免得蓋掉剛調好的個性。
 
-    settings_too：設定也換成備份裡的（原本的另外留一份）。剛裝好，或使用者說要拿回設定時才這樣做。"""
+    settings_too：設定也換成備份裡的（原本的另外留一份）。剛裝好，或使用者說要拿回設定時才這樣做。
+    wanted：設定和紀錄從哪一台的備份拿，見 github.source()。角色每台共用，不分。"""
     try:
         with _lock():
             tree = _sync()
@@ -491,12 +515,13 @@ def restore(settings_too: bool = False) -> str:
             if not style.document() and _content(tree / STYLE):
                 _replace(tree / STYLE, style.folder())
                 back.append(STYLE_NAME)
-            back += _restore_records()
+            back += _restore_records(wanted)
             category_sync.take(tree, address())
             notes = []
             if settings_too:  # 放在角色後面：設定裡記著目前是哪個角色、每個角色配的聲音
-                notes = settings_backup.restore(_settings())
-                if _settings().is_dir():
+                saved = settings_source(wanted)
+                notes = settings_backup.restore(saved)
+                if saved.is_dir():
                     back.append(SETTINGS_NAME)
             _agree()
             apart = "、".join(item["name"] for item in status()["apart"])

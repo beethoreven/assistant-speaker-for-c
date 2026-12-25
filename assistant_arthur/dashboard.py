@@ -204,14 +204,15 @@ _projects_cache: dict = {"key": None, "value": []}
 def _project_times(base: Path) -> list[dict]:
     """各專案備份的內容上次變更（提交）的時間。畫面每幾秒輪詢一次，不能每次都開 git：
     每次備份做完都會寫這兩個紀錄檔，檔案變了才重算。"""
-    root = base / backup.PROJECT_DIR
+    folder = backup.project_dir()
+    root = base / folder
     if not root.is_dir():
         return []
     key = (str(base), *(_stamp(state.state_dir() / name) for name in ("backup-last.txt", backup.PROJECT_TIMES)))
     if _projects_cache["key"] == key:
         return _projects_cache["value"]
     log = state.run_hidden(  # 一次讀完所有專案：新的在前，每個專案第一次出現的就是最近一次
-        ["git", "-C", str(base), "-c", "core.quotepath=off", "log", "--format=@%ct", "--name-only", "--", backup.PROJECT_DIR],
+        ["git", "-C", str(base), "-c", "core.quotepath=off", "log", "--format=@%ct", "--name-only", "--", folder],
         capture_output=True, text=True,
     ).stdout
     times: dict[str, int] = {}
@@ -219,8 +220,8 @@ def _project_times(base: Path) -> list[dict]:
     for line in log.splitlines():
         if line.startswith("@"):
             at = int(line[1:])
-        elif line.startswith(backup.PROJECT_DIR + "/"):
-            times.setdefault(line[len(backup.PROJECT_DIR) + 1:].split("/", 1)[0], at)
+        elif line.startswith(folder + "/"):
+            times.setdefault(line[len(folder) + 1:].split("/", 1)[0], at)
     projects = [{"name": p.name, "time": times.get(p.name)} for p in sorted(root.iterdir()) if p.is_dir()]
     _projects_cache.update(key=key, value=projects)
     return projects
@@ -240,7 +241,7 @@ def _scheduled() -> bool:
 def backup_state() -> dict:
     last = _read(state.state_dir() / "backup-last.txt").strip()
     base = backup.output_root()  # 備份在專用的工作區裡做（見 backup.workspace），沒有才是 repo 本身
-    skipped_text = _read(base / backup.BACKUP_DIR / "SKIPPED.md")
+    skipped_text = _read(base / backup.backup_dir() / "SKIPPED.md")
     skipped = [line[2:] for line in skipped_text.splitlines() if line.startswith("- ")]
     done = backup.project_backup_times()
     # time 是上次備份成功的時間（沒有變更也算），changed 是內容上次變更的時間；沒有紀錄的舊備份才用提交時間
@@ -341,7 +342,7 @@ def _chores_loop() -> None:
         for name, work in (
             ("dashboard-cleanup", state.cleanup),  # 過期的狀態檔
             ("update-check", updates.check),
-            ("category-sync", category_sync.start),
+            ("category-sync", category_sync.check),
             ("modeling-cleanup", projects.clean),
             ("dashboard-weekly", _save_weeks),
         ):
@@ -517,12 +518,12 @@ def act_modeling(path: str, body: dict) -> tuple[int, dict]:
 def act_place(path: str, body: dict) -> tuple[int, dict]:
     """備份位置，和從備份一次拿回全部。"""
     if path == "/api/restore":
-        replace = [str(key) for key in body.get("replace") or []]
+        replace, wanted = [str(key) for key in body.get("replace") or []], str(body.get("from") or "")
         with _vault_lock:
             if _vault_job["running"]:
                 return 409, {"error": "正在備份或還原，等它做完再按一次。"}
             _vault_job.update(running=True, result="")
-        threading.Thread(target=_run_vault, args=(lambda: full_restore.run(body.get("settings") is True, replace),), daemon=True).start()
+        threading.Thread(target=_run_vault, args=(lambda: full_restore.run(body.get("settings") is True, replace, wanted),), daemon=True).start()
         return 200, {"ok": True}
     try:
         if path == "/api/github/login":
@@ -768,7 +769,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, {"skills": skills.list_skills(), "categories": skills.category_tree(), "editable": skills.editable_categories(), "sync": category_sync.status()})
         if path == "/api/backup/check":  # 打開儀表板時檢查一次，不跟著輪詢跑
             started = time.monotonic()
-            root = backup.output_root() / backup.PROJECT_DIR
+            root = backup.output_root() / backup.project_dir()
             names = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []
             found = [backup.project_changes(name) for name in names]
             return self._json(200, {"projects": found, "seconds": round(time.monotonic() - started, 2)})
@@ -780,7 +781,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, github.job())
         if path == "/api/restore":  # 只列出會改到什麼，不寫入
             try:
-                return self._json(200, full_restore.preview())
+                return self._json(200, full_restore.preview(parse_qs(self.path.partition("?")[2]).get("from", [""])[0]))
             except (backup.BackupError, OSError, ValueError) as error:
                 state.log_error("restore-preview", error)
                 return self._json(502, {"error": str(error)})

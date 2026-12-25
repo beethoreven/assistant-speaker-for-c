@@ -1,14 +1,16 @@
 """全域設定備份與還原：把電腦掛掉就救不回來的 Claude Code 全域設定，整理成有結構、有說明的備份，
-放在備份 repo（位置見 github.py）的 global_backup/<平台>/（mac、windows 各一份，同一個 repo 底下分開存，互不覆蓋）。
+放在備份 repo（位置見 github.py）的 global_backup/<平台>/（每台電腦一份，同一個 repo 底下分開存，互不覆蓋）。
+平台是 mac 或 windows；同一種系統的第二台是 mac-2、windows-2，由 github.slot() 決定。
 
-用法：backupctl [run|status|place|restore [--apply] [--from mac|windows]|project [專案資料夾]]
+用法：backupctl [run|status|place|restore [--apply] [--from <平台>]|project [專案資料夾]]
   run      立刻備份一次；有變更才提交並推上 GitHub（每天中午由排程自動執行：Mac 用 launchd，Windows 用工作排程器）
   status   顯示上次備份的結果
   place    選備份位置（用登入 gh 的帳號），並打開「備份」；新建 repo 時連「全域備份」一起打開
   manual   /arthur-backup 用：manual global 專案名稱…（global 是全域備份，其他是 Codebase 資料夾底下的專案）
   project  把專案（給名稱或路徑，可以多個；預設目前資料夾）的 CLAUDE.md 與專案層級 skill 備份到 project_backup/<平台>/<名稱>/
   restore  還原到這台電腦。預設只列出會做什麼；加 --apply 才真的寫入（覆蓋前先把原檔備份成 .bak-時間）。
-           --from 另一台：只能預覽（兩台的路徑、settings.json 的 hook 指令不同，不能直接套用）
+           預設用這台自己的，這台還沒備份過就用同一種系統裡最近更新的；--from 指定要用哪一份。
+           不同系統的只能預覽（兩台的路徑、settings.json 的 hook 指令不同，不能直接套用）
 
 設計重點：
 - 備份範圍只有 ~/.claude 底下指定的項目與兩個 git 設定檔，不讀其他任何資料夾。
@@ -39,9 +41,7 @@ from pathlib import Path
 from assistant_arthur import features, github, state
 
 REPO = state.REPO
-PLATFORMS = ("mac", "windows")
 BACKUP_ROOT = "global_backup"
-BACKUP_DIR = f"{BACKUP_ROOT}/{state.platform_name()}"  # 只能寫自己這台的子資料夾：build 會整個刪掉重建
 HOME_TOKEN = "{{HOME}}"
 HOME_ENCODED_TOKEN = "{{HOME_ENCODED}}"  # 家目錄路徑編碼後的樣子（projects 底下資料夾名稱的開頭）
 CODEBASE_PREFIX = "Codebase"  # 記憶檔的專案路徑以 Codebase/ 開頭時，代表「這台的 Codebase 資料夾」
@@ -472,7 +472,7 @@ def _write_manifest(out: Path, done: list[Item]) -> None:
             for i in done
         ],
     }
-    data["platform"] = out.name
+    data["platform"] = state.platform_name()
     _write(out / "MANIFEST.json", json.dumps(data, ensure_ascii=False, indent=2) + "\n")
 
 
@@ -490,19 +490,19 @@ def _write_readme(out: Path, done: list[Item]) -> None:
     machine = {"mac": "Mac", "windows": "Windows"}.get(out.name, out.name)
     install = (
         "執行 Windows 的安裝檔"
-        if out.name == "windows" else "打開 Mac 的安裝檔，把 App 拖進「應用程式」再打開"
+        if state.IS_WINDOWS else "打開 Mac 的安裝檔，把 App 拖進「應用程式」再打開"
     )
     ctl = "skills/arthur/backupctl"
     text = f"""# 全域設定備份：{machine}（助教阿蛇 assistant-arthur）
 
 這個資料夾是 **{machine}** 那台的 Claude Code 全域設定備份，由 `assistant_arthur/backup.py` 產生，**不要手動修改**：每次備份都會整個重建。
-另一台的備份在旁邊的資料夾（`global_backup/` 底下 mac、windows 各一份），兩台各寫各的，互不覆蓋。
+其他電腦的備份在旁邊的資料夾（`global_backup/` 底下每台一份：mac、windows，同一種系統的第二台是 mac-2、windows-2），各寫各的，互不覆蓋。
 每天中午 12:00 自動執行（Mac 用 launchd，Windows 用工作排程器），有變更才提交並推上 GitHub。
 
 ## 給新電腦上的 Claude：怎麼還原
 
 1. 先照 repo 根目錄 README 的安裝步驟裝好 assistant-arthur（{install}）。
-2. 在 repo 資料夾用 Bash 先看會做什麼（不會寫入任何檔案）。新電腦跟這份備份不是同一種系統時，加 `--from {out.name}`，只能預覽：
+2. 在 repo 資料夾用 Bash 先看會做什麼（不會寫入任何檔案）。預設用這台自己的備份，沒有就用同一種系統裡最近更新的；要指定這一份就加 `--from {out.name}`。新電腦跟這份備份不是同一種系統時，只能預覽：
 
    ```bash
    {ctl} restore
@@ -620,6 +620,20 @@ def _default_branch() -> str:
 def workspace() -> Path:
     """備份要寫進、提交的地方，已經對齊 GitHub 上最新的。"""
     url = origin()
+    github.machine()  # 要看舊的 clone 才知道這台以前備份過沒有，下面可能會把它刪掉
+    try:
+        return _aligned(url)
+    except (BackupError, github.GitHubError):
+        if not _discard_broken():
+            raise
+        return _aligned(url)
+
+
+def _discard_broken() -> bool:
+    return github.discard_broken(_base(), _base() / WORKTREE)
+
+
+def _aligned(url: str) -> Path:
     if not same_remote(_base(), url):
         state.remove_tree(_long(_base()))
         github.start_clone(_base(), url)
@@ -639,7 +653,12 @@ def workspace() -> Path:
 
 def same_remote(clone: Path, url: str) -> bool:
     """這個 clone 是不是從這個網址來的。換過備份位置之後，舊的 clone 要重新拿。"""
-    return (clone / ".git").exists() and _git("remote", "get-url", "origin", cwd=clone).stdout.strip() == url
+    if not (clone / ".git").exists():
+        return False
+    done = _git("config", "--get", "remote.origin.url", cwd=clone)
+    if done.returncode not in (0, 1) and not github.broken(clone):  # 1 是沒有這個設定
+        raise github._git_error("config", done)  # 例如使用者的 git 設定檔壞了：不能當成換了位置，把好好的 clone 刪掉
+    return done.stdout.strip() == url
 
 
 def output_root() -> Path:
@@ -648,12 +667,22 @@ def output_root() -> Path:
     return tree
 
 
+def backup_dir() -> str:
+    """這台的全域備份在 repo 裡的位置。只能寫自己這台的子資料夾：build 會整個刪掉重建。"""
+    return f"{BACKUP_ROOT}/{github.slot(output_root(), 'global')}"
+
+
+def project_dir() -> str:
+    """這台的專案備份在 repo 裡的位置。每台各自存。"""
+    return f"{PROJECT_ROOT}/{github.slot(output_root(), 'global')}"
+
+
 PUSH_RETRIES = 5  # 另一台一次備份好幾個專案時，會每隔幾秒推一次，只重試一次常常又被搶先
 
 
 def _push(ws: Path) -> subprocess.CompletedProcess:
     """推到遠端的預設分支。被拒絕（另一台剛好先推）就 rebase 到最新的再推，最多重試 PUSH_RETRIES 次；
-    兩台寫不同資料夾，不會衝突。不是被搶先的失敗（斷線、沒有權限）重試也沒用，直接回報。"""
+    兩台寫不同資料夾，會衝突的只有剛好同時認領同一個位置，下一次備份就會換別的位置。不是被搶先的失敗（斷線、沒有權限）重試也沒用，直接回報。"""
     branch = _default_branch()
     push = ("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
     pushed = _git(*push, cwd=ws)
@@ -676,13 +705,14 @@ def _push(ws: Path) -> subprocess.CompletedProcess:
 
 
 BUSY = "另一個備份正在執行，這次略過。"
+SCHEDULE_WAIT = 120  # 秒。排程剛好遇到別的備份就等它做完，不然那天就沒有備份。全域和設定各等一次，跟兩次的傳輸時限加起來要在 1 小時以內
 
 
 @contextlib.contextmanager
-def _backup_lock():
+def _backup_lock(wait: float = 0):
     """動備份工作區都要拿。排程、儀表板的按鈕、session 裡的 /arthur-backup 可能同時跑：一次只做一個，拿不到就略過（TimeoutError）。
     git 的錯誤在這裡換成 BackupError。"""
-    with state.FileLock("backup.lock", wait=0), github.transfer_budget():
+    with state.FileLock("backup.lock", wait=wait), github.transfer_budget():
         try:
             github.clear_stale_locks(_base())  # 工作區自己的鎖定檔也在這個 clone 的 .git 裡
             yield
@@ -696,13 +726,18 @@ def _notify(message: str) -> None:
     state.notify("助教阿蛇：全域備份", message)
 
 
-def run(push: bool = True) -> str:
+def run(push: bool = True, wait: float = 0) -> str:
+    """wait：遇到別的備份正在執行時最多等幾秒。使用者按的不等，馬上告訴他。"""
     try:
-        with _backup_lock():
+        with _backup_lock(wait):
             result, skipped = _run_locked(push)
+            if "失敗" in result and _discard_broken():
+                result, skipped = _run_locked(push)
     except TimeoutError:
         # 正在跑的那個做完會拿掉這一行（_forget_skipped）；沒做完的話，畫面才不會一直停在更早的成功
         state.write_atomic(_last_file(), f"{time.strftime('%Y-%m-%d %H:%M:%S')} {BUSY}\n{_last_result()}")
+        if wait:  # 等過了還是輪不到：那一行很快就會被拿掉，不說的話沒有人知道今天沒有備份
+            _notify(BUSY)
         return BUSY
     except Exception as error:  # 排程裡跑的：失敗一定要留紀錄、跳通知，不能讓上一次的「成功」一直掛著
         state.log_error("backup.run", error)
@@ -725,15 +760,16 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
     if push:
         _require_private(origin())
     ws = workspace()
-    out = ws / BACKUP_DIR
-    done, skipped = build(home, out)
-    _git("add", "--", BACKUP_DIR, cwd=ws, check=True)
-    skipped += [f"{name}：被 gitignore 擋掉，沒有進 git" for name in _ignored(ws, BACKUP_DIR)]
-    if not github.staged(ws, BACKUP_DIR):
+    slot, claimed = github.claim(ws, "global")
+    target = f"{BACKUP_ROOT}/{slot}"
+    done, skipped = build(home, ws / target)
+    _git("add", "--", target, *claimed, cwd=ws, check=True)
+    skipped += [f"{name}：被 gitignore 擋掉，沒有進 git" for name in _ignored(ws, target)]
+    if not github.staged(ws, target, *claimed):
         result = f"沒有變更（{len(done)} 個項目），不用提交。"
     else:
-        message = f"全域設定備份（{state.platform_name()}）{time.strftime('%Y-%m-%d')}\n\n由 assistant_arthur/backup.py 自動產生。"
-        commit = _git("commit", "-q", "-m", message, "--", BACKUP_DIR, cwd=ws)
+        message = f"全域設定備份（{slot}）{time.strftime('%Y-%m-%d')}\n\n由 assistant_arthur/backup.py 自動產生。"
+        commit = _git("commit", "-q", "-m", message, "--", target, *claimed, cwd=ws)
         if commit.returncode != 0:
             result = f"提交失敗：{commit.stderr.strip()[:300]}"
         elif push:
@@ -742,7 +778,7 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
         else:
             result = "已提交（沒有推送）。"
     if skipped:
-        result += f" 有 {len(skipped)} 個檔案沒有備份（疑似祕密、本機資訊、連結等），見 {BACKUP_DIR}/SKIPPED.md。"
+        result += f" 有 {len(skipped)} 個檔案沒有備份（疑似祕密、本機資訊、連結等），見 {target}/SKIPPED.md。"
     return result, skipped
 
 
@@ -773,7 +809,6 @@ def _forget_skipped() -> None:
 # ---- 專案備份（使用者叫了才跑） ----
 
 PROJECT_ROOT = "project_backup"
-PROJECT_DIR = f"{PROJECT_ROOT}/{state.platform_name()}"  # 兩台各自存，同一個 repo 底下分 mac/、windows/
 PROJECT_FILES = ("CLAUDE.md", "CLAUDE.local.md", "skills-lock.json")  # 專案根目錄的這些檔（skills-lock.json 是外部 skill 的安裝清單）
 PROJECT_TIMES = "project-backups.json"  # 狀態資料夾裡，記各專案上次備份成功的時間
 PROJECT_SKILLS = ".claude/skills"  # 專案層級 skill
@@ -822,7 +857,8 @@ def project_backup(project: Path, push: bool = True) -> str:
     """把一個專案的 CLAUDE.md 與專案層級 skill 備份到 project_backup/<平台>/<專案資料夾名稱>/。只動自己這台的那一份。"""
     try:
         with _backup_lock():
-            return _project_backup_locked(project, push)
+            result = _project_backup_locked(project, push)
+            return _project_backup_locked(project, push) if "失敗" in result and _discard_broken() else result
     except TimeoutError:
         return f"{project.name}：另一個備份正在執行，這次略過，請稍後再試。"
     except BackupError as error:
@@ -884,7 +920,7 @@ def project_changes(name: str) -> dict:
     if state.is_off_limits(project) or not project.is_dir():
         return {"name": name, "state": "gone", "files": []}
     contents, _, _ = _project_contents(project.resolve(), _home())
-    saved_at = output_root() / PROJECT_DIR / name
+    saved_at = output_root() / project_dir() / name
     saved = {
         path.relative_to(saved_at).as_posix(): (_text(path) or "")
         for path in saved_at.rglob("*") if path.is_file() and path.relative_to(saved_at).as_posix() != "README.md"
@@ -908,7 +944,9 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     if push:
         _require_private(origin())
     ws = workspace()
-    out = ws / PROJECT_DIR / name
+    slot, claimed = github.claim(ws, "global")
+    target = f"{PROJECT_ROOT}/{slot}/{name}"
+    out = ws / target
     if out.exists():
         shutil.rmtree(_long(out))
     contents, skipped, external = _project_contents(project, home)
@@ -925,13 +963,13 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     listing = "\n".join(f"- `{c}`" for c in copied) or "- （無）"
     external_text = "\n".join(f"- `{n}`：{src}" for n, src in external.items()) or "- （無）"
     skipped_text = "\n".join(f"- {s_}" for s_ in skipped) or "- （無）"
-    machine = {"mac": "Mac", "windows": "Windows"}.get(state.platform_name(), state.platform_name())
+    machine = {"mac": "Mac", "windows": "Windows"}.get(slot, slot)
     _write(
         out / "README.md",
         f"""# {name} 的專案設定備份（{machine}）
 
 由 assistant-arthur 的 `backupctl project` 在 {machine} 那台產生（使用者叫了才跑），每次整個重建，不要手改。
-兩台各自存：同一個 repo 底下 `project_backup/mac/`、`project_backup/windows/` 分開，互不覆蓋。
+每台各自存：同一個 repo 底下 `project_backup/mac/`、`project_backup/windows/` 分開（同一種系統的第二台是 mac-2、windows-2），互不覆蓋。
 
 - 原本的位置：`{rel_project}`
 - 內容：專案根目錄的 CLAUDE.md（及 CLAUDE.local.md、skills-lock.json），以及使用者自己寫的專案層級 skill（專案的 `.claude/skills/`，在這裡存成 `claude/skills/`，因為 `.claude/` 會被全域 gitignore 擋掉）。
@@ -952,16 +990,15 @@ def _project_backup_locked(project: Path, push: bool) -> str:
 {skipped_text}
 """,
     )
-    target = f"{PROJECT_DIR}/{name}"
-    _git("add", "-A", "--", target, cwd=ws, check=True)
+    _git("add", "-A", "--", target, *claimed, cwd=ws, check=True)
     ignored = _ignored(ws, target)
     skipped += [f"{f}：被 gitignore 擋掉，沒有進 git" for f in ignored]
     saved = len(copied) - len(set(ignored) & set(copied))
-    if not github.staged(ws, target):
+    if not github.staged(ws, target, *claimed):
         _mark_project_backup(name)
         result = f"{name}：沒有變更（{saved} 個檔案）。"
     else:
-        commit = _git("commit", "-q", "-m", f"專案設定備份（{state.platform_name()}）：{name}", "--", target, cwd=ws)
+        commit = _git("commit", "-q", "-m", f"專案設定備份（{slot}）：{name}", "--", target, *claimed, cwd=ws)
         if commit.returncode != 0:
             return f"提交失敗：{commit.stderr.strip()[:300]}"
         if push:
@@ -1098,12 +1135,10 @@ def _show_diff(old: str, new: str) -> None:
 
 def restore(apply: bool, source: str | None = None) -> int:
     home = _home()
-    mine = state.platform_name()
-    source = source or mine
-    if source not in PLATFORMS:
-        print(f"--from 只能是 {'、'.join(PLATFORMS)}。")
+    if source and not github.system(source):
+        print("--from 只能是 mac、windows，或 windows-2 這種同一種系統的另一台。")
         return 1
-    if source != mine and apply:
+    if source and github.system(source) != state.platform_name() and apply:
         # 另一台的 settings.json 寫的是那台的 hook 路徑，記憶資料夾名稱也依那台的路徑編碼，直接套用會裝壞。
         print(f"--from {source} 只能預覽，不能 --apply：兩台的路徑與 hook 指令不同。要用的項目請手動挑出來改好再放。")
         return 1
@@ -1117,12 +1152,14 @@ def restore(apply: bool, source: str | None = None) -> int:
     return 1
 
 
-def _restore_locked(home: Path, source: str, apply: bool) -> int:
+def _restore_locked(home: Path, source: str | None, apply: bool) -> int:
     workspace()  # 剛裝好時這台還沒有備份，先從 GitHub 拿
+    source = source or github.source(output_root(), "global", BACKUP_ROOT)
     backup = _long(output_root() / BACKUP_ROOT / source)  # 有備份工作區就讀它（跟遠端同步，最新）
     if not (backup / "MANIFEST.json").exists():
         print(f"找不到 {BACKUP_ROOT}/{source}/MANIFEST.json，沒有可以還原的備份。")
         return 1
+    print(f"用的是 {BACKUP_ROOT}/{source} 這一份。")
     stamp, left = time.strftime("%Y%m%d%H%M%S"), 0
     plan, refused = restore_plan(home, backup)
     for what in refused:
@@ -1199,12 +1236,8 @@ def install_schedule() -> str:
 </plist>
 """
     path = plist_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    domain = f"gui/{os.getuid()}"
-    subprocess.run(["launchctl", "bootout", domain, str(path)], capture_output=True)
-    path.write_text(plist, encoding="utf-8")
-    loaded = subprocess.run(["launchctl", "bootstrap", domain, str(path)], capture_output=True, text=True)
-    return "已排程：每天中午 12:00 備份。" if loaded.returncode == 0 else f"排程載入失敗：{loaded.stderr.strip()}"
+    problem = state.load_agent(path, plist)
+    return f"排程載入失敗：{problem}" if problem else "已排程：每天中午 12:00 備份。"
 
 
 def main(argv: list[str]) -> int:
@@ -1217,7 +1250,7 @@ def main(argv: list[str]) -> int:
         if not features.enabled("global_backup") and "--force" not in argv:
             print("總開關的「全域備份」是關的，沒有執行。用 /arthur 打開，或加 --force。")
             return 0
-        print(run(push="--no-push" not in argv))
+        print(run(push="--no-push" not in argv, wait=SCHEDULE_WAIT))
         from assistant_arthur.modeling import vault
 
         if "--no-push" not in argv and vault.started():

@@ -43,7 +43,7 @@
 | 總開關 | `/arthur` | 列出所有功能（開關、用途、檔案、上次執行時間），開關單一功能或全部。全新安裝只開小助手（人物、朗讀、建模），備份、交接、用量、語言檢查自己選 |
 | 工作日誌 | `/work-journal` | 叫了才跑，讀某一天所有專案的交接紀錄，整理成工作日誌 |
 | token 紀錄 | `/start-record-token`、`/stop-record-token` | 記錄一段工作花了多少 token，估計約占 5 小時上限與週上限多少，寫進 `token_record.md` |
-| 全域備份 | 排程＋`backupctl` | 每天中午 12:00 把全域設定整理進 `global_backup/<平台>/`（mac、windows 各一份），有變更才提交並推送 |
+| 全域備份 | 排程＋`backupctl` | 每天中午 12:00 把全域設定整理進 `global_backup/<平台>/`（每台電腦一份：mac、windows，同一種系統的第二台是 mac-2、windows-2），有變更才提交並推送 |
 | 手動備份 | `/arthur-backup` | `global` 是全域備份；給專案名稱就把那些專案的 CLAUDE.md 和專案層級 skill 備份到 `project_backup/<平台>/`，可以一次帶多個 |
 
 ### 系統架構
@@ -118,7 +118,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 - **家目錄路徑換成代號**：檔案裡的家目錄路徑換成 `{{HOME}}`，還原時換回新電腦的路徑。記憶資料夾原本用編碼過的完整路徑當名稱，備份時改成專案名稱。
 - **祕密掃描**：備份前會掃描每個檔案，看起來有金鑰或權杖的就跳過。這是比對常見的寫法，不保證每一種都認得，所以不要把金鑰寫進 skill、記憶或 CLAUDE.md。記憶檔和專案備份另外掃描本機資訊（區域網路位址、個人信箱等），有的話也跳過。全域備份跳過的檔案記在 `SKIPPED.md`，並跳出系統通知；專案備份的記在那個專案備份的 README。
 - **有變更才提交**：每次都整個重建，但只有內容真的變了才提交，而且只提交備份資料夾，不會順便提交工作中的其他檔案。
-- **兩台各自存**：同一個 repo 底下 `mac/`、`windows/` 分開，每台只重建、提交自己的資料夾。備份在狀態資料夾裡專用的 clone 做，對齊遠端的 main、提交後直接推上去，不碰你正在開發的任何資料夾；另一台剛好先推了，就接在它後面再推一次。另一台的備份可以預覽（`restore --from`），但不能直接套用，因為兩台的路徑與 hook 指令不同。
+- **每台各自存**：同一個 repo 底下 `mac/`、`windows/` 分開，同一種系統的第二台自動用 `mac-2/`、`windows-2/`，每台只重建、提交自己的資料夾。備份在狀態資料夾裡專用的 clone 做，對齊遠端的 main、提交後直接推上去，不碰你正在開發的任何資料夾；另一台剛好先推了，就接在它後面再推一次。同一種系統的另一台，備份可以拿來還原；不同系統的只能預覽（`restore --from`），因為路徑與 hook 指令不同。
 - **只推到私人的 repo**：備份位置由你自己選，沒選就不備份，也不會改推到程式自己的 repo。每次推送前都再確認一次目的地還是私人的，是公開的或確認不了就停下來。
 - **刻意不備份**：對話紀錄（太大也太私人）、快取、`~/.claude.json`（可能含權杖）、你填的金鑰（微軟語音、Claude API、Hugging Face）。
 
@@ -326,7 +326,7 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 
 ## Part C. 還原舊電腦的全域設定
 
-備份分機器存：`global_backup/mac/`、`global_backup/windows/`。以下指令還原「同一種系統」那台的備份（Windows 在 Git Bash 執行，路徑換成 `D:/Codebase/assistant-speaker-for-c/...`）。要看另一種系統的備份加 `--from mac` 或 `--from windows`，只能預覽，要用的項目手動挑。
+備份分機器存：`global_backup/mac/`、`global_backup/windows/`，同一種系統的第二台是 `mac-2/`、`windows-2/`。以下指令用這台自己的備份，這台還沒備份過就用同一種系統裡最近更新的（Windows 在 Git Bash 執行，路徑換成 `D:/Codebase/assistant-speaker-for-c/...`）。要指定用哪一份就加 `--from windows-2`；另一種系統的只能預覽，要用的項目手動挑。App 的「從備份拿回來」有好幾台可以選時，清單最上面會問要用哪一台的。
 
 還沒選過備份位置的電腦，先登入 `gh`，再執行一次下面這行。它會沿用你帳號裡原本的備份，沒有就建立私人的 `assistant-arthur-backup`，並打開「備份」：
 
@@ -440,7 +440,7 @@ assistant-arthur is not a separate agent wrapper. Every feature is a native Clau
 | Master switch | `/arthur` | Lists every feature (on/off, purpose, files, last run) and turns one or all of them on or off. A new installation starts with the assistant only (character, speech, character making); backup, handoff, usage and the language check are opt-in |
 | Work journal | `/work-journal` | On request, turns one day's handoff notes across all projects into a work journal |
 | Token record | `/start-record-token`, `/stop-record-token` | Records how many tokens a stretch of work used, estimates its share of the 5-hour and weekly limits, and appends it to `token_record.md` |
-| Global backup | scheduler + `backupctl` | At 12:00 every day, organizes the global configuration into `global_backup/<platform>/` (one each for mac and windows), committing and pushing only when something changed |
+| Global backup | scheduler + `backupctl` | At 12:00 every day, organizes the global configuration into `global_backup/<platform>/` (one per computer: mac, windows, and mac-2 or windows-2 for a second computer with the same system), committing and pushing only when something changed |
 | Manual backup | `/arthur-backup` | `global` runs the global backup; project names back up those projects' CLAUDE.md and project-level skills into `project_backup/<platform>/`; several can be given at once |
 
 ### Architecture
@@ -515,7 +515,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 - **Home paths become a placeholder**: the home directory path inside files becomes `{{HOME}}` and is replaced with the new machine's path on restore. Memory folders, originally named after the encoded full path, are renamed to the project name.
 - **Secret scan**: every file is scanned before it is backed up, and one that looks like it holds a key or token is skipped. The scan matches common formats and cannot promise to recognize every one, so do not write keys into skills, memory or CLAUDE.md. Memory files and project backups are also scanned for machine-specific information (private IP addresses, personal email addresses and so on) and skipped if found. Files skipped by the global backup are listed in `SKIPPED.md` and announced with a system notification; those skipped by a project backup are listed in that project backup's README.
 - **Commit only on change**: the backup is rebuilt every time but committed only when the content actually changed, and only the backup folder is committed, never other work in progress.
-- **One copy per machine**: `mac/` and `windows/` live side by side in the same repo; each machine rebuilds and commits only its own folder. Backups are built in a dedicated clone in the state folder that tracks the remote main and pushes straight to it, so none of your working folders are ever touched; if the other machine pushed first, the backup is replayed on top and pushed again. The other machine's backup can be previewed (`restore --from`) but not applied directly, because paths and hook commands differ.
+- **One copy per machine**: `mac/` and `windows/` live side by side in the same repo, a second computer with the same system automatically gets `mac-2/` or `windows-2/`, and each machine rebuilds and commits only its own folder. Backups are built in a dedicated clone in the state folder that tracks the remote main and pushes straight to it, so none of your working folders are ever touched; if the other machine pushed first, the backup is replayed on top and pushed again. A backup from another computer with the same system can be restored; one from a different system can only be previewed (`restore --from`), because paths and hook commands differ.
 - **Only to a private repo**: you choose where backups go. Nothing is backed up until you do, and it never falls back to the program's own repo. Every push first checks that the destination is still private and stops if it is public or cannot be checked.
 - **Deliberately not backed up**: conversation transcripts (too large and too private), caches, `~/.claude.json` (may contain tokens), and the keys you enter (Microsoft speech, Claude API, Hugging Face).
 
@@ -723,7 +723,7 @@ It installs Python 3.14 and the packages, links `skills/` into `~/.claude/skills
 
 ## Part C. Restore the Old Machine's Global Configuration
 
-Backups are kept per machine: `global_backup/mac/` and `global_backup/windows/`. These commands restore the backup made on the same kind of system (on Windows, run them in Git Bash with `D:/Codebase/assistant-speaker-for-c/...`). To look at the other system's backup add `--from mac` or `--from windows`; that is preview only, so pick the items you need by hand.
+Backups are kept per machine: `global_backup/mac/` and `global_backup/windows/`, with `mac-2/` or `windows-2/` for a second computer with the same system. These commands use this computer's own backup, or the most recent one from the same system if this computer has none yet (on Windows, run them in Git Bash with `D:/Codebase/assistant-speaker-for-c/...`). Add `--from windows-2` to choose one; a different system's backup is preview only, so pick the items you need by hand. In the app, 「從備份拿回來」 asks which computer to use when there is more than one.
 
 On a machine where no backup location has been chosen, sign in to `gh` and run this once. It reuses the backup already in your account, or creates a private `assistant-arthur-backup`, and turns on 「備份」 (Backup):
 

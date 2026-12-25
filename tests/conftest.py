@@ -1,7 +1,9 @@
 """測試共用設定。"""
 
+import os
 import shutil
 import sys
+import tempfile
 import zlib
 from pathlib import Path
 
@@ -17,6 +19,14 @@ def _isolated_config(tmp_path, monkeypatch):
 
 
 def pytest_configure(config):
+    # 測試一律不碰這台真正的家目錄、設定和狀態資料夾：裡面有使用者的設定、金鑰和備份的位置。各個測試會再換成自己的；
+    # 沒有換的，還有測試結束後才跑完的背景工作，會用到這一份。
+    config.stand_in = tempfile.mkdtemp(prefix="arthur-tests-")
+    for name, folder in (("HOME", "home"), ("USERPROFILE", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state")):
+        os.environ[name] = str(Path(config.stand_in) / folder)
+        Path(os.environ[name]).mkdir(exist_ok=True)
+    (Path(os.environ["HOME"]) / ".gitconfig").write_text("[user]\n\tname = t\n\temail = t@example.com\n", encoding="utf-8")  # 測試裡的 git 才能提交
+
     # Windows：pytest 預設的暫存資料夾在 AppData\Local\Temp，路徑太長（假家目錄的記憶資料夾名稱會超過 260 字），
     # 而且在那裡產生、執行檔案會碰到防毒的自動沙箱。改放 repo 底下（已在 .gitignore）。
     if sys.platform == "win32" and not config.option.basetemp:
@@ -25,6 +35,10 @@ def pytest_configure(config):
             base = REPO.parent / ".t" / f"{zlib.crc32(REPO.name.encode()):08x}"
             base.parent.mkdir(exist_ok=True)
         config.option.basetemp = str(base)
+
+
+def pytest_unconfigure(config):
+    shutil.rmtree(config.stand_in, ignore_errors=True)
 
 
 def posix_shell(name: str = "bash") -> str:

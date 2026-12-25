@@ -1003,8 +1003,9 @@ def test_questions_go_through_the_api_with_a_strict_format(claude, picture):
     prompts.tune("冷淡", ["平常", "微笑"])
     for key, body in seen:
         assert key == KEY and body["model"] == ask_api.MODEL and closed(body["output_config"]["format"]["schema"])
-    assert [part["type"] for part in seen[0][1]["messages"][0]["content"]] == ["image", "text"] and "不要披風" in seen[0][1]["messages"][0]["content"][1]["text"]
-    assert [part["type"] for part in seen[2][1]["messages"][0]["content"]] == ["image", "image", "text"]
+    asked = [body["messages"][0]["content"] for number, (_, body) in enumerate(seen) if not number or body != seen[number - 1][1]]  # 電腦很忙時套件會重送一次，同一句只算一次
+    assert [part["type"] for part in asked[0]] == ["image", "text"] and "不要披風" in asked[0][1]["text"]
+    assert [part["type"] for part in asked[2]] == ["image", "image", "text"]
     for broken in ("不是 JSON", ""):
         answer["text"] = broken
         with pytest.raises(ask.AskError, match="讀不出來"):

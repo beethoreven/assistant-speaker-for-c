@@ -89,7 +89,16 @@ struct Restorable: Decodable, Equatable {
         let runs: [String]
         var id: String { key }
     }
+    struct Computer: Decodable, Equatable, Identifiable {
+        let key, name: String
+        var id: String { key }
+    }
     let new, changed: [Item]
+    /// 這台的 settings.json 改不了的原因；沒問題是空的。
+    let settings_problem: String
+    /// 同一種系統、備份過的每一台，和現在列的是哪一台。
+    let computers: [Computer]
+    let from: String
     /// 人物和助教阿蛇的設定放在哪裡。
     let place: String
     let characters: [String]
@@ -163,11 +172,22 @@ struct RestoreList: View {
     let found: Restorable
     @Binding var settings: Bool
     @Binding var replace: Set<String>
+    /// 換成看另一台的備份。
+    let pick: (String) -> Void
     @State private var look = Look.shared
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if found.computers.count > 1 {
+                    Picker("用哪一台的備份", selection: Binding(get: { found.from }, set: pick)) {
+                        ForEach(found.computers) { Text(verbatim: $0.name).tag($0.key) }
+                    }
+                }
+                if !found.settings_problem.isEmpty {
+                    Label { Text(verbatim: found.settings_problem) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
+                        .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
                 if found.nothing { Text("備份裡沒有這種電腦可以拿回來的東西。") } else if found.same { Text("這台跟備份一樣，沒有要換掉或補上的。") }
                 // 要使用者決定的放最上面，不用捲動就看得到
                 if found.settings || !found.changed.isEmpty {

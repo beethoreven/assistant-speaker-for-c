@@ -34,7 +34,7 @@ esac
 
 
 def git(*arguments):
-    return subprocess.run(["git", *map(str, arguments)], check=True, capture_output=True, text=True).stdout
+    return subprocess.run(["git", *map(str, arguments)], check=True, capture_output=True, text=True, encoding="utf-8").stdout
 
 
 @pytest.fixture
@@ -73,8 +73,8 @@ def go_home(monkeypatch, home):
 
 
 def move(tmp_path, monkeypatch, name):
-    """換一台電腦：家目錄和狀態資料夾都是新的，GitHub 是同一個。"""
-    (tmp_path / name).mkdir()
+    """換一台電腦：家目錄和狀態資料夾都是新的（用過的就回到那一台），GitHub 是同一個。"""
+    (tmp_path / name).mkdir(exist_ok=True)
     go_home(monkeypatch, tmp_path / name)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / f"{name}-state"))
 
@@ -372,6 +372,186 @@ def test_a_changed_backup_cannot_choose_where_files_go(hub, tmp_path, monkeypatc
     result = full_restore.run(False, [])
     assert (Path.home() / ".claude" / "skills" / "mine" / "run.sh").exists() and not (Path.home() / "Startup").exists()
     assert "2 個沒有放回來" in result and "startup（位置不對）" in result
+
+
+@pytest.mark.parametrize("problem, said", [
+    ('{"a": 1,}', "第 1 行附近不是正確的 JSON"), ('{"a": 1, "a": 2}', "裡面有兩個「a」"), ('{"hooks": []}', "裡面的「hooks」不是 { }"), ("[]", "最外層不是 { }")])
+def test_settings_here_that_cannot_be_changed_are_told_before_restoring(tmp_path, monkeypatch, problem, said):
+    go_home(monkeypatch, tmp_path)
+    place = tmp_path / ".claude" / "settings.json"
+    assert full_restore._settings_problem() == "" and not place.parent.exists()  # 還沒有檔案沒關係，也不能先建出來
+    write(place, "\ufeff" + '{"language": "English"}')
+    assert full_restore._settings_problem() == ""
+    write(place, problem)
+    assert full_restore._settings_problem().startswith(f"這台的 ~/.claude/settings.json {said}。") and place.read_text(encoding="utf-8") == problem
+    with pytest.raises(ValueError):  # 清單說改不了的，真的會改不了
+        monkeypatch.setattr(install, "PATIENCE", 0)
+        install.change_settings(tmp_path, lambda settings: settings.update(b=1) or True)
+
+
+def test_a_read_only_settings_file_is_told_before_restoring(hub):
+    used_computer()
+    github.connect()
+    back_up()
+    place = Path.home() / ".claude" / "settings.json"
+    assert full_restore.preview()["settings_problem"] == ""
+    write(place, '{"language": "English"}')
+    place.chmod(0o444)
+    try:
+        assert "settings.json 是唯讀的。" in full_restore.preview()["settings_problem"]
+        assert "Claude Code 的全域設定 的 settings.json" in full_restore.run(False, ["settings"]) and "English" in place.read_text(encoding="utf-8")  # 按下去真的換不掉
+    finally:
+        place.chmod(0o644)
+
+
+# ---- 每台電腦在備份裡的位置 ----
+
+SECOND, THIRD = f"{HERE}-2", f"{HERE}-3"
+
+
+def old_version(patch):
+    """1.1.0：位置永遠是系統的名稱，不知道有 machines/，也不留代號。"""
+    patch.setattr(github, "machine", lambda: {"id": "", "before": []})
+    patch.setattr(github, "slot", lambda tree, kind: HERE)
+    patch.setattr(github, "claim", lambda tree, kind: (HERE, []))
+
+
+@pytest.mark.parametrize("repos", [1, 2])
+def test_computers_with_the_same_system_never_replace_each_other(hub, tmp_path, monkeypatch, repos):
+    if repos == 2:
+        for name in (github.OLD_GLOBAL, github.OLD_CHARACTERS):
+            git("init", "-q", "--bare", "-b", "main", hub / f"{name}.git")
+            empty = git("--git-dir", hub / f"{name}.git", "hash-object", "-t", "tree", "-w", os.devnull).strip()
+            first = git("--git-dir", hub / f"{name}.git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "-m", "init", empty).strip()
+            git("--git-dir", hub / f"{name}.git", "update-ref", "refs/heads/main", first)
+
+    def all_repos(*arguments):
+        return "".join(git("--git-dir", path, *arguments) for path in sorted(hub.glob("*.git")))
+
+    def saved(slot):
+        rules = git("--git-dir", github.place()["global"], "show", f"main:global_backup/{slot}/claude/CLAUDE.md").strip()
+        return rules, git("--git-dir", github.place()["characters"], "show", f"main:settings/{slot}/rate").strip()
+
+    def use(name, rules=None, rate=None):
+        move(tmp_path, monkeypatch, name)
+        if rules:
+            write(Path.home() / ".claude" / "CLAUDE.md", f"{rules}\n")
+            state.set_speech_rate(rate)
+            github.connect()
+        vault.backup()
+        result = backup.run()
+        assert "失敗" not in result, result
+        return result
+
+    with monkeypatch.context() as patch:
+        old_version(patch)
+        use("old", "舊的", "+10%")
+    use("new", "新的", "+20%")
+    before = all_repos("rev-list", "main")
+    with monkeypatch.context() as patch:
+        old_version(patch)
+        assert "沒有變更" in use("old")
+    assert "沒有變更" in use("new") and all_repos("rev-list", "main") == before  # 不會一直互相改回來
+    assert saved(HERE) == ("舊的", "+10%") and saved(SECOND) == ("新的", "+20%")
+
+    use("old")  # 升級之後還是原本的位置
+    assert github.slot(backup.output_root(), "global") == github.slot(vault.folder(), "characters") == HERE
+    before = all_repos("rev-list", "main")
+    assert "沒有變更" in use("new") and "沒有變更" in use("old") and all_repos("rev-list", "main") == before
+    assert saved(HERE) == ("舊的", "+10%") and saved(SECOND) == ("新的", "+20%")
+    assert {f"records-{HERE}", f"records-{SECOND}"} <= set(all_repos("for-each-ref", "--format=%(refname:short)").split())
+
+    time.sleep(1.1)  # 提交時間只到秒
+    use("new", "新的第二版", "+30%")
+    move(tmp_path, monkeypatch, "third")
+    github.connect()
+    assert "全域 CLAUDE.md" in full_restore.run(True, [])
+    assert (Path.home() / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "新的第二版\n" and state.speech_rate() == "+30%"  # 最近更新的那一台
+    use("third", "第三台", "+40%")
+    assert (saved(HERE), saved(SECOND), saved(THIRD)) == (("舊的", "+10%"), ("新的第二版", "+30%"), ("第三台", "+40%"))
+    # 還沒拿回來就先備份過：清單預設是這台自己的，也選得到另外兩台
+    shown = full_restore.preview()
+    keys = {computer["name"].split("（")[1].split("，")[0]: computer["key"] for computer in shown["computers"]}
+    assert [computer["name"][:3] for computer in shown["computers"]] == ["這台（", "另一台", "另一台"] and list(keys) == [THIRD, SECOND, HERE]
+    assert shown["from"] == keys[THIRD] == github.machine()["id"] and not (shown["changed"] or shown["settings"])
+    shown = full_restore.preview(keys[SECOND])
+    assert (shown["from"], [item["key"] for item in shown["changed"]], shown["settings"]) == (keys[SECOND], ["claude-md"], True)
+    full_restore.run(True, ["claude-md"], keys[HERE])
+    assert (Path.home() / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "舊的\n" and state.speech_rate() == "+10%"
+    shown = full_restore.preview("../../x")
+    assert not (shown["new"] or shown["changed"] or shown["settings"])  # 不認得的就是沒有，不會換成別台的
+    write(Path.home() / ".claude" / "CLAUDE.md", "改壞了\n")
+    full_restore.run(True, ["claude-md"])
+    assert (Path.home() / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "第三台\n"  # 有自己的就用自己的
+    assert backup.restore(True, SECOND) == 0 and (Path.home() / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "新的第二版\n"
+    listed = all_repos("ls-tree", "-r", "--name-only", "main")
+    assert "machine.json" not in listed and Path(state.state_dir() / "machine.json").exists()
+
+
+@pytest.fixture
+def computer(tmp_path, monkeypatch):
+    """選好位置、還沒備份過的電腦，和一份不連網路的 clone。"""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "y"})
+    git("init", "-q", "-b", "main", tmp_path / "clone")
+    return tmp_path / "clone"
+
+
+def test_an_empty_place_is_taken_and_an_unknown_one_is_not(computer):
+    assert github.claim(computer, "global") == (HERE, [f"machines/{HERE}"])
+    mark = computer / "machines" / HERE
+    assert mark.read_text(encoding="utf-8").strip() == github.machine()["id"] and len(github.machine()["id"]) == 32
+    changed = mark.stat().st_mtime_ns
+    assert github.claim(computer, "global")[0] == github.slot(computer, "characters") == HERE and mark.stat().st_mtime_ns == changed
+    mark.write_text("別台的\n", encoding="utf-8")
+    for area in github.AREAS:  # 舊版只有資料夾，沒有記是誰的
+        write(computer / area / SECOND / "x", "x")
+        assert github.slot(computer, "global") == THIRD
+        state.remove_tree(computer / area)
+    mark.unlink()
+    write(computer / "settings" / HERE / "look.json", "{}")
+    assert github.slot(computer, "characters") == SECOND
+
+
+@pytest.mark.parametrize("kind, name, text, mine", [
+    ("characters", "character-backup.json", '{"time": 1700000000.5}', True),
+    ("characters", "character-backup.json", '{"time": 1700000000}', False),  # 只還原過
+    ("global", "backup-last.txt", "2026-01-01 12:00:00 已提交並推上 GitHub。", True),
+    ("global", "backup-last.txt", "2026-01-01 12:00:00 沒有變更（9 個項目），不用提交。", True),
+    ("global", "backup-last.txt", "2026-01-01 12:00:00 備份失敗：還沒登入", False),
+    ("global", "program-repo/.git/worktrees/w/logs/HEAD", "0 1 t <t> 1 +0000\tcommit: 專案設定備份", True),
+    ("global", "program-repo/.git/worktrees/w/logs/HEAD", "0 1 t <t> 1 +0000\treset: moving to origin/main", False),
+])
+def test_a_computer_that_backed_up_before_keeps_its_place(computer, kind, name, text, mine):
+    for area in ("settings", "global_backup"):
+        write(computer / area / HERE / "x", "x")
+    write(state.state_dir() / name, text)
+    assert github.slot(computer, kind) == (HERE if mine else SECOND)
+    assert github.slot(computer, {"characters": "global", "global": "characters"}[kind]) == SECOND  # 兩個 repo 各自判斷
+    write(computer / "machines" / HERE, "別台的")
+    assert github.slot(computer, kind) == SECOND
+
+
+def test_a_backup_that_never_finished_is_not_a_sign_of_an_earlier_one(computer):
+    write(computer / "global_backup" / HERE / "x", "x")
+    assert github.slot(computer, "global") == SECOND
+    write(state.state_dir() / "program-repo/.git/worktrees/w/logs/HEAD", "0 1 t <t> 1 +0000\tcommit: 全域設定備份")  # 提交了，沒推上去
+    assert github.slot(computer, "global") == SECOND
+
+
+def test_restoring_looks_at_the_same_system_only(computer, monkeypatch):
+    other = "windows" if HERE == "mac" else "mac"
+    for day, slot in enumerate((SECOND, HERE, THIRD, other, f"{HERE}-old"), 1):
+        write(computer / "settings" / slot / "x", slot)
+        git("-C", computer, "add", "-A")
+        monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-01-{day:02} 12:00:00 +0000")
+        git("-C", computer, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", slot)
+    assert github.source(computer, "characters", "settings") == THIRD
+    assert github.computers(computer, "characters", "settings") == {name: name for name in (HERE, SECOND, THIRD)}  # 舊版沒有記是誰的，用位置代替
+    write(computer / "machines" / SECOND, github.machine()["id"])
+    assert github.source(computer, "characters", "settings") == SECOND
+    assert github.source(computer, "characters", "global_backup") == SECOND  # 哪裡都沒有
+    assert [github.system(name) for name in (SECOND, other, f"{HERE}-old", "", "../mac")] == [HERE, other, "", "", ""]
 
 
 @pytest.mark.parametrize("public", [False, True])

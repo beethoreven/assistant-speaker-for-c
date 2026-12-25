@@ -31,7 +31,7 @@ UNFINISHED = "從備份拿回來的，備份時正做到一半。按「再試一
 
 README = """# 助教阿蛇的設定備份
 
-由 assistant-arthur 的 `assistant_arthur/settings_backup.py` 產生，不要手改。每台電腦（mac、windows）一個資料夾，只放回同一種系統。
+由 assistant-arthur 的 `assistant_arthur/settings_backup.py` 產生，不要手改。每台電腦一個資料夾（mac、windows，同一種系統的第二台是 mac-2、windows-2），只放回同一種系統。哪個是哪一台的，記在 `machines/`。
 
 - 這裡是開關、聲音、語速、人物視窗、風格等設定。你填的金鑰不在備份範圍，換電腦要重新填。
 - skill 的分類是每台電腦共用的，在 `shared/`，會自動同步。

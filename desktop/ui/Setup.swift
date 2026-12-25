@@ -46,6 +46,9 @@ import SwiftUI
     /// 沒做成時，按「再試一次」要做的事：回到失敗的那一步，不用整個重來。
     @ObservationIgnored private(set) var again: () async -> Void = {}
 
+    /// 從哪一台的備份拿回來。
+    private var from = ""
+
     private func fail(_ problem: String, again: @escaping () async -> Void) {
         self.again = again
         step = .failed(problem)
@@ -203,14 +206,15 @@ import SwiftUI
         } catch { fail(error.localizedDescription) { await self.connect() } }
     }
 
-    /// 先列出會新增、會改到什麼，使用者看過才真的拿回來。
-    func list() async {
+    /// 先列出會新增、會改到什麼，使用者看過才真的拿回來。`from` 是使用者選的那一台，空的是自動選。
+    func list(from: String = "") async {
+        self.from = from
         step = .listing
         do {
-            let found = try await Service.shared.get("/api/restore", Restorable.self)
-            if step == .listing { step = .choose(found) } // 等的時候可能又去做別的了
+            let found = try await Service.shared.get("/api/restore?from=\(from)", Restorable.self)
+            if step == .listing { (self.from, step) = (found.from, .choose(found)) } // 等的時候可能又去做別的了
         } catch {
-            if step == .listing { fail(error.localizedDescription) { await self.list() } }
+            if step == .listing { fail(error.localizedDescription) { await self.list(from: self.from) } }
         }
     }
 
@@ -220,11 +224,11 @@ import SwiftUI
         await Modeling.shared.refresh()
         // 備份和還原共用一個結果，不等它做完的話，會把那次備份的結果當成還原的結果
         guard Modeling.shared.state?.backup.running != true else {
-            fail("正在備份，等它做完再按一次。") { await self.list() }
+            fail("正在備份，等它做完再按一次。") { await self.list(from: self.from) }
             return
         }
-        do { try await Service.shared.post("/api/restore", ["settings": settings, "replace": Array(replace)]) } catch {
-            fail(error.localizedDescription) { await self.list() }
+        do { try await Service.shared.post("/api/restore", ["settings": settings, "replace": Array(replace), "from": from]) } catch {
+            fail(error.localizedDescription) { await self.list(from: self.from) }
             return
         }
         await Modeling.shared.refresh()
@@ -235,14 +239,14 @@ import SwiftUI
             silent = Modeling.shared.problem.isEmpty ? 0 : silent + 1 // 背景服務停掉時不能一直等下去
         }
         guard let backup = Modeling.shared.state?.backup, Modeling.shared.problem.isEmpty, !backup.result.isEmpty else {
-            fail(Modeling.shared.problem.isEmpty ? "沒有拿回來，請再試一次。" : Modeling.shared.problem) { await self.list() }
+            fail(Modeling.shared.problem.isEmpty ? "沒有拿回來，請再試一次。" : Modeling.shared.problem) { await self.list(from: self.from) }
             return
         }
         if backup.ok {
             fresh = false // 功能照備份裡的，不用再選
             step = .done(backup.result)
         } else {
-            fail(backup.result) { await self.list() }
+            fail(backup.result) { await self.list(from: self.from) }
         }
         await Service.shared.refresh()
     }
@@ -318,7 +322,12 @@ private struct SetupView: View {
             Text("微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填。看起來有金鑰的檔案也沒有備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
         case .listing:
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("正在看備份裡有什麼…") }
-        case .choose(let found): RestoreList(found: found, settings: $settings, replace: $replace)
+        case .choose(let found):
+            RestoreList(found: found, settings: $settings, replace: $replace) { key in
+                settings = true
+                replace = []
+                Task { await setup.list(from: key) }
+            }
         case .restoring:
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("正在從 GitHub 拿回來。要重新下載本機聲音的話會久一點…") }
         case .done(let result):

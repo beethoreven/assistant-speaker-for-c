@@ -27,7 +27,7 @@ def at(tmp_path, monkeypatch):
     monkeypatch.setattr(vault, "address", lambda: str(remote))
     monkeypatch.setattr(vault, "_require_private", lambda url: None)
     monkeypatch.setattr(vault, "_backup_records", lambda: "")
-    monkeypatch.setattr(vault, "_restore_records", lambda: [])
+    monkeypatch.setattr(vault, "_restore_records", lambda wanted: [])
     monkeypatch.setattr(avatar, "reload", lambda: None)
     monkeypatch.setattr(state, "notify", lambda *a: None)
     for key in ("AUTHOR", "COMMITTER"):
@@ -324,6 +324,73 @@ def test_an_interrupted_first_backup_is_still_waiting(moved, monkeypatch, how):
     assert said("pending") == ["赤鬼"]
     assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
     assert "p2lrt" in git("--git-dir", vault.address(), "ls-tree", "-r", "--name-only", "main")
+
+
+@pytest.mark.parametrize("name", ["refs/remotes/origin/main", "index", "HEAD", "config"])
+def test_a_damaged_clone_still_knows_which_side_changed(at, name):
+    """斷電之後 git 的檔案變成空白：重新拿一份，但上次一致的樣子要留著，不然備份比較新的會變成請使用者選。"""
+    at("mac")
+    make("第二版")
+    vault.backup()
+    at("windows")
+    (vault.folder() / ".git" / name).write_bytes(b"")
+    vault.daily()
+    assert said("newer") == ["赤鬼"] and said("apart") == said("pending") == []
+    vault.restore()
+    assert model() == "第二版"
+    make("第三版")
+    (vault.folder() / ".git" / name).write_bytes(b"")
+    assert "已經備份到 GitHub：赤鬼" in vault.backup()
+
+
+def test_a_working_clone_is_not_taken_again(at, tmp_path, monkeypatch):
+    at("mac")
+    (vault.folder() / ".git" / "old").touch()
+    make("第二版")
+    with monkeypatch.context() as patch, pytest.raises(vault.BackupError):
+        patch.setattr(vault, "_push", lambda *a: "被拒絕")
+        vault.backup()
+    away = (tmp_path / "characters.git").rename(tmp_path / "away.git")
+    with pytest.raises(vault.BackupError):
+        vault.backup()
+    away.rename(tmp_path / "characters.git")
+    assert "赤鬼" in vault.backup() and (vault.folder() / ".git" / "old").exists()
+
+
+def test_a_clone_that_stays_broken_is_taken_again_only_once(at, monkeypatch):
+    at("mac")
+    make("第二版")
+    pushed = []
+
+    def refused(*a):
+        pushed.append(1)
+        assert len(pushed) <= 8, "停不下來"
+        return "推不上去"
+
+    monkeypatch.setattr(vault, "_push", refused)
+    monkeypatch.setattr(github, "broken", lambda tree: True)
+    with pytest.raises(vault.BackupError, match="推不上 GitHub"):
+        vault.backup()
+    assert len(pushed) == 8 and said("newer") == said("apart") == []
+
+
+def test_the_daily_backup_waits_longer_than_a_person_would(at, monkeypatch):
+    monkeypatch.setattr(vault, "LOCK_WAIT", .1)
+    held, done = threading.Event(), threading.Event()
+
+    def another():
+        with state.FileLock("character-backup.lock"):
+            held.set()
+            done.wait(20)
+
+    other = threading.Thread(target=another)
+    other.start()
+    held.wait()
+    with pytest.raises(vault.BackupError, match="另一個備份正在執行"):
+        vault.backup()
+    threading.Timer(1, done.set).start()
+    assert "失敗" not in vault.daily()
+    other.join()
 
 
 def test_a_push_that_arrived_but_was_never_answered(at, monkeypatch):

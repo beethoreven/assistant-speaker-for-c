@@ -96,6 +96,8 @@ static class Screenshots
                 Item("Claude Code 的全域設定", "設定", "settings.json", false, "python3 ~/.claude/hooks/guard.py", "python3 ~/.claude/hooks/check〔U+200B〕.py --folder \"C:/Users/tester/Documents/a folder with a long name\" --quiet"),
                 Item("一個名字很長很長很長很長很長很長很長很長很長的-skill", "skill", "skills/一個名字很長很長很長很長很長很長很長很長很長的-skill", true)],
             Characters = ["金髮", "黑髮"], Settings = true, Empty = false,
+            SettingsProblem = "這台的 ~/.claude/settings.json 第 3 行附近不是正確的 JSON。拿回來之後，Claude Code 的設定和「跟人物對話」可能不會生效，最好先改好這個檔案。",
+            Computers = [new("a1", "這台（windows-2，2026-12-25 12:00 備份）"), new("windows", "另一台（windows，2026-12-24 12:00 備份）")], From = "windows",
         });
         await Shoot(Setup.Stage.Locked, "-missing", locked: "missing");
         await Shoot(Setup.Stage.Locked, "-signed-out", locked: "signed_out");

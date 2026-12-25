@@ -1,11 +1,13 @@
 """全域備份：用假的家目錄檢查結構、掃描、路徑替換與還原。"""
 
+import contextlib
 import errno
 import json
 import os
 import shutil
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -332,7 +334,7 @@ def test_backup_runs_in_its_own_worktree(home, tmp_path, monkeypatch):
     assert git("log", "-1", "--format=%s") == "init"  # 開發中的分支沒有多出備份提交
     pushed = subprocess.run(["git", "-C", str(remote), "show", "--name-only", "--format=", "main"],
                             capture_output=True, text=True, encoding="utf-8").stdout.split()
-    assert pushed and all(f.startswith(f"global_backup/{PLAT}/") for f in pushed)
+    assert f"machines/{PLAT}" in pushed and all(f.startswith((f"global_backup/{PLAT}/", "machines/")) for f in pushed)
     # 第二次：工作區已經在，對齊遠端後沒有變更
     assert "沒有變更" in backup.run(push=True)
 
@@ -395,6 +397,40 @@ def test_only_one_backup_at_a_time(home, tmp_path, monkeypatch):
     with backup._backup_lock():
         assert "另一個備份正在執行" in backup.run(push=False)
         assert "另一個備份正在執行" in backup.project_backup(home / "Codebase" / "my-project", push=False)
+
+
+@contextlib.contextmanager
+def busy(name, seconds):
+    """另一個備份正在執行，過幾秒做完。"""
+    held = threading.Event()
+
+    def work():
+        with state.FileLock(name):
+            held.set()
+            time.sleep(seconds)
+
+    other = threading.Thread(target=work)
+    other.start()
+    held.wait()
+    yield
+    other.join()
+
+
+def test_the_daily_backup_waits_for_the_one_already_running(home, tmp_path, monkeypatch, capsys):
+    use(monkeypatch, _git_repo(tmp_path / "repo"))
+    told = []
+    monkeypatch.setattr(backup, "_notify", told.append)
+    with busy("backup.lock", 1):
+        started = time.monotonic()
+        backup.manual(["global", "--no-push"])  # 使用者按的馬上說
+        assert "這次略過" in capsys.readouterr().out and time.monotonic() - started < .8
+        backup.main(["run", "--force", "--no-push"])
+        assert "已提交" in capsys.readouterr().out
+    told.clear()
+    monkeypatch.setattr(backup, "SCHEDULE_WAIT", .1)
+    with busy("backup.lock", 1):
+        backup.main(["run", "--force", "--no-push"])
+    assert "這次略過" in capsys.readouterr().out and told == [backup.BUSY]
 
 
 def test_backup_failure_is_recorded_and_notified(home, tmp_path, monkeypatch):
@@ -650,7 +686,7 @@ def test_knows_which_projects_need_a_backup(home, tmp_path, monkeypatch):
     (proj / ".claude" / "skills" / "mine").mkdir(parents=True)
     (proj / "CLAUDE.md").write_text("規則\n", encoding="utf-8")
     (proj / ".claude" / "skills" / "mine" / "SKILL.md").write_text("做法\n", encoding="utf-8")
-    saved = repo / backup.PROJECT_DIR / "my-project"
+    saved = repo / backup.project_dir() / "my-project"
     contents, _, _ = backup._project_contents(proj.resolve(), home)
     for rel, text in contents.items():
         (saved / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -786,6 +822,111 @@ def test_a_lock_left_by_a_crash_is_cleared(home, pushed, capsys):
         assert not lock.exists()
     assert "失敗" not in (state.state_dir() / "backup-last.txt").read_text(encoding="utf-8")
     assert "只是預覽" in capsys.readouterr().out and "my-project" in backup.project_backup_times()
+
+
+def _emptied(path):
+    """斷電時寫到一半的檔案。git 的物件是唯讀的，worktree 的 .git 是隱藏的，都要照原樣換掉內容。"""
+    path.chmod(stat.S_IWRITE | stat.S_IREAD)
+    with open(path, "r+b") as file:
+        file.truncate(0)
+
+
+def _object(tree, name):
+    digest = subprocess.run(["git", "-C", str(tree), "rev-parse", name], capture_output=True, text=True, check=True).stdout.strip()
+    return f"objects/{digest[:2]}/{digest[2:]}"
+
+
+@pytest.mark.parametrize("what", ["config", "index", "worktree", "ref", "commit", "tree"])
+def test_a_clone_damaged_by_a_power_cut_is_taken_again(home, pushed, what):
+    base = backup._base()
+    (base / ".git" / "old").touch()
+    _emptied({"config": lambda: base / ".git" / "config",
+              "index": lambda: next((base / ".git" / "worktrees").iterdir()) / "index",
+              "worktree": lambda: base / backup.WORKTREE / ".git",
+              "ref": lambda: base / ".git" / "refs" / "remotes" / "origin" / "main",
+              "commit": lambda: base / ".git" / _object(base / backup.WORKTREE, "HEAD"),
+              "tree": lambda: base / ".git" / _object(base / backup.WORKTREE, "HEAD^{tree}")}[what]())
+    (home / ".claude" / "CLAUDE.md").write_text("# 改過\n", encoding="utf-8")
+    assert "已提交並推上" in backup.run() and not (base / ".git" / "old").exists()
+    assert "沒有變更" in backup.run()
+
+
+def test_only_a_damaged_clone_is_taken_again(home, pushed, tmp_path, monkeypatch):
+    """連不上、推送被拒絕、使用者自己的 git 設定壞了，都不是這份 clone 的問題。"""
+    mark = backup._base() / ".git" / "old"
+    mark.touch()
+    (home / ".claude" / "CLAUDE.md").write_text("# 改過\n", encoding="utf-8")
+    refuse = pushed / "hooks" / "pre-receive"
+    refuse.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+    refuse.chmod(0o755)
+    assert "推送失敗" in backup.run() and mark.exists()
+    refuse.unlink()
+    away = pushed.rename(tmp_path / "away.git")
+    assert "備份失敗" in backup.run() and mark.exists()
+    away.rename(pushed)
+    broken = tmp_path / "gitconfig"
+    broken.write_bytes(b"\0" * 20)
+    with monkeypatch.context() as patch:
+        patch.setenv("GIT_CONFIG_GLOBAL", str(broken))
+        assert "備份失敗" in backup.run()
+    assert mark.exists() and not github.broken(backup._base())
+    assert "已提交並推上" in backup.run() and mark.exists()
+
+
+def test_a_clone_is_taken_again_only_once(home, pushed, monkeypatch):
+    tried = []
+
+    def fails(url):
+        tried.append(1)
+        (backup._base() / ".git").mkdir(parents=True, exist_ok=True)
+        raise backup.BackupError("還是不行")
+
+    monkeypatch.setattr(backup, "_aligned", fails)
+    monkeypatch.setattr(github, "broken", lambda tree: True)
+    for times in (2, 4):  # 下一次備份可以再試
+        assert "還是不行" in backup.run() and len(tried) == times
+
+
+def test_two_new_computers_taking_the_same_place_at_once(home, pushed, tmp_path, monkeypatch):
+    """另一台剛好先推了同一個位置：這次失敗，不蓋掉它，下一次換別的位置。"""
+    second, third = f"{PLAT}-2", f"{PLAT}-3"
+    other = tmp_path / "other"
+
+    def run(*args, cwd=other):
+        return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=True).stdout
+
+    def put(slot):
+        (other / "machines").mkdir(exist_ok=True)
+        (other / "machines" / slot).write_text("別台的\n", encoding="utf-8", newline="\n")
+        run("add", "-A")
+        run("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", slot)
+        run("push", "-q", "origin", "HEAD:main")
+
+    run("clone", "-q", str(pushed), str(other), cwd=tmp_path)
+    put(PLAT)
+    real, raced = github.claim, []
+
+    def claim(tree, kind):
+        if not raced:
+            raced.append(put(second))
+        return real(tree, kind)
+
+    monkeypatch.setattr(github, "claim", claim)
+    assert "失敗" in backup.run()
+    assert "已提交並推上" in backup.run() and github.slot(backup.output_root(), "global") == third
+    assert run("show", f"main:machines/{second}", cwd=pushed) == "別台的\n"
+    assert set(run("ls-tree", "--name-only", "main:global_backup", cwd=pushed).split()) == {PLAT, third}
+
+
+def test_a_damaged_clone_never_reaches_the_repo_around_it(home, tmp_path):
+    """家目錄本身是 git repo 的人：clone 的 .git 壞了，git 會往上層找到他的 repo，對齊就會丟掉還沒提交的修改。"""
+    mine = _git_repo(tmp_path / "mine")
+    clone = mine / "clone"
+    clone.mkdir()
+    github.start_clone(clone, "x")
+    _emptied(clone / ".git" / "HEAD")
+    found = github.git("rev-parse", "--show-toplevel", cwd=clone)
+    assert found.returncode != 0 and found.stdout == "" and github.broken(clone)
 
 
 def test_restore_waits_for_its_turn(home, pushed, capsys):

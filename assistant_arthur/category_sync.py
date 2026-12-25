@@ -4,7 +4,8 @@
   兩台各改不同的 skill 會合在一起；同一個 skill 兩邊放得不一樣就兩邊都不動，請使用者選。
 - 這台沒有分類檔，畫面上是預設的分類，不算使用者改的，不會送出去。備份裡沒有共用的那份，也不當成全部刪掉。
 - 這台沒裝的 skill 照樣留在分類裡：每台裝的本來就不一樣。
-- 改完分類、打開 Skill 頁、背景工作（每 6 小時）時在背景做，畫面不等網路。跟著總開關的「備份」，也要選好備份的位置。
+- 改完分類、打開 Skill 頁時在背景做，畫面不等網路；背景工作（每 6 小時）只補上次沒做成、或還沒送出去的，見 check()。
+  跟著總開關的「備份」，也要選好備份的位置。
 """
 
 from __future__ import annotations
@@ -183,6 +184,7 @@ def agreed(shared: Tree | None) -> None:
         data = _read()
         if shared is not None:
             data["data"] = shared
+        data.pop("failed", None)
         _write({**data, "time": time.time()})
 
 
@@ -197,7 +199,12 @@ def forget() -> None:
 def sync() -> None:
     from assistant_arthur.modeling import vault
 
-    vault.sync_categories()
+    try:
+        vault.sync_categories()
+    except Exception:
+        with skills.lock():  # 記在檔案裡：重新開機之後，check() 還是要知道
+            _write({**_read(), "failed": True})
+        raise
 
 
 # ---- 使用者做的事 ----
@@ -255,6 +262,14 @@ def start(every: float = 0) -> None:
             return
         _job.update(running=True, again=False)
     threading.Thread(target=_run, daemon=True, name="category-sync").start()
+
+
+def check() -> None:
+    """背景工作叫的。沒有事就不連網路：上次沒做成，或這台的分類跟上次一致的樣子不同（包括換了備份的地方）才同步。"""
+    data, mine, place = _read(), skills.own_categories(), github.place()
+    differs = json.dumps(mine) != json.dumps(data.get("data"))  # 只換了順序也算
+    if data.get("failed") or differs or (mine and place and data.get("address") != place["characters"]):
+        start()
 
 
 def _run() -> None:

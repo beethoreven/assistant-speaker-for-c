@@ -92,8 +92,14 @@ static class BackupPlace
 
 /// <summary>從備份拿回來時會多出、會改到的東西。</summary>
 /// <param name="Place">人物和助教阿蛇的設定放在哪裡。</param>
-record Restorable(Restorable.Item[] New, Restorable.Item[] Changed, string Place, string[] Characters, bool Settings, bool Empty)
+/// <param name="SettingsProblem">這台的 settings.json 改不了的原因；沒問題是空的。</param>
+/// <param name="Computers">同一種系統、備份過的每一台。</param>
+/// <param name="From">現在列的是哪一台。</param>
+record Restorable(Restorable.Item[] New, Restorable.Item[] Changed, string Place, string[] Characters, bool Settings, bool Empty,
+    string SettingsProblem = "", Restorable.Computer[]? Computers = null, string From = "")
 {
+    public record Computer(string Key, string Name);
+
     /// <summary>Newer：這台的在備份之後又改過。Place：要放在哪裡。Runs：放回來之後 Claude Code 會自動執行、這台原本沒有的指令。</summary>
     public record Item(string Key, string Name, string Group, bool Newer, string[] Files, string Place, string[] Runs);
 
@@ -148,7 +154,8 @@ static class RestoreList
     private static readonly string[] Groups = ["設定", "skill", "記憶"];
 
     /// <param name="replace">這台已經有、使用者勾了要換成備份的。</param>
-    public static UIElement Build(Restorable found, Func<bool> settings, Action<bool> set, HashSet<string> replace)
+    /// <param name="pick">換成看另一台的備份。</param>
+    public static UIElement Build(Restorable found, Func<bool> settings, Action<bool> set, HashSet<string> replace, Action<string> pick)
     {
         static Task Now(Action act)
         {
@@ -170,11 +177,16 @@ static class RestoreList
             return items.Length == 0 ? null : Kit.Column(4, [Kit.Callout($"{group}（{items.Length}）"), .. items.SelectMany(item => new[] { Kit.Caption($"{item.Name}：{item.Place}").Muted(), Runs(item) })]);
         }
 
-        if (found.Nothing) return Kit.Text("備份裡沒有這種電腦可以拿回來的東西。");
+        UIElement?[] top = [
+            found.Computers is { Length: > 1 } all ? Kit.Row(8, Kit.Text("用哪一台的備份"), Kit.Picker("用哪一台的備份", all.Select(one => new Kit.Choice(one.Key, one.Name)), found.From, pick)) : null,
+            found.SettingsProblem.Length > 0 ? Kit.Warn(found.SettingsProblem) : null,
+        ];
+        if (found.Nothing) return Kit.Column(12, [.. top, Kit.Text("備份裡沒有這種電腦可以拿回來的東西。")]);
         // 要使用者決定的放最上面，不用捲動就看得到
         var asks = found.Settings || found.Changed.Length > 0;
         var adds = found.Characters.Length > 0 || found.New.Length > 0;
         return Kit.Column(12, [
+            .. top,
             asks || adds ? null : Kit.Text("這台跟備份一樣，沒有要換掉或補上的。"),
             asks ? Kit.Head("這台已經有、跟備份不一樣的") : null,
             asks ? Kit.Callout("打開的會換成備份的，原本的另外留一份。沒打開的不動。").Muted() : null,

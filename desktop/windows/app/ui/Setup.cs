@@ -36,6 +36,8 @@ static class Setup
     public static Restorable? Found { get; private set; }
     public static bool Settings { get; set; } = true;
     public static HashSet<string> Replace { get; private set; } = [];
+    /// <summary>從哪一台的備份拿回來。</summary>
+    private static string chosen = "";
     /// <summary>沒做成時，按「再試一次」要做的事。</summary>
     public static Func<Task> Again { get; private set; } = Install;
     /// <summary>第一次裝：設定完要選功能，再帶到「建模」頁。</summary>
@@ -286,20 +288,23 @@ static class Setup
     }
 
     /// <summary>先列出會新增、會改到什麼，使用者看過才真的拿回來。</summary>
-    public static async Task List()
+    public static Task List() => List("");
+
+    /// <param name="from">使用者選的那一台，空的是自動選。</param>
+    public static async Task List(string from)
     {
-        (Settings, Replace) = (true, []);
+        (Settings, Replace, chosen) = (true, [], from);
         Turn(Stage.Listing);
         try
         {
-            var found = await Service.Get<Restorable>("/api/restore");
+            var found = await Service.Get<Restorable>($"/api/restore?from={from}");
             if (Step != Stage.Listing) return; // 等的時候又去做別的了
-            Found = found;
+            (Found, chosen) = (found, found.From);
             Turn(Stage.Choose);
         }
         catch (Exception error)
         {
-            if (Step == Stage.Listing) Fail(Why(error), List);
+            if (Step == Stage.Listing) Fail(Why(error), () => List(from));
         }
     }
 
@@ -309,11 +314,11 @@ static class Setup
         Turn(Stage.Restoring);
         try
         {
-            await Service.Post("/api/restore", new { settings = Settings, replace = Replace });
+            await Service.Post("/api/restore", new { settings = Settings, replace = Replace, from = chosen });
         }
         catch (Exception error) // 例如正在備份：那一次的結果不能當成這一次的
         {
-            Fail(Why(error), List);
+            Fail(Why(error), () => List(chosen));
             return;
         }
         await Modeling.Refresh();
@@ -325,7 +330,7 @@ static class Setup
         }
         if (Modeling.State?.Backup is not { Result.Length: > 0 } backup || Modeling.Problem.Length > 0)
         {
-            Fail(Modeling.Problem.Length == 0 ? "沒有拿回來，請再試一次。" : Modeling.Problem, List);
+            Fail(Modeling.Problem.Length == 0 ? "沒有拿回來，請再試一次。" : Modeling.Problem, () => List(chosen));
             return;
         }
         if (backup.Ok)
@@ -335,7 +340,7 @@ static class Setup
         }
         else
         {
-            Fail(backup.Result, List);
+            Fail(backup.Result, () => List(chosen));
         }
         Look.Reload();
         await Service.Refresh();
@@ -417,7 +422,7 @@ sealed class SetupWindow : Window
                 yield return Kit.Waiting("正在看備份裡有什麼…");
                 break;
             case Setup.Stage.Choose:
-                yield return RestoreList.Build(Setup.Found!, () => Setup.Settings, on => Setup.Settings = on, Setup.Replace);
+                yield return RestoreList.Build(Setup.Found!, () => Setup.Settings, on => Setup.Settings = on, Setup.Replace, from => Ui.Run(() => Setup.List(from)));
                 break;
             case Setup.Stage.Ask:
                 yield return Kit.Text("按下「開始設定」之後，會在這台電腦上做這幾件事：");
