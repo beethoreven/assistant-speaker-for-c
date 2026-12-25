@@ -3,7 +3,9 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 
 namespace AssistantArthurDesktop;
 
@@ -120,6 +122,56 @@ public class KitTests
             scroll.ScrollToTop(); // 看過就算，再往回捲也一樣
             Settle();
             Assert.IsTrue(whole.Seen);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    /// <summary>整個詢問一起試：放不下的，用滾輪捲到最底才能按「允許」；「拒絕」隨時可以按。</summary>
+    [STATestMethod]
+    [DataRow(3, "", "permission", true)]
+    [DataRow(70, "", "permission", false)]
+    [DataRow(70, "看一下", "permission", false)]
+    [DataRow(70, "", "plan", false)]
+    public void A_long_request_can_be_allowed_only_after_reaching_the_end(int lines, string note, string kind, bool fits)
+    {
+        SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext());
+        var view = AskView.Build(new(1, kind, "Bash", string.Join('\n', Enumerable.Repeat("一行指令", lines)), [], "", "", note));
+        var window = new Window { Content = new Border { Child = view, Width = 300 }, Left = -4000, SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false };
+        void Pass(int milliseconds)
+        {
+            var frame = new DispatcherFrame();
+            _ = Task.Delay(milliseconds).ContinueWith(_ => frame.Continue = false, TaskScheduler.FromCurrentSynchronizationContext());
+            Dispatcher.PushFrame(frame);
+        }
+        bool Can(string label)
+        {
+            var button = All<Button>(view).Single(b => b.Content as string == label);
+            button.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent)); // 測試裡沒有主迴圈，畫面要自己叫它更新
+            return button.IsEnabled;
+        }
+        var allow = kind == "plan" ? "同意這個計畫" : "允許這一次";
+        window.Show();
+        try
+        {
+            Assert.IsFalse(Can(allow) || Can("拒絕")); // 剛跳出來
+            Pass(900);
+            Assert.AreEqual((fits, true), (Can(allow), Can("拒絕")));
+            var (text, scroll) = (All<TextBox>(view).First(), All<ScrollViewer>(view).First());
+            void Wheel()
+            {
+                text.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -Mouse.MouseWheelDeltaForOneLine) { RoutedEvent = Mouse.MouseWheelEvent });
+                Pass(1);
+            }
+            for (var round = 0; scroll.VerticalOffset < scroll.ScrollableHeight; round++)
+            {
+                Assert.IsFalse(Can(allow), $"捲到 {scroll.VerticalOffset}／{scroll.ScrollableHeight} 就能按了");
+                Assert.IsLessThan(200, round, "滾輪捲不到底");
+                Wheel();
+            }
+            Assert.IsTrue(Can(allow));
         }
         finally
         {

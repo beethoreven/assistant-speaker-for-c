@@ -72,6 +72,10 @@ static class Screenshots
             var window = Setup.Pretend(stage, said, locked, found);
             await Task.Delay(160);
             Save((FrameworkElement)window.Content, window.Background, $"{theme}-setup-{stage}{name}");
+            if (found is not { Changed.Length: > 0 }) return;
+            foreach (var fold in Inside<Expander>(window).ToArray()) fold.IsExpanded = true; // 還原清單：全部打開，整份拍下來
+            await Task.Delay(160);
+            Save((FrameworkElement)Inside<ScrollViewer>(window).First(s => s.ScrollableHeight > 0).Content, window.Background, $"{theme}-setup-{stage}{name}-all");
         }
         var place = new PlaceState(true, "tester", "", ["assistant-arthur-backup"], true, new(false, "", "", "https://github.com/login/device"));
         var waiting = place with { Login = "", Job = place.Job with { Running = true } };
@@ -146,6 +150,16 @@ static class Screenshots
         await Shoot("new", new Place.Fresh(project, project));
         await Shoot("question", null, new(1, "question", "AskUserQuestion", "", [new("要先做哪一個平台？", "平台", [new("Windows", "這台就能測"), new("Mac", "要換一台電腦")], false), new("哪些頁面要一起改？", "頁面", [new("總覽"), new("設定")], true)], "重做設定頁", "my-project"));
         await Shoot("permission", null, new(2, "permission", "PowerShell", "git push origin main", [], "重做設定頁", "my-project", "推送到遠端"));
+        var much = string.Join("\n", Enumerable.Range(1, 70).Select(n => $"Remove-Item \"C:\\Users\\tester\\Documents\\第 {n} 個檔案.txt\""));
+        foreach (var (name, note) in new[] { ("long", ""), ("long-note", "把舊的檔案清掉，這些都已經搬到別的地方了，確認過數量和大小都一樣。這段說明很長，放不下的部分用滑鼠移上去看，最多只顯示三行，這樣小螢幕上的按鈕才不會跑到螢幕外面。") })
+        {
+            var ask = new AskItem(name.Length, "permission", "PowerShell", much, [], "重做設定頁", "my-project", note);
+            await Shoot($"permission-{name}", null, ask);
+            await Task.Delay(900); // 剛跳出來的那一下本來就不能按，過了再拍
+            await Shoot($"permission-{name}", null, ask);
+            Inside<ScrollViewer>((DependencyObject)bubble.Content).First(s => s.ScrollableHeight > 0).ScrollToBottom();
+            await Shoot($"permission-{name}-end", null, ask);
+        }
         await Shoot("plan-and-chat", new Place.Existing("s2", project), new(3, "plan", "ExitPlanMode", "1. 先把設定頁拆成三個檔案\n2. 換成新的元件\n3. 跑測試", [], "重做設定頁", "my-project"));
         App.Pretend(new() { Visible = true }, []);
         await Shoot("connect", new Place.Categories());
@@ -166,6 +180,9 @@ static class Screenshots
         corner.Close();
         caption.Close();
     }
+
+    private static IEnumerable<T> Inside<T>(DependencyObject from) where T : DependencyObject =>
+        Enumerable.Range(0, VisualTreeHelper.GetChildrenCount(from)).Select(index => VisualTreeHelper.GetChild(from, index)).SelectMany(child => Inside<T>(child).Prepend(child).OfType<T>());
 
     private static void Save(FrameworkElement? content, Brush back, string name)
     {
