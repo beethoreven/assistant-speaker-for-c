@@ -1,6 +1,6 @@
 //! 給同一個使用者的其他程式連進來的通道（Unix socket）。不開網路埠；檔案權限只給自己。
 
-use crate::link;
+use crate::{link, store};
 use crate::protocol::{self, AskInfo, Reply, Request, SessionEvent, SessionInfo, WorkState};
 use serde_json::Value;
 use std::fs;
@@ -47,7 +47,7 @@ pub fn socket_path(state: &Path) -> PathBuf {
 
 /// 開始接受連線。已經有一個 App 在執行時回傳 `AddrInUse`。
 pub fn listen(state: &Path, handle: impl Fn(Command) + Clone + Send + 'static) -> io::Result<()> {
-    fs::create_dir_all(state)?;
+    store::prepare(state)?;
     let path = socket_path(state);
     if UnixStream::connect(&path).is_ok() {
         return Err(io::ErrorKind::AddrInUse.into());
@@ -236,6 +236,7 @@ mod tests {
         let state = folder("own");
         listen(&state, |_| {}).unwrap();
         assert_eq!(fs::metadata(socket_path(&state)).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(fs::metadata(&state).unwrap().permissions().mode() & 0o777, 0o700); // 以前的版本建立的，別的帳號進得去
         assert_eq!(listen(&state, |_| {}).unwrap_err().kind(), io::ErrorKind::AddrInUse);
         fs::remove_dir_all(state).unwrap();
     }

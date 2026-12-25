@@ -206,11 +206,15 @@ impl Chat {
         }
     }
 
-    /// 上次關掉 App 時還沒送到的。
+    /// 上次關掉 App 時還沒送到的。一律停著等使用者決定，不自己送：送出去的會當成使用者親口說的，
+    /// 而檔案裡的內容別的程式也寫得進去，只有他現在按下去的才算數。
     pub fn restore(&mut self, queue: Vec<Queued>) {
         self.queue = queue.into_iter().filter(|item| item.state != Delivery::Delivered).collect();
-        for item in self.queue.iter_mut().filter(|item| item.state == Delivery::Sending) {
-            item.state = Delivery::Waiting;
+        for item in &mut self.queue {
+            if item.state == Delivery::Waiting {
+                item.problem = "App 重開過，這句還沒有送".into();
+            }
+            item.state = Delivery::Unsure;
         }
     }
 
@@ -448,8 +452,8 @@ impl Chat {
                         _ => ("permission", Value::Null),
                     };
                     let detail = detail(&ask.info);
-                    json!({"id": ask.id, "kind": kind, "tool": ask.info.tool, "detail": if kind == "permission" { reveal(&detail) } else { detail },
-                           "note": reveal(note(&ask.info).unwrap_or_default()), "questions": questions,
+                    json!({"id": ask.id, "kind": kind, "tool": ask.info.tool, "detail": gaps(&if kind == "permission" { reveal(&detail) } else { detail }),
+                           "note": gaps(&reveal(note(&ask.info).unwrap_or_default())), "questions": questions,
                            "title": name(&ask.info.session).unwrap_or_default(), "folder": folder(&ask.info.cwd)})
                 })
                 .collect(),
@@ -514,6 +518,42 @@ fn reveal(text: &str) -> String {
         before = letter;
     }
     shown
+}
+
+/// 一大段空白寫成看得見的記號：窄窄的畫面上只剩一片空白，看不出後面還有內容。
+/// 段落之間空一兩行、縮排和對齊用的空格很平常，不換。
+fn gaps(text: &str) -> String {
+    const LINES: usize = 3;
+    const SPACES: usize = 40;
+    // 點字的空白不算空白字元，看起來卻一樣
+    let blank = |letter: char| letter.is_whitespace() || letter == '\u{2800}';
+    let within = |line: &str| {
+        let (mut shown, mut run) = (String::with_capacity(line.len()), String::new());
+        for letter in line.chars().map(Some).chain([None]) {
+            if let Some(letter) = letter.filter(|letter| blank(*letter)) {
+                run.push(letter);
+                continue;
+            }
+            match run.chars().count() {
+                count @ SPACES.. => shown.push_str(&format!("〔這裡有 {count} 個空白〕")),
+                _ => shown.push_str(&run),
+            }
+            run.clear();
+            shown.extend(letter);
+        }
+        shown
+    };
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = text.split('\n').collect();
+    let same = |one: &&str, other: &&str| one.chars().all(blank) && other.chars().all(blank);
+    let shown: Vec<String> = lines
+        .chunk_by(same)
+        .flat_map(|part| match part.len() {
+            count @ LINES.. => vec![format!("〔這裡空了 {count} 行〕")],
+            _ => part.iter().map(|line| within(line)).collect(),
+        })
+        .collect();
+    shown.join("\n")
 }
 
 /// 指令旁邊的說明。它不會執行，所以跟指令分開放：接成一段的話，指令裡也能寫一段假的說明。整份列出來時已經在裡面，是 `None`。
@@ -665,12 +705,20 @@ mod tests {
         assert_eq!(states(&chat), [Delivery::Sending]);
         chat.close(1);
         assert_eq!((states(&chat), chat.unreachable()), (vec![Delivery::Waiting], vec!["a".to_string()]));
+        chat.open(2, info("a"), send.clone());
+        assert_eq!(states(&chat), [Delivery::Waiting]); // 還不知道對方忙不忙
+        chat.close(2);
+
+        // 重開 App：留著，但是不自己送，也不自己叫醒對話。使用者按了才送
         let mut later = Chat::default();
-        later.restore(serde_json::from_str(&serde_json::to_string(&chat.unsent()).unwrap()).unwrap());
-        assert_eq!(later.unreachable(), ["a"]);
+        later.restore(saved(&chat));
+        assert_eq!((states(&later), later.queue()[0].problem.as_str()), (vec![Delivery::Unsure], "App 重開過，這句還沒有送"));
+        assert!(later.unreachable().is_empty());
         later.open(2, info("a"), send);
-        assert_eq!(states(&later), [Delivery::Waiting]); // 還不知道對方忙不忙
         status(&mut later, 2, "idle");
+        assert_eq!(states(&later), [Delivery::Unsure]);
+        later.again(later.queue()[0].id);
+        later.pump();
         assert_eq!(states(&later), [Delivery::Sending]);
         later.event(2, SessionEvent::Sent { id: 1, error: None });
         assert_eq!((states(&later), later.unsent().len()), (vec![Delivery::Delivered], 0));
@@ -805,8 +853,9 @@ mod tests {
             {"id": 3, "session": "b", "text": "停著", "state": "waiting", "problem": "原因"}]"#;
         let mut chat = Chat::default();
         chat.restore(serde_json::from_str(old).unwrap());
-        assert_eq!(chat.take("a").unwrap(), "排著\n\n在送");
-        assert_eq!(chat.queue()[2].problem, "原因");
+        let read: Vec<_> = chat.queue().iter().map(|item| (item.text.as_str(), item.state, item.problem.as_str())).collect();
+        let stopped = "App 重開過，這句還沒有送"; // 在送的那一句，不知道送到了沒
+        assert_eq!(read, [("排著", Delivery::Unsure, stopped), ("在送", Delivery::Unsure, ""), ("停著", Delivery::Unsure, stopped)]);
     }
 
     #[test]
@@ -1009,7 +1058,7 @@ mod tests {
             ("PowerShell", r#"{"command": "e\u200bcho \u202eabc\u001b[8m \udb40\udc41", "description": "看\u2066一下"}"#,
                 "e〔U+200B〕cho 〔U+202E〕abc〔U+001B〕[8m 〔U+E0041〕", "看〔U+2066〕一下"),
             // 換行、縮排、一般的表情符號照原樣
-            ("Write", r#"{"file_path": "a\u00ad.txt", "content": "\ufeff第一行\r\n\t第二行 ⚠️ 😀"}"#, "a〔U+00AD〕.txt\n\n〔U+FEFF〕第一行\r\n\t第二行 ⚠️ 😀", ""),
+            ("Write", r#"{"file_path": "a\u00ad.txt", "content": "\ufeff第一行\r\n\t第二行 ⚠️ 😀"}"#, "a〔U+00AD〕.txt\n\n〔U+FEFF〕第一行\n\t第二行 ⚠️ 😀", ""),
             // 選表情符號樣子的，接在別的字後面就看不見
             ("Bash", r#"{"command": "rm\ufe0f 1\ufe0f\u20e3 \u2714\ufe0e \ud83d\udd75\ufe0f 檔\ufe0f"}"#,
                 "rm〔U+FE0F〕 1\u{fe0f}\u{20e3} \u{2714}\u{fe0e} \u{1f575}\u{fe0f} 檔〔U+FE0F〕", ""),
@@ -1021,6 +1070,10 @@ mod tests {
                 "{\n  \"Zone\": 1,\n  \"more\": {\n    \"a\": null,\n    \"b\": [\n      {\n        \"x\": 1,\n        \"y\": 2\n      }\n    ]\n  },\n  \"to\": \"someone\",\n  \"中\": true\n}", ""),
             // 計畫不會執行，表情符號要好好的
             ("ExitPlanMode", r#"{"plan": "一家人 👩\u200d👧"}"#, "一家人 👩\u{200d}👧", ""),
+            // 一大段空白會把後面的擠到看不見的地方。空一兩行、對齊用的空格照原樣
+            ("Bash", r#"{"command": "ls\n\n\nrm a\r\r \t\r\n\u3000\r\nrm b", "description": "看\n\n\n\n一下"}"#, "ls\n\n\nrm a\n〔這裡空了 3 行〕\nrm b", "看\n〔這裡空了 3 行〕\n一下"),
+            ("Bash", &format!(r#"{{"command": "a{}b{}c{}"}}"#, " ".repeat(39), " \u{2800}\u{3000}\u{a0}".repeat(10), "\\t".repeat(41)), &format!("a{}b〔這裡有 40 個空白〕c〔這裡有 41 個空白〕", " ".repeat(39)), ""),
+            ("ExitPlanMode", r#"{"plan": "1. 先看\n\n\n\n\n2. 再改\n"}"#, "1. 先看\n〔這裡空了 4 行〕\n2. 再改\n", ""),
         ] {
             let mut chat = Chat::default();
             let (answer, answered) = channel();

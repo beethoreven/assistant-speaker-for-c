@@ -86,6 +86,7 @@ def test_todo_add_done_and_shown_in_latest(tmp_path, monkeypatch, capsys):
     handoff.main(["latest"])
     out = capsys.readouterr().out
     assert "交接紀錄" in out and "做安裝程式" in out
+    assert out.startswith(handoff.RECORD) and handoff.RECORD not in handoff.latest(cwd).read_text(encoding="utf-8")  # 說明是印的時候才加的
 
 
 def test_journal_across_projects_and_limit(tmp_path, monkeypatch):
@@ -101,7 +102,7 @@ def test_journal_across_projects_and_limit(tmp_path, monkeypatch):
     (root / "other-tool-bbbb2222" / "todo.md").write_text("- 待辦\n", encoding="utf-8")
     today = _t.strftime("%Y-%m-%d")
     out = h.journal(today)
-    assert "專案：my-project" in out and "專案：other-tool" in out and "待辦" not in out
+    assert out.startswith(h.RECORD) and "專案：my-project" in out and "專案：other-tool" in out and "待辦" not in out
     monkeypatch.setattr(h, "JOURNAL_LIMIT", 5)
     assert "超過上限" in h.journal(today) and "--all" in h.journal(today)
     assert "專案：other-tool" in h.journal(today, force=True)

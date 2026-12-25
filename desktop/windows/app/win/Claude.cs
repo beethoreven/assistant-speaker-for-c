@@ -46,11 +46,15 @@ static class Claude
         return line.Length > 24 ? line[..(char.IsHighSurrogate(line[23]) ? 23 : 24)] : line;
     }
 
+    /// <summary>真的要放進指令之前再看一次編號，不管它是從哪裡來的。</summary>
+    internal static string Number(string id) => Conversations.Proper(id) ? id : throw new ServiceError("這個對話的編號不對，沒有送出去。");
+
     /// <summary>在背景接著同一個對話說。先確認沒有別的程式開著它：兩邊同時寫同一份紀錄會漏掉訊息。</summary>
     public static async Task Wake(Conversation conversation, string text)
     {
-        if (Lists(await Query(conversation.Cwd, "agents", "--json"), conversation.Id)) throw new ServiceError(AlreadyOpen);
-        await Run(conversation.Cwd, ["--resume", conversation.Id, .. conversation.Options, "--bg", "--", text]);
+        var id = Number(conversation.Id);
+        if (Lists(await Query(conversation.Cwd, "agents", "--json"), id)) throw new ServiceError(AlreadyOpen);
+        await Run(conversation.Cwd, ["--resume", id, .. conversation.Options, "--bg", "--", text]);
     }
 
     /// <summary>這個對話在不在執行中的清單上。回答不是清單就是沒查到，不能當成沒有人開著它。</summary>
@@ -63,7 +67,7 @@ static class Claude
     /// <summary>放掉背景裡的對話。內容都留著，之後在哪裡都能接著說。</summary>
     public static async Task Release(string id)
     {
-        try { await Run(Store.Home, "stop", id.Length > 8 ? id[..8] : id); }
+        try { await Run(Store.Home, "stop", Number(id).Length > 8 ? id[..8] : id); }
         catch (ServiceError) { } // 已經自己結束了
     }
 
@@ -71,6 +75,6 @@ static class Claude
     public static async Task Reveal(Conversation conversation)
     {
         if (conversation.Desktop is { } id) Ui.Browse($"claude://claude.ai/epitaxy/{id}");
-        else await Run(conversation.Cwd, "--desktop", "--resume", conversation.Id);
+        else await Run(conversation.Cwd, "--desktop", "--resume", Number(conversation.Id));
     }
 }

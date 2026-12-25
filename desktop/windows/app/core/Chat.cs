@@ -156,11 +156,13 @@ sealed class Chat(Func<double> now)
     public void Shelve(IReadOnlySet<string> archived) =>
         Change(q => q.State == Delivery.Waiting && archived.Contains(q.Session) && Status(q.Session) is null, q => q with { State = Delivery.Unsure, Problem = "這個對話封存過，這句先停著沒有送" });
 
-    /// <summary>上次關掉 App 時還沒送到的。</summary>
+    /// <summary>上次關掉 App 時還沒送到的。一律停著等使用者決定，不自己送：送出去的會當成使用者親口說的，
+    /// 而檔案裡的內容別的程式也寫得進去，只有他現在按下去的才算數。</summary>
     public void Restore(IEnumerable<Queued> saved)
     {
         queue.Clear();
-        queue.AddRange(saved.Where(q => q.State != Delivery.Delivered).Select(q => q.State == Delivery.Sending ? q with { State = Delivery.Waiting } : q));
+        queue.AddRange(saved.Where(q => q.State != Delivery.Delivered)
+            .Select(q => q with { State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "App 重開過，這句還沒有送" : q.Problem }));
     }
 
     /// <summary>要存起來的：還沒確定送到的。跟著 claude 指令過去的，重開之後就認不出來了，存成不確定：自己再送一次會變成兩次。</summary>
@@ -326,7 +328,7 @@ sealed class Chat(Func<double> now)
         var questions = Questions(ask.Info);
         var kind = questions is not null ? "question" : ask.Info.Tool == "ExitPlanMode" ? "plan" : "permission";
         var detail = questions is null ? Detail(ask.Info) : "";
-        return new AskItem(ask.Id, kind, ask.Info.Tool, kind == "permission" ? Reveal(detail) : detail, questions ?? [], sessions.Find(s => s.Id == ask.Info.Session)?.Info.Title ?? "", Folder(ask.Info.Cwd), Reveal(Note(ask.Info) ?? ""));
+        return new AskItem(ask.Id, kind, ask.Info.Tool, Gaps(kind == "permission" ? Reveal(detail) : detail), questions ?? [], sessions.Find(s => s.Id == ask.Info.Session)?.Info.Title ?? "", Folder(ask.Info.Cwd), Gaps(Reveal(Note(ask.Info) ?? "")));
     })];
 
     private static readonly JsonSerializerOptions Camel = new() { PropertyNamingPolicy = JsonNamingPolicy.CamelCase };
@@ -387,6 +389,37 @@ sealed class Chat(Func<double> now)
                 ? $"〔U+{letter.Value:X4}〕" : letter.ToString());
         }
         return shown.ToString();
+    }
+
+    /// <summary>一大段空白寫成看得見的記號：窄窄的畫面上只剩一片空白，看不出後面還有內容。
+    /// 段落之間空一兩行、縮排和對齊用的空格很平常，不換。</summary>
+    private static string Gaps(string text)
+    {
+        const int lines = 3, spaces = 40;
+        static bool Blank(char letter) => char.IsWhiteSpace(letter) || letter == '\u2800'; // 點字的空白不算空白字元，看起來卻一樣
+        static string Within(string line)
+        {
+            var shown = new StringBuilder(line.Length);
+            for (var at = 0; at < line.Length;)
+            {
+                var begin = at;
+                while (at < line.Length && Blank(line[at])) at++;
+                shown.Append(at - begin >= spaces ? $"〔這裡有 {at - begin} 個空白〕" : line[begin..at]);
+                if (at < line.Length) shown.Append(line[at++]);
+            }
+            return shown.ToString();
+        }
+        var all = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+        var shown = new List<string>();
+        for (var at = 0; at < all.Length;)
+        {
+            var begin = at;
+            while (at < all.Length && all[at].All(Blank)) at++;
+            if (at - begin >= lines) shown.Add($"〔這裡空了 {at - begin} 行〕");
+            else shown.AddRange(all[begin..at].Select(Within));
+            if (at < all.Length) shown.Add(Within(all[at++]));
+        }
+        return string.Join("\n", shown);
     }
 
     /// <summary>指令旁邊的說明。它不會執行，所以跟指令分開放：接成一段的話，指令裡也能寫一段假的說明。整份列出來時已經在裡面，是 null。</summary>

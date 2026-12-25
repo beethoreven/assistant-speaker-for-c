@@ -46,6 +46,11 @@ pub struct Own {
     pub used: u64,
 }
 
+/// 看起來是不是對話的編號。編號會變成 `claude` 指令的參數，而它是從檔案讀來的：`-` 開頭的會被當成選項。
+pub fn proper(id: &str) -> bool {
+    id.len() <= 64 && id.starts_with(|letter: char| letter.is_ascii_alphanumeric()) && id.chars().all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter))
+}
+
 pub fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
 }
@@ -98,7 +103,7 @@ fn desktop(file: &Path) -> Option<Conversation> {
     let data = json(file)?;
     let text = |key: &str| data[key].as_str().unwrap_or_default().to_string();
     let id = text("cliSessionId");
-    if id.is_empty() || data["scheduledTaskId"].is_string() {
+    if !proper(&id) || data["scheduledTaskId"].is_string() {
         return None;
     }
     let cwd = PathBuf::from(text("cwd"));
@@ -175,7 +180,7 @@ pub struct Held(BTreeMap<String, Option<Instant>>);
 impl Held {
     /// 放回上次關掉 App 時的名單，閒置時間從現在重新算。已經結束的，下一次整理就會拿掉。
     pub fn restore(saved: Vec<String>, now: Instant) -> Self {
-        Self(saved.into_iter().map(|id| (id, Some(now))).collect())
+        Self(saved.into_iter().filter(|id| proper(id)).map(|id| (id, Some(now))).collect())
     }
 
     pub fn ids(&self) -> Vec<String> {
@@ -224,7 +229,8 @@ fn behind(id: &str, running: &[(String, bool)]) -> bool {
 }
 
 fn own(state: &Path) -> Vec<Own> {
-    fs::read_to_string(state.join(OWN)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default()
+    let all: Vec<Own> = fs::read_to_string(state.join(OWN)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
+    all.into_iter().filter(|own| proper(&own.id)).collect()
 }
 
 /// 記下從 App 開的對話，之後才找得回來；桌面版的清單裡沒有它們。
@@ -304,6 +310,23 @@ mod tests {
             remember(&state, entry(id, used)).unwrap();
         }
         assert_eq!(own(&state), [entry("a", 3), entry("b", 2)]);
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    /// windows/tests/StoreTests.cs 有同一組。
+    #[test]
+    fn what_would_be_read_as_an_option_is_not_a_conversation() {
+        for id in ["3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815", "one", "a_1"] {
+            assert!(proper(id), "{id}");
+        }
+        for id in ["", "-", "--model", "-p", "a b", "a\n", "a=b", "a/b", "一", &"a".repeat(65)] {
+            assert!(!proper(id), "{id}");
+        }
+        let (home, state) = setup("proper");
+        put(&home, "1", &json!({"cliSessionId": "--model", "title": "桌面版的"}));
+        fs::write(state.join(OWN), r#"[{"id": "--model", "title": "a", "folder": "/a", "used": 1}, {"id": "own", "title": "b", "folder": "/a", "used": 2}]"#).unwrap();
+        assert_eq!(read(&home, &state).0.into_iter().map(|c| c.id).collect::<Vec<_>>(), ["own"]);
+        assert_eq!(Held::restore(vec!["--model".into(), "own".into()], Instant::now()).ids(), ["own"]);
         fs::remove_dir_all(home).unwrap();
     }
 

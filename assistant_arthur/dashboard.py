@@ -12,6 +12,9 @@
   我們不回應預檢，所以送不出來。
 - /api/ 底下的一律要帶權杖（見 token）：同一台電腦的別的帳號也連得到這個埠。反過來，占著這個埠的也可能是別的帳號，
   所以 App 和指令送出任何東西之前，先用 /hello 確認對方是自己的服務。
+- 權杖每次啟動都換。別的帳號占得到這個埠的時候，這個服務一定已經停了；他那時候拿到的，等服務再啟動就沒有用。
+- 網頁版另外用一個隨機的埠，也是每次啟動都換（見 web_page）。瀏覽器照「網址加埠」分辨網站，埠固定的話，
+  別的帳號占到它的時候留在瀏覽器裡的東西，之後還會在。固定的埠上只有一頁說明，沒有任何內容。
 """
 
 from __future__ import annotations
@@ -559,6 +562,8 @@ def act(path: str, body: dict) -> tuple[int, dict]:
             return 400, {"error": "要選一個已經存在的資料夾。"}
         state.write_atomic(state.codebase_file(), f"{folder}\n")
         return 200, {"ok": True}
+    if path == "/api/web":
+        return 200, {"url": web_page()}
     if path == "/api/backup":
         ok, message = start_backup(str(body.get("what", "")), list(body.get("names") or []))
         return (200 if ok else 409), {"ok": ok, "message": message}
@@ -656,29 +661,35 @@ def act(path: str, body: dict) -> tuple[int, dict]:
 # ---- 認得自己人 ----
 
 TOKEN_FILE = "service_token"
+_token = {"value": "", "written": (0, 0, 0)}
+_token_lock = threading.Lock()
 # 現在的 App 會自己重新讀權杖；一直看到這句的是不會帶權杖的舊版，重開也沒用
 NO_TOKEN = f"背景服務認不出這是誰送的。網頁版：在 Claude Code 輸入 /arthur dashboard web 重新打開。App：一直看到這句的話，到 https://github.com/{updates.REPO}/releases/latest 下載最新版。"
 
 
 def token() -> str:
-    """每個要求都要帶著的權杖，只有本人讀得到。沒有才產生：每次啟動都換的話，開著的網頁和 App 會突然失效。"""
+    """這個服務的權杖，只有服務自己叫；別的程式用 saved_token()。第一次有人來問才產生，寫進只有本人讀得到的檔案，每次啟動都不同（見檔案開頭）。
+    檔案不見了、被換掉就寫回去：App 讀不到，會以為這是別人的服務。寫不進去就這一次不回答，下一次再試：剛登入時防毒可能正占著它。"""
     path = state.state_dir() / TOKEN_FILE
-    saved = lambda: _read(path).strip()
-    if known := _if_changed("token", (path, _stamp(path)), saved):
-        return known
-    with state.FileLock("service_token.lock"):  # 好幾個程式同時第一次用，只能產生一個
-        if not (made := saved()):
-            made = secrets.token_urlsafe(32)
-            state.write_atomic(path, made)  # 暫存檔一建立就是 0600，換過去也是
-        return made
+    with _token_lock:
+        if not _token["value"] or _token["written"] != _stamp(path):
+            value = _token["value"] or secrets.token_urlsafe(32)
+            state.write_atomic(path, value)  # 暫存檔一建立就是 0600，換過去也是
+            _token.update(value=value, written=_stamp(path))
+        return _token["value"]
 
 
-def proof(challenge: str) -> str:
+def saved_token() -> str:
+    """服務寫下的權杖，給指令和 hook 用。還沒有就是空的。"""
+    return _read(state.state_dir() / TOKEN_FILE).strip()
+
+
+def proof(challenge: str, key: str) -> str:
     """拿對方送來的亂數和權杖算出結果，不用送出權杖就能證明是自己人。App 的 Service.cs、Service.swift 用同一個算法。"""
-    return hmac.new(token().encode(), challenge.encode(), hashlib.sha256).hexdigest()
+    return hmac.new(key.encode(), challenge.encode(), hashlib.sha256).hexdigest()
 
 
-def stranger(port: int = PORT) -> str:
+def stranger(port: int) -> str:
     """送出權杖或任何內容之前，先確認占著這個埠的是自己的服務。是就回傳空的，不是就回傳給人看的原因。"""
     challenge = secrets.token_hex(32)
     request = urllib.request.Request(f"http://127.0.0.1:{port}/hello", headers={"X-Arthur-Challenge": challenge})
@@ -691,16 +702,64 @@ def stranger(port: int = PORT) -> str:
         return f"背景服務沒有回應。（{error}）"
     except (ValueError, KeyError, TypeError):
         answer = ""
-    if hmac.compare_digest(str(answer).encode(), proof(challenge).encode()):
+    key = saved_token()  # 自己的服務回答之前就會寫好，所以現在才讀；沒有的話，在回答的一定是別人
+    if key and hmac.compare_digest(str(answer).encode(), proof(challenge, key).encode()):
         return ""
     return f"{port} 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。"
 
 
+def ask(path: str, body: dict, port: int) -> dict:
+    """指令請背景服務做一件事，回傳它的回答。不是自己的服務、沒有回應、沒做成都拋 RuntimeError，內容是給人看的。"""
+    if problem := stranger(port):
+        raise RuntimeError(problem)
+    request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "X-Arthur": "1", "X-Arthur-Token": saved_token()})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30) as reply:
+            return json.loads(reply.read())
+    except urllib.error.HTTPError as error:
+        raise RuntimeError(f"背景服務沒有做這件事（回應 {error.code}）。如果剛更新過，請重新啟動它。") from error
+    except (OSError, HTTPException, ValueError) as error:
+        raise RuntimeError(f"背景服務沒有回應。（{error}）") from error
+
+
 # ---- HTTP ----
+
+LONGEST = 100_000  # 送來的內容最多幾個位元組
+
+
+class Server(ThreadingHTTPServer):
+    """每條連線要用掉一個執行緒，而同一台電腦的別的帳號也連得進來：同時最多接 MOST 條，多的直接關掉。"""
+
+    MOST = 64
+
+    def __init__(self, *arguments):
+        self._room = threading.BoundedSemaphore(self.MOST)
+        super().__init__(*arguments)
+
+    def process_request(self, request, client_address):
+        if not self._room.acquire(blocking=False):
+            return self.shutdown_request(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:  # 執行緒開不起來
+            self._room.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._room.release()
 
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "assistant-arthur"
+    timeout = 15  # 秒。送到一半就停住的連線不能一直占著
+    files = {"/": ("closed.html", "text/html; charset=utf-8"),  # 不用權杖就拿得到的，裡面不能有任何內容
+             "/style.css": ("style.css", "text/css; charset=utf-8"),
+             "/favicon.png": ("favicon.png", "image/png"),
+             "/favicon.ico": ("favicon.png", "image/png")}
 
     def log_message(self, *args) -> None:  # 不要每個請求都印出來
         pass
@@ -762,7 +821,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
         try:
             if path == "/hello":  # 對方還沒確認這裡是自己的服務，不會先帶權杖來
-                return self._json(200, {"proof": proof(self.headers.get("X-Arthur-Challenge") or "")})
+                return self._json(200, {"proof": proof(self.headers.get("X-Arthur-Challenge") or "", token())})
             if path.startswith("/api/") and not self._has_token():
                 return self._json(HTTPStatus.FORBIDDEN, {"error": NO_TOKEN})
             self._get(path)
@@ -799,21 +858,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, voice_choices())
         if path == "/api/state":
             return self._json(200, full_state())
-        files = {"/": ("index.html", "text/html; charset=utf-8"),
-                 "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-                 "/style.css": ("style.css", "text/css; charset=utf-8"),
-                 "/favicon.png": ("favicon.png", "image/png"),
-                 "/favicon.ico": ("favicon.png", "image/png")}
-        if path in files:
-            name, ctype = files[path]
+        if path in self.files:
+            name, ctype = self.files[path]
             return self._send(200, (STATIC / name).read_bytes(), ctype)
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
-        try:  # 要擋的也先收完再回答：沒收完就關掉連線，對方常常只看到斷線
-            sent = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100_000))
-        except ValueError:
+        length = self.headers.get("Content-Length") or "0"
+        if not re.fullmatch(r"[0-9]{1,9}", length) or int(length) > LONGEST:  # 還不知道是誰送的：負數會變成一直收，收到斷線為止
+            self.close_connection = True
             return self._json(400, {"error": "bad request"})
+        sent = self.rfile.read(int(length))  # 要擋的也先收完再回答：沒收完就關掉連線，對方常常只看到斷線
         if not self._host_ok() or self.headers.get("X-Arthur") != "1" or "json" not in (self.headers.get("Content-Type") or ""):
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
         if not self._has_token():
@@ -853,16 +908,39 @@ class Handler(BaseHTTPRequestHandler):
         self._json(status, data)
 
 
+# ---- 網頁版 ----
+
+
+class Page(Handler):
+    """網頁版的埠：內容跟 App 看到的一樣，只多了網頁本身。"""
+
+    files = {**Handler.files, "/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8")}
+
+
+_page = {"port": 0}
+_page_lock = threading.Lock()
+
+
+def web_page() -> str:
+    """網頁版的網址，權杖放在 # 後面。第一次有人要打開才開始聽，埠由系統給，跟著這個服務一起結束；為什麼不能固定，見檔案開頭。"""
+    with _page_lock:
+        if not _page["port"]:
+            server = Server(("127.0.0.1", 0), Page)
+            threading.Thread(target=server.serve_forever, daemon=True, name="web-page").start()
+            _page["port"] = server.server_address[1]
+    return f"http://127.0.0.1:{_page['port']}/#token={token()}"
+
+
 PORT_RETRY_SECONDS = 30
 
 
-def _listen(port: int) -> ThreadingHTTPServer:
+def _listen(port: int) -> Server:
     """埠被占用（例如另一個帳號的服務）就記一次原因，等它空出來。不能直接結束：
     Mac 的 launchd 會一直重開，把同樣的錯誤一直寫進紀錄檔；Windows 要到下次登入才會再啟動。"""
     noted = False
     while True:
         try:
-            return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+            return Server(("127.0.0.1", port), Handler)
         except OSError as error:
             if not noted:
                 state.log_error(f"dashboard：{port} 這個埠不能用，可能被別的程式占用，空出來就會接著啟動", error)
@@ -891,15 +969,17 @@ def windows_args(port: int = PORT) -> list[str]:
     return ["-m", "assistant_arthur.dashboard", "--port", str(port)]
 
 
-def open_browser(port: int = PORT) -> str:
+def open_browser(port: int) -> str:
     """用瀏覽器打開網頁版，回傳沒有打開的原因。權杖放在網址的 # 後面，不會送到伺服器；
     也不能直接叫系統打開那個網址，別的帳號看得到程式的參數。所以寫成一個只有本人讀得到的檔案，由它轉過去。"""
-    if problem := stranger(port):
-        return problem
+    try:
+        url = ask("/api/web", {}, port)["url"]
+    except RuntimeError as problem:
+        return str(problem)
     page = state.state_dir() / "open_dashboard.html"
     state.write_atomic(page, f'''<!DOCTYPE html>
 <html lang="zh-Hant-TW"><meta charset="utf-8"><title>助教阿蛇 儀表板</title>
-<meta http-equiv="refresh" content="0;url=http://127.0.0.1:{port}/#token={token()}">
+<meta http-equiv="refresh" content="0;url={url}">
 ''')
     if state.IS_WINDOWS:
         os.startfile(page)

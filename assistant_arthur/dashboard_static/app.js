@@ -57,7 +57,8 @@ function toast(message) {
 
 let locked = false;  // 背景服務不認得這個網頁：還沒有權杖，或權杖不對
 
-// 用 /arthur dashboard web 打開時，權杖放在網址的 # 後面（不會送到伺服器）。記住之後就從網址列拿掉
+// 用 /arthur dashboard web 打開時，權杖放在網址的 # 後面（不會送到伺服器）。記住之後就從網址列拿掉。
+// 權杖和這個網址都跟著背景服務，它重新啟動之後就換了，記著的沒有別的用處
 function takeToken() {
   const given = new URLSearchParams(location.hash.slice(1)).get("token");
   if (!given) return;
@@ -99,11 +100,13 @@ async function act(path, body, okMessage) {
   }
 }
 
-// ---- 風格切換 ----
+// ---- 風格切換：存在 cookie。網址的埠每次不同，localStorage 跟著埠走，下次打開就不見了；cookie 不看埠 ----
+
+const savedStyle = () => document.cookie.match(/(?:^|; )arthur-style=(\w+)/)?.[1];
 
 function applyStyle(name) {
   document.documentElement.dataset.style = STYLES[name] ? name : "fresh";
-  localStorage.setItem("arthur-style", document.documentElement.dataset.style);
+  document.cookie = `arthur-style=${document.documentElement.dataset.style}; max-age=31536000; path=/; SameSite=Strict`;
   const select = document.querySelector(".style-picker select");
   if (select) select.value = document.documentElement.dataset.style;
 }
@@ -377,7 +380,7 @@ async function refresh() {
     render(state);
   } catch (error) {
     $("verdict").className = "verdict bad";
-    $("verdict").textContent = locked ? "還看不到內容。" : "連不到助教阿蛇的伺服器，稍後會自動重試。";
+    $("verdict").textContent = locked ? "還看不到內容。" : "連不到助教阿蛇的背景服務。它重新啟動過的話，要用 /arthur dashboard web 再打開一次。";
     drawn.delete("top");
   } finally {
     busy = false;
@@ -429,7 +432,7 @@ $("project-form").addEventListener("submit", (e) => {
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 $("top-side").append(stylePicker());  // 只建一次，不跟著輪詢重畫
-applyStyle(new URLSearchParams(location.search).get("style") || localStorage.getItem("arthur-style") || "fresh");
+applyStyle(new URLSearchParams(location.search).get("style") || savedStyle() || "fresh");
 
 // ---- 頁籤（網址的 #skills 可以直接存成書籤） ----
 

@@ -18,6 +18,20 @@ pub fn state_dir() -> PathBuf {
     .join("assistant-arthur")
 }
 
+/// 準備好狀態資料夾：只有自己進得去，裡面有使用者說過的話。已經在的也改，以前的版本照系統的預設。
+/// 背景服務也會建立同一個資料夾，規則一樣（assistant_arthur/state.py 的 private_folder）。
+pub fn prepare(state: &Path) -> io::Result<()> {
+    fs::create_dir_all(state)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if fs::metadata(state)?.permissions().mode() & 0o777 != 0o700 {
+            let _ = fs::set_permissions(state, fs::Permissions::from_mode(0o700)); // 放在不支援權限的磁碟上，照樣要能用
+        }
+    }
+    Ok(())
+}
+
 /// 一個角色：`avatars/<代號>/` 裡有 `character.p2lrt`，個性寫在 `profile.json`（可省略）。
 #[derive(Debug, Clone)]
 pub struct Avatar {
@@ -77,7 +91,7 @@ const QUEUE: &str = "desktop-queue.json";
 const HELD: &str = "desktop-held.json";
 const LOADING: &str = "desktop-loading.json";
 
-/// 還沒確定送到的話，App 重開之後接著送。
+/// 還沒確定送到的話。App 重開之後列出來，由使用者決定要不要送。
 pub fn save_queue<T: Serialize>(state: &Path, queue: &[T]) -> io::Result<()> {
     save_list(state, QUEUE, queue)
 }
@@ -105,7 +119,7 @@ pub fn load_loading(state: &Path) -> Option<String> {
 }
 
 fn save_list<T: Serialize>(state: &Path, name: &str, list: &[T]) -> io::Result<()> {
-    fs::create_dir_all(state)?;
+    prepare(state)?;
     let temporary = state.join(format!("{name}.tmp"));
     fs::write(&temporary, serde_json::to_vec_pretty(list)?)?;
     fs::rename(temporary, state.join(name))
@@ -188,7 +202,7 @@ impl Settings {
 
     /// 先寫暫存檔再換名，寫到一半被中斷也不會留下壞掉的設定。
     pub fn save(&self, state: &Path) -> io::Result<()> {
-        fs::create_dir_all(state)?;
+        prepare(state)?;
         let temporary = state.join("desktop.json.tmp");
         fs::write(&temporary, serde_json::to_vec_pretty(self)?)?;
         fs::rename(temporary, Self::path(state))

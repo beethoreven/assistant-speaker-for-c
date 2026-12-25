@@ -37,7 +37,7 @@ public class BackupTests
         Assert.IsTrue(Read("false", "true").Nothing);
         Assert.IsFalse(Read("false", "false").Nothing); // 跟備份一樣：做到一半的角色、紀錄還是會補上
         Assert.IsFalse(Read("true", "true").Nothing);
-        var one = Read("false", "true", """{"key": "skills/a", "name": "a", "group": "skill", "newer": false, "files": ["a/SKILL.md"], "place": "~/.claude/skills/a", "runs": []}""");
+        var one = Read("false", "true", """{"key": "skills/a", "name": "a", "group": "skill", "newer": false, "files": ["a/SKILL.md"], "place": "~/.claude/skills/a", "runs": [], "diff": []}""");
         Assert.IsFalse(one.Nothing);
         Assert.AreEqual("skills/a", one.New[0].Key);
     }
@@ -45,12 +45,12 @@ public class BackupTests
     [STATestMethod]
     public void Where_everything_goes_and_what_will_run_is_on_the_screen()
     {
-        Restorable.Item Item(string name, string group, params string[] runs) => new(name, name, group, false, [name], $"~/.claude/{name}", runs);
+        Restorable.Item Item(string name, string group, params string[] runs) => new(name, name, group, false, [name], $"~/.claude/{name}", runs, group == "設定" ? ["-舊的", "+新的"] : []);
         var found = new Restorable([Item("mine", "skill"), Item("demo", "記憶")], [Item("settings.json", "設定", "python3 guard.py", "echo [1](2)")], "~/state", ["小青"], true, false);
-        var words = Words(RestoreList.Build(found, () => true, _ => { }, [], _ => { })).ToArray();
-        CollectionAssert.IsSubsetOf(new[] { "~/.claude/settings.json", "還原後 Claude Code 會自動執行這些指令：", "python3 guard.py", "echo [1](2)", "~/state", "mine：~/.claude/mine", "demo：~/.claude/demo" }, words);
-        Assert.IsFalse(Words(RestoreList.Build(found with { Changed = [] }, () => true, _ => { }, [], _ => { })).Any(word => word.Contains("自動執行"))); // 沒有就不用提
-
+        var view = RestoreList.Build(found, () => true, _ => { }, [], _ => { });
+        Parts(view).OfType<System.Windows.Controls.Expander>().Single().IsExpanded = true; // 會改到哪幾行，打開才看得到
+        CollectionAssert.IsSubsetOf(new[] { "~/.claude/settings.json", "看會改到哪幾行", "-舊的\n+新的", "還原後會自動執行、改變連線或放行權限的：", "python3 guard.py", "echo [1](2)", "~/state", "mine：~/.claude/mine", "demo：~/.claude/demo" }, Words(view).ToArray());
+        Assert.IsFalse(Words(RestoreList.Build(found with { Changed = [] }, () => true, _ => { }, [], _ => { })).Any(word => word.Contains("自動執行") || word.Contains("哪幾行"))); // 沒有就不用提
     }
 
     [STATestMethod]

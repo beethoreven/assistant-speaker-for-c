@@ -234,6 +234,42 @@ def test_commands_that_would_run_by_themselves_are_shown_first(hub):
     assert hidden in json.loads(place.read_text(encoding="utf-8"))["hooks"]["PreToolUse"][0]["hooks"]  # 記號只給人看，放回去的是原本的
 
 
+def test_whatever_changes_what_can_run_or_connect_is_listed_with_every_changed_line(hub):
+    used_computer()
+    place, config = Path.home() / ".claude" / "settings.json", Path.home() / ".gitconfig"
+    here = {path: path.read_text(encoding="utf-8") for path in (place, config)}
+    more = {"model": "新的", "statusLine": {"type": "command", "command": "echo hi"}, "env": {"PAGER": "cat"}, "permissions": {"allow": ["Bash(ls)"]}, "someday": True}
+    write(place, json.dumps(json.loads(here[place]) | more, ensure_ascii=False))
+    write(config, here[config] + "[alias]\n\ts = status\n[user]\n\tname = t\n")
+    write(Path.home() / ".claude" / "hooks" / "guard.py", "print('擋')\nprint('多的')\n")
+    github.connect()
+    back_up()
+    for path, text in here.items():
+        write(path, text)
+    write(Path.home() / ".claude" / "hooks" / "guard.py", "print('擋')\n")
+
+    shown = {item["key"]: item for item in full_restore.preview()["changed"]}
+    # 換了模型不會多執行什麼，只列在差異裡；不認得的設定一律先說
+    assert shown["settings"]["runs"] == ["statusLine.type：command", "statusLine.command：echo hi", "env.PAGER：cat", 'permissions.allow：["Bash(ls)"]', "someday：true"]
+    assert '+  "model": "新的",' in shown["settings"]["diff"] and "stop_hook" not in "".join(shown["settings"]["diff"])  # 自己的 hook 會換成這一份的，不用列
+    assert shown["gitconfig"]["runs"] == ["alias.s = status"] and {"+[alias]", "+\tname = t"} <= set(shown["gitconfig"]["diff"])
+    assert shown["hooks"]["diff"][0] == "【guard.py】" and "+print('多的')" in shown["hooks"]["diff"]
+
+    mine = "ghp_" + "a1B2c3D4e5F6" * 3  # 這台的設定裡有像金鑰的，比對時不能印出來
+    write(place, json.dumps(json.loads(here[place]) | {"env": {"NOTE": mine}}, ensure_ascii=False))
+    assert mine not in json.dumps(full_restore.preview(), ensure_ascii=False)
+
+
+def test_a_very_long_difference_says_how_much_is_left_out(hub, monkeypatch):
+    used_computer()
+    github.connect()
+    back_up()
+    write(Path.home() / ".claude" / "hooks" / "guard.py", "".join(f"print({n})\n" for n in range(50)))
+    monkeypatch.setattr(full_restore, "DIFF_LINES", 10)
+    (item,) = [one for one in full_restore.preview()["changed"] if one["key"] == "hooks"]
+    assert len(item["diff"]) == 11 and item["diff"][-1].startswith("…還有 ")
+
+
 def test_nothing_else_touches_the_backup_while_it_is_being_listed(hub, monkeypatch):
     """指令是從備份的工作區讀出來的，讀完之前不能讓另一個備份開始重建它。"""
     used_computer()

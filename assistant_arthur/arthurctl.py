@@ -80,7 +80,7 @@ def main(argv: list[str]) -> int:
         if problem := dashboard.open_browser(dashboard.PORT):
             print(problem)
             return 1
-        print(f"已在瀏覽器打開儀表板。這個瀏覽器記住之後，也可以直接打開 http://127.0.0.1:{dashboard.PORT}/ 。")
+        print("已在瀏覽器打開儀表板。重新開機或更新之後，網址會換，要再用這個指令打開一次。")
     else:
         print(__doc__)
         return 1

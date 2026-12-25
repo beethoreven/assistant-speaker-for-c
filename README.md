@@ -96,7 +96,7 @@ Claude 的回覆常夾著程式碼、表格和過程說明，整則念出來很�
 
 ### 儀表板只在這台電腦上、而且外面的網站動不了它
 
-儀表板是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，讀寫的是跟 `/arthur`、`/speak` 同一份狀態檔，所以畫面上看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；會改東西的請求一定要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。所以網頁版要由 `/arthur dashboard web` 打開一次，瀏覽器才會記住權杖。同一時間只有一個帳號的儀表板能用，另一個帳號的 App 會說明埠被占用了。版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
+儀表板是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，讀寫的是跟 `/arthur`、`/speak` 同一份狀態檔，所以畫面上看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；會改東西的請求一定要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。權杖每次啟動都會換，網頁版也另外用一個每次啟動都不同的埠，所以網頁版要由 `/arthur dashboard web` 打開，重新開機或更新之後要再打開一次；直接輸入 `127.0.0.1:47321` 只會看到一頁說明。同一時間只有一個帳號的儀表板能用，另一個帳號的 App 會說明埠被占用了。版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
 
 ### token 用量怎麼換算成「占上限幾 %」
 
@@ -218,7 +218,7 @@ Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有�
 2. 從「應用程式」打開「助教阿蛇」。安裝檔沒有經過 Apple 公證，如果是下載來的，系統會擋下：到「系統設定」→「隱私權與安全性」按「仍要打開」。
 3. 在設定視窗按「開始設定」。這台沒有 Claude Code、或還沒登入的話，App 會先鎖住並說明怎麼弄，弄好按「再檢查一次」。只有 Claude 的聊天、沒有 Claude Code 是不能用的。
 4. 選備份放在哪裡：按「用 GitHub 登入」，在瀏覽器輸入畫面上的代碼。這個登入可以讀寫你帳號裡所有的 repo，助教阿蛇只用來放備份。第一次用會在你的帳號建立私人的 `assistant-arthur-backup`，全部的備份都放在裡面；以前備份過就沿用原本的。不想備份可以跳過，之後到控制台「設定」頁的「備份位置」再選。
-5. 以前備份過的話，按「從備份拿回來」：先列出會補上和會改到什麼，確認後一次拿回人物、設定、紀錄、自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。這台已經有、內容不同的，勾起來才會換掉。微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填；看起來有金鑰的檔案也沒有備份。
+5. 以前備份過的話，按「從備份拿回來」：先列出會補上和會改到什麼，還原後會自動執行、改變連線或放行權限的設定會另外標出來，也可以展開看會改到哪幾行，確認後一次拿回人物、設定、紀錄、自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。這台已經有、內容不同的，勾起來才會換掉。微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填；看起來有金鑰的檔案也沒有備份。
 6. 第一次裝的話，選還要打開哪些功能，再到「建模」頁做自己的人物。
 
 更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除助教阿蛇…」。你填的金鑰會留著，不要的話刪掉 `~/.config/assistant-arthur`。
@@ -494,7 +494,7 @@ All hook-based features are switched from one file. New features always start of
 
 ### The Dashboard Stays on This Machine, and Other Websites Cannot Drive It
 
-The dashboard is a small server that listens only on the local machine (127.0.0.1), starts at login, and reads and writes the same state files as `/arthur` and `/speak`, so the page and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; every request that changes something must carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. That is why the web page has to be opened once with `/arthur dashboard web`, after which the browser remembers the token. Only one account's dashboard can run at a time; the app in the other account says that the port is taken. The layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
+The dashboard is a small server that listens only on the local machine (127.0.0.1), starts at login, and reads and writes the same state files as `/arthur` and `/speak`, so the page and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; every request that changes something must carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. The token is new every time the service starts, and the web page is served on a separate port that also changes each time, so the web page has to be opened with `/arthur dashboard web`, and again after a restart or an update; typing `127.0.0.1:47321` only shows a page explaining this. Only one account's dashboard can run at a time; the app in the other account says that the port is taken. The layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
 
 ### How Token Usage Becomes "Percent of the Limit"
 
@@ -616,7 +616,7 @@ On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first. 
 2. Open 「助教阿蛇」 from Applications. The image is not notarized by Apple, so a downloaded copy is blocked at first: choose Open Anyway in System Settings → Privacy & Security.
 3. Click 「開始設定」 in the setup window. If Claude Code is missing or not signed in, the app stays locked and explains what to do; click 「再檢查一次」 afterwards. Claude chat alone, without Claude Code, is not enough.
 4. Choose where backups go: click 「用 GitHub 登入」 and enter the code shown on screen in your browser. This sign-in can read and write every repo in your account; 助教阿蛇 only uses it to store backups. The first time, a private `assistant-arthur-backup` repo is created in your account and holds every backup; an existing backup is reused. You can skip this and choose later under 「備份位置」 on the settings page.
-5. If you have a backup, click 「從備份拿回來」. It first lists what will be added or changed, then brings back characters, settings, records, your own skills, the global CLAUDE.md and Claude's memory. Files that already exist with different content are only replaced if you tick them. The Microsoft speech, Claude API and Hugging Face keys are not backed up, so enter them again if this computer does not have them; files that look like they hold a key are not backed up either.
+5. If you have a backup, click 「從備份拿回來」. It first lists what will be added or changed, points out settings that will run by themselves, change where things connect or allow more, and can show every changed line; then it brings back characters, settings, records, your own skills, the global CLAUDE.md and Claude's memory. Files that already exist with different content are only replaced if you tick them. The Microsoft speech, Claude API and Hugging Face keys are not backed up, so enter them again if this computer does not have them; files that look like they hold a key are not backed up either.
 6. On a first install, choose which other features to turn on, then make your own character on the 「建模」 page.
 
 To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除助教阿蛇…」 at the bottom of the settings page. The keys you entered stay; delete `~/.config/assistant-arthur` if you do not want them.

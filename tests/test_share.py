@@ -11,6 +11,7 @@ from compression import zstd
 from http.server import ThreadingHTTPServer
 
 import pytest
+from PIL import Image
 
 from assistant_arthur import avatar, dashboard, sections, state, voices
 from assistant_arthur.modeling import characters, share
@@ -26,7 +27,15 @@ def model(*chunks, version=2):
 
 
 MODEL = model((0, bytes(range(256)) * 8, 2048))
-JPEG = b"\xff\xd8\xff\xe0face"
+
+
+def face(wide, tall, **more):
+    buffer = io.BytesIO()
+    Image.new("RGB", (wide, tall), (200, 40, 40)).save(buffer, "JPEG", **more)
+    return buffer.getvalue()
+
+
+JPEG = face(600, 600)
 PROFILE = {"name": "赤鬼", "front_only": True, "description": "很冷淡", "style": {"smile": 0.2, "energy": 0.6, "eyes": 0.9, "mouth": -0.3},
            "replace": {"大笑": "微笑"}, "limits": {"ParamMouthForm": [-1.0, -0.2]}, "expressions": {"認可": {"ParamBrowLY": 0.3}}}
 
@@ -74,7 +83,7 @@ def test_the_other_side_gets_the_same_character(red, tmp_path, monkeypatch):
     done = share.bring_in(saved(tmp_path, content))
     folder = characters.folder(done["id"])
     assert done["name"] == "赤鬼" and done["note"] == ""
-    assert (folder / "character.p2lrt").read_bytes() == MODEL and (folder / "portrait.jpg").read_bytes() == JPEG
+    assert (folder / "character.p2lrt").read_bytes() == MODEL and Image.open(folder / "portrait.jpg").size == (600, 600)
     assert json.loads((folder / "profile.json").read_text(encoding="utf-8")) == PROFILE
     assert characters.listing()[0]["voice"] == voices.find("雲哲").id
     assert share.export(done["id"]) and len(list((state.state_dir() / "avatars").iterdir())) == 1
@@ -109,7 +118,7 @@ def test_a_voice_that_is_not_on_the_menu_is_used_once_added(red, tmp_path):
 
 @pytest.mark.parametrize("content", [
     b"not a zip", pack(character__p2lrt=None), pack(character__p2lrt=b"MZ evil"), pack(character__p2lrt=model((1, b"x", 1))[:60]), pack(profile__json="[]"), pack(profile__json="{"),
-    pack(manifest__json=None), pack(manifest__json='{"kind": "other", "format": 1}'), pack(portrait__jpg=b"<svg>"),
+    pack(manifest__json=None), pack(manifest__json='{"kind": "other", "format": 1}'), pack(portrait__jpg=b"<svg>"), pack(portrait__jpg=JPEG[:40]),
 ])
 def test_a_file_that_is_not_ours_changes_nothing(content, tmp_path):
     with pytest.raises(ValueError, match="沒有匯入"):
@@ -123,6 +132,14 @@ def test_newer_files_and_oversized_files_are_refused(tmp_path, monkeypatch):
     monkeypatch.setitem(share.LIMITS, "character.p2lrt", 100)
     with pytest.raises(ValueError, match="太大"):
         share.bring_in(saved(tmp_path, pack()))
+
+
+def test_a_portrait_is_kept_small_whatever_its_size(tmp_path):
+    """一萬多見方、整片同一個顏色的 JPEG 檔案很小，畫出來卻要好幾百 MB。"""
+    with pytest.raises(ValueError, match="太大"):
+        share.bring_in(saved(tmp_path, pack(portrait__jpg=face(share.FACE_SIDE + 1, 10))))
+    done = share.bring_in(saved(tmp_path, pack(portrait__jpg=face(1500, 900, progressive=True))))
+    assert Image.open(characters.folder(done["id"]) / "portrait.jpg").size == (600, 360)
 
 
 def test_only_known_files_and_sane_values_come_in(tmp_path):

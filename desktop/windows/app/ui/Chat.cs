@@ -253,7 +253,9 @@ static class ChatView
                     Delivery.Unsure => (Sign.Question, "Warn", "不確定有沒有送到"),
                     _ => (Sign.Clock, "Muted", "排隊中"),
                 };
-                var line = Kit.Row(7, Kit.Glyph(icon, 12, color).Wide(14), Kit.Caption(item.Text.ReplaceLineEndings(" ")).One().Fill(), Kit.Caption(label).Ink(color),
+                // 要使用者決定再不再送的，看得到內容才能決定
+                var words = item.State == Delivery.Unsure ? Kit.Caption(item.Text).Lines(6) : Kit.Caption(item.Text.ReplaceLineEndings(" ")).One();
+                var line = Kit.Row(7, Kit.Glyph(icon, 12, color).Wide(14), words.Fill(), Kit.Caption(label).Ink(color),
                     item.State == Delivery.Waiting ? Kit.Mark(Sign.Close, "不送了", () => App.Cancel(item.Id), 9) : null).Tip(item.Text);
                 return item.State != Delivery.Unsure ? (UIElement)line : Kit.Column(3, line,
                     Kit.Row(10, Kit.Caption(item.Problem).Ink("Warn").Fill(), Small("再送一次", () => App.Again(item.Id)), Small("不送了", () => App.Cancel(item.Id))));

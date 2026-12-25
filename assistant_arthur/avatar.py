@@ -12,7 +12,6 @@ import os
 import socket
 import subprocess
 import time
-import urllib.request
 from pathlib import Path
 
 from assistant_arthur import state
@@ -258,14 +257,10 @@ def _ask_service_to_open() -> bool:
     所以請背景服務打開，服務沒在執行就是 False。"""
     from assistant_arthur import dashboard
 
-    if dashboard.stranger(dashboard.PORT):
-        return False
-    request = urllib.request.Request(f"http://127.0.0.1:{dashboard.PORT}/api/feature", data=json.dumps({"key": "avatar", "on": True}).encode(),
-                                     headers={"Content-Type": "application/json", "X-Arthur": "1", "X-Arthur-Token": dashboard.token()})
     try:
-        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=30):
-            return True
-    except OSError:
+        dashboard.ask("/api/feature", {"key": "avatar", "on": True}, dashboard.PORT)
+        return True
+    except RuntimeError:
         return False
 
 

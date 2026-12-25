@@ -9,6 +9,10 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+SIDE = 8192  # 畫布和每個圖層最長的邊
+PIXELS = 2 ** 29  # 所有圖層加起來。每一層都要一張跟畫布一樣大的圖；切圖網站給的是 768 見方、十幾層
+TOO_BIG = "這個 PSD 太大了，請用切圖網站原本給的檔案。"
+
 
 def read(path: Path) -> list[tuple[str, Image.Image]]:
     """由下往上的（名稱, 跟畫布一樣大的 RGBA 圖）。"""
@@ -21,6 +25,8 @@ def read(path: Path) -> list[tuple[str, Image.Image]]:
         at += 4 + struct.unpack(">I", data[at:at + 4])[0]
     at += 8
     count = abs(struct.unpack(">h", data[at:at + 2])[0])
+    if max(width, height) > SIDE or width * height * count > PIXELS:
+        raise ValueError(TOO_BIG)
     at += 2
     records = []
     for _ in range(count):
@@ -39,6 +45,8 @@ def read(path: Path) -> list[tuple[str, Image.Image]]:
     layers = []
     for name, top, left, bottom, right, sizes in records:
         w, h = right - left, bottom - top
+        if max(w, h) > SIDE:
+            raise ValueError(TOO_BIG)
         planes = {}
         for channel, size in sizes:
             if w > 0 and h > 0:
@@ -66,7 +74,7 @@ def _plane(data: bytes, w: int, h: int) -> np.ndarray:
             at += length
         raw = b"".join(rows)
     elif kind in (2, 3):
-        raw = zlib.decompress(data[2:])
+        raw = zlib.decompressobj().decompress(data[2:], w * h + 1)  # 寫的大小和實際解開的可能差很多，最多只多解一個位元組
         if kind == 3:  # 每列存的是跟左邊的差
             return np.cumsum(np.frombuffer(raw, np.uint8).reshape(h, w), axis=1, dtype=np.uint8)
     else:

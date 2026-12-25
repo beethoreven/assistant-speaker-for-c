@@ -71,6 +71,8 @@ private struct AskView: View {
     @State private var message = ""
     /// 剛跳出來的瞬間不能按：免得使用者正要點別的地方，剛好按到「允許」。
     @State private var ready = false
+    /// 內容看到最底了。沒看完就不能允許：還沒看到的也會一起執行。
+    @State private var seen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -95,26 +97,18 @@ private struct AskView: View {
                     Button("送出") { answer(true) }.buttonStyle(.borderedProminent).disabled(!ready || !complete)
                 }
             } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text(ask.detail).font(ask.kind == "plan" ? .callout : .system(.caption, design: .monospaced))
-                        if !ask.note.isEmpty { // 說明不會執行，跟指令用一條線隔開
-                            Divider()
-                            Text(verbatim: "說明：\(ask.note)").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(9)
+                Whole(seen: $seen) {
+                    Text(ask.detail).font(ask.kind == "plan" ? .callout : .system(.caption, design: .monospaced)).textSelection(.enabled)
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .frame(maxHeight: 260)
-                .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                if !ask.note.isEmpty { // 說明不會執行，跟指令分開放。寫得再長也不能把指令擠到看不見的地方
+                    Text(verbatim: "說明：\(ask.note)").font(.caption).foregroundStyle(.secondary).lineLimit(3).help(ask.note)
+                }
                 TextField("拒絕時想告訴 Claude 的話（可以不填）", text: $message).textFieldStyle(.roundedBorder).font(.callout)
                 HStack {
-                    Button("拒絕") { answer(false) }
+                    Button("拒絕") { answer(false) }.disabled(!ready)
                     Spacer()
-                    Button(ask.kind == "plan" ? "同意這個計畫" : "允許這一次") { answer(true) }.buttonStyle(.borderedProminent)
+                    Button(ask.kind == "plan" ? "同意這個計畫" : "允許這一次") { answer(true) }.buttonStyle(.borderedProminent).disabled(!ready || !seen)
                 }
-                .disabled(!ready)
             }
         }
         .task {
@@ -151,6 +145,42 @@ private struct AskView: View {
         var answers: [String: String] = [:]
         for (index, question) in (ask.questions ?? []).enumerated() { answers[question.question] = reply(index) }
         App.shared.send("answer", ["ask": ask.id, "answer": ["allow": allow, "answers": answers, "message": message] as [String: Any]])
+    }
+}
+
+/// 要使用者允許的內容。放不下的要捲到最底才算看過（`seen`），在那之前下緣一直寫著還有多少：
+/// 用觸控板的時候平常沒有捲軸，看起來會像已經是全部。
+private struct Whole<Content: View>: View {
+    @Binding var seen: Bool
+    @ViewBuilder let content: Content
+    /// 看得到的高度，和內容的最底離上緣多遠。
+    @State private var room: CGFloat = 0
+    @State private var bottom: CGFloat = 0
+
+    private static var line: CGFloat { 14 }
+
+    var body: some View {
+        ScrollView {
+            content.frame(maxWidth: .infinity, alignment: .leading).padding(9)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("whole")).maxY } action: { bottom = $0; look() }
+        }
+        .coordinateSpace(.named("whole"))
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxHeight: 260)
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room = $0; look() }
+        .background(.background.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .bottom) {
+            if !seen, bottom > room {
+                Label("下面大約還有 \(Int(((bottom - room) / Self.line).rounded(.up))) 行，捲到最底才能允許", systemImage: "arrow.down")
+                    .font(.caption.weight(.medium)).foregroundStyle(.white).padding(.vertical, 5).frame(maxWidth: .infinity)
+                    .background(Color(red: 0.66, green: 0.33, blue: 0), in: UnevenRoundedRectangle(bottomLeadingRadius: 10, bottomTrailingRadius: 10, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func look() {
+        if room > 0, bottom > 0, bottom - room < 4 { seen = true }
     }
 }
 

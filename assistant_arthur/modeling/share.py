@@ -7,7 +7,7 @@
 - portrait.jpg    頭像
 參考圖、生圖的提示詞、畫風規格、金鑰都不放。
 
-匯入的檔案可能來自任何人，所以只拿認得的名稱、限制大小，個性檔逐欄檢查後重寫一份，不直接照抄。
+匯入的檔案可能來自任何人，所以只拿認得的名稱、限制大小，個性檔逐欄檢查後重寫一份，頭像重新存一份小的，都不直接照抄。
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ import json
 import re
 import shutil
 import struct
+import tempfile
 import time
 import uuid
 import zipfile
@@ -24,7 +25,7 @@ import zlib
 from pathlib import Path
 
 from assistant_arthur import avatar, sections, state, voices
-from assistant_arthur.modeling import characters
+from assistant_arthur.modeling import characters, pictures
 
 EXTENSION = ".asfcm"
 FORMAT = 1  # 舊版讀不懂的改動才加一
@@ -34,6 +35,7 @@ LIMITS = {MODEL: 200_000_000, PORTRAIT: 10_000_000, PROFILE: 1_000_000, MANIFEST
 BROKEN = "這個檔案壞掉了，或不是助教阿蛇匯出的模型，沒有匯入。"
 TOO_BIG = "這個檔案太大了，沒有匯入。"
 SIDE, PIXELS = 8192, 4 * 8192 * 8192  # 一張貼圖最長的邊、全部貼圖加起來的大小。自動綁定做出來的是幾張 4096 見方
+FACE_SIDE, FACE_KEPT = 4096, 600  # 頭像最長的邊：收多大的、存成多大。自己做的就是 600
 _PNG = re.compile(rb"\x89PNG\r\n\x1a\n.{4}IHDR(.{4})(.{4})", re.S)
 
 
@@ -77,9 +79,10 @@ def bring_in(file: str) -> dict:
             portrait = _read(archive, PORTRAIT) if PORTRAIT in archive.namelist() else b""
     except (zipfile.BadZipFile, KeyError, RuntimeError, NotImplementedError, EOFError, UnicodeDecodeError, zlib.error) as error:
         raise ValueError(BROKEN) from error
-    if not model.startswith(b"P2LRT") or (portrait and not portrait.startswith(b"\xff\xd8\xff")):
+    if not model.startswith(b"P2LRT"):
         raise ValueError(BROKEN)
     _check_model(model)
+    portrait = portrait and _small(portrait)
     profile = _clean(profile, source.stem)
     # 表情名稱會寫進給 Claude 的提醒，別人自創的名稱裡可能藏著一句話，所以只收內建的
     known = set(sections.FACES)
@@ -163,6 +166,39 @@ def _check_pictures(parts: list[bytes]) -> None:
             total += width * height
             if max(width, height) > SIDE or total > PIXELS:
                 raise ValueError(TOO_BIG)
+
+
+def _small(portrait: bytes) -> bytes:
+    """把頭像重新存成一份小的。尺寸很大、內容單調的 JPEG 檔案可以很小，照抄的話，每次打開有它的頁面都會卡住。"""
+    size = _jpeg_size(portrait)
+    if not size or 0 in size:
+        raise ValueError(BROKEN)
+    if max(size) > FACE_SIDE:
+        raise ValueError(TOO_BIG)
+    with tempfile.TemporaryDirectory() as folder:
+        given, kept = Path(folder) / "given.jpg", Path(folder) / "kept.jpg"
+        given.write_bytes(portrait)
+        if not pictures.convert(given, kept, "jpeg", FACE_KEPT):
+            raise ValueError(BROKEN)
+        return kept.read_bytes()
+
+
+def _jpeg_size(data: bytes) -> tuple[int, int] | None:
+    """JPEG 開頭寫的寬、高，不用解開圖。看不懂就是 None。"""
+    at = 2 if data.startswith(b"\xff\xd8\xff") else len(data)
+    while at + 9 <= len(data) and data[at] == 0xFF:
+        kind = data[at + 1]
+        if kind == 0xFF:  # 多補的
+            at += 1
+        elif 0xC0 <= kind <= 0xCF and kind not in (0xC4, 0xC8, 0xCC):  # 各種畫面的開頭；另外三個是別的表格
+            return int.from_bytes(data[at + 7:at + 9], "big"), int.from_bytes(data[at + 5:at + 7], "big")
+        elif kind in (0x01, *range(0xD0, 0xD9)):  # 後面沒有內容的
+            at += 2
+        elif kind in (0xD9, 0xDA):  # 圖都要開始了，還沒說有多大
+            break
+        else:
+            at += 2 + int.from_bytes(data[at + 2:at + 4], "big")
+    return None
 
 
 def _unpack(kind: int, data: bytes, size: int) -> bytes | None:

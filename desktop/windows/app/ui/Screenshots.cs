@@ -85,7 +85,7 @@ static class Screenshots
             BackupPlace.Pretend(state);
             await Shoot(Setup.Stage.Place, name);
         }
-        Restorable.Item Item(string name, string group, string place, bool newer = false, params string[] runs) => new(name, name, group, newer, [name], $"~/.claude/{place}", runs);
+        Restorable.Item Item(string name, string group, string place, bool newer = false, params string[] runs) => new(name, name, group, newer, [name], $"~/.claude/{place}", runs, group == "設定" ? ["-  \"model\": \"舊的\"", "+  \"model\": \"新的\""] : []);
         var nothing = new Restorable([], [], "~/.local/state/assistant-arthur", [], false, true);
         await Shoot(Setup.Stage.Choose, "-nothing", found: nothing);
         await Shoot(Setup.Stage.Choose, "-same", found: nothing with { Empty = false });

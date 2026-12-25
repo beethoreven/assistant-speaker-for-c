@@ -10,7 +10,7 @@ public sealed class ServiceTests : IDisposable
     private readonly string place = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}");
     private readonly Line line = new();
 
-    /// <summary>假的連線：記下送出去的每一樣東西。Token 是對方手上的權杖。</summary>
+    /// <summary>假的連線：記下送出去的每一樣東西。Token 是對方手上的權杖，不一樣的一律拒絕。</summary>
     private sealed class Line : HttpMessageHandler
     {
         public List<string> Sent { get; } = [];
@@ -22,14 +22,15 @@ public sealed class ServiceTests : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
         {
             Sent.Add($"{request.Method} {request.RequestUri}\n{request.Headers}\n{(request.Content is null ? "" : await request.Content.ReadAsStringAsync(stop))}");
-            if (request.RequestUri!.AbsolutePath != "/hello") return Answer();
+            if (request.RequestUri!.AbsolutePath != "/hello") return request.Headers.GetValues("X-Arthur-Token").Single() == Token ? Answer() : new(HttpStatusCode.Forbidden);
             var challenge = request.Headers.GetValues("X-Arthur-Challenge").Single();
             return Greeting?.Invoke() ?? new(HttpStatusCode.OK) { Content = new StringContent($$"""{"proof": "{{OwnService.Proof(Token, challenge)}}"}""") };
         }
     }
 
     private HttpClient Client(long keep = 60_000) => new(new OwnService(line, place) { Keep = keep }) { BaseAddress = new("http://127.0.0.1:47321") };
-    private static void Send(HttpClient client) => client.PostAsync("/api/modeling/key", new StringContent("很重要的內容")).GetAwaiter().GetResult();
+    private static HttpStatusCode Send(HttpClient client) => client.PostAsync("/api/modeling/key", new StringContent("很重要的內容")).GetAwaiter().GetResult().StatusCode;
+    private static HttpStatusCode Look(HttpClient client) => client.GetAsync("/api/state").GetAwaiter().GetResult().StatusCode;
 
     public ServiceTests() => File.WriteAllText(place, "mine\n");
     public void Dispose() => File.Delete(place);
@@ -43,12 +44,25 @@ public sealed class ServiceTests : IDisposable
     public void The_token_goes_only_to_a_service_that_proved_itself()
     {
         using var client = Client();
-        Send(client);
-        Send(client);
+        Look(client);
+        Look(client);
         Assert.HasCount(3, line.Sent);
         Assert.AreEqual(1, line.Greeted);
         Assert.DoesNotContain("mine", line.Sent[0]);
         foreach (var sent in line.Sent.Skip(1)) Assert.Contains("X-Arthur-Token: mine", sent);
+    }
+
+    [TestMethod]
+    public void Whatever_the_person_typed_is_sent_only_right_after_asking_who_is_there()
+    {
+        using var client = Client();
+        Look(client); // 剛剛才確認過，也要再問一次
+        Send(client);
+        Send(client);
+        Assert.AreEqual(3, line.Greeted);
+        line.Token = "theirs"; // 自己的服務停掉，換成別人占著
+        Assert.ThrowsExactly<StrangerError>(() => Send(client));
+        Assert.HasCount(2, line.Sent.Where(sent => sent.Contains("很重要的內容")));
     }
 
     private void Refused(string why)
@@ -96,28 +110,36 @@ public sealed class ServiceTests : IDisposable
     public void It_asks_again_after_losing_the_connection_or_being_refused()
     {
         using var client = Client();
-        Send(client);
+        Look(client);
         line.Answer = () => throw new HttpRequestException("連不上");
-        Assert.ThrowsExactly<HttpRequestException>(() => Send(client));
+        Assert.ThrowsExactly<HttpRequestException>(() => Look(client));
         line.Token = "theirs"; // 自己的服務停掉，換成別人占著
-        Assert.ThrowsExactly<StrangerError>(() => Send(client));
+        Assert.ThrowsExactly<StrangerError>(() => Look(client));
+    }
 
-        line.Token = "mine";
-        line.Answer = () => new(HttpStatusCode.Forbidden);
-        Send(client);
+    [TestMethod]
+    public void A_service_that_started_again_has_a_new_token_and_nobody_notices()
+    {
+        using var client = Client();
+        Look(client);
         File.WriteAllText(place, "new");
         line.Token = "new";
-        line.Answer = () => new(HttpStatusCode.OK);
-        Send(client);
+        Assert.AreEqual(HttpStatusCode.OK, Look(client));
+        Assert.AreEqual(2, line.Greeted);
         Assert.Contains("X-Arthur-Token: new", line.Sent[^1]);
+
+        line.Answer = () => new(HttpStatusCode.Forbidden); // 不是權杖的問題：再試一次還是不行就算了
+        line.Sent.Clear();
+        Assert.AreEqual(HttpStatusCode.Forbidden, Look(client));
+        Assert.HasCount(3, line.Sent);
     }
 
     [TestMethod]
     public void It_asks_again_after_a_while()
     {
         using var client = Client(keep: 0);
-        Send(client);
-        Send(client);
+        Look(client);
+        Look(client);
         Assert.AreEqual(2, line.Greeted);
     }
 }

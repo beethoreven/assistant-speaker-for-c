@@ -3,6 +3,7 @@
 import json
 import os
 import queue
+import re
 import socket
 import socketserver
 import subprocess
@@ -22,7 +23,7 @@ from assistant_arthur import arthurctl, avatar, dashboard, features, settings_ba
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    httpd = ThreadingHTTPServer(("127.0.0.1", 0), dashboard.Handler)
+    httpd = dashboard.Server(("127.0.0.1", 0), dashboard.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{httpd.server_address[1]}"
     httpd.shutdown()
@@ -251,17 +252,18 @@ def test_nothing_is_answered_or_done_without_the_token(server, monkeypatch, give
                 assert "releases/latest" in said, path  # 不會帶權杖的舊版 App，重開幾次都一樣，要更新
 
 
-def test_the_token_stays_the_same_and_only_the_user_can_read_it(server):
+def test_every_start_has_its_own_token_and_only_the_user_can_read_it(server):
     first = dashboard.token()
     path = dashboard.state.state_dir() / dashboard.TOKEN_FILE
     assert len(first) >= 40 and path.read_text(encoding="utf-8") == first
     assert dashboard.state.IS_WINDOWS or path.stat().st_mode & 0o777 == 0o600
-    dashboard._remembered.clear()  # 重新啟動
-    assert dashboard.token() == first
-    for _ in range(2):  # 狀態資料夾被清掉過：每次都要寫回去，不然 App 讀不到，會以為這是別人的服務
-        path.unlink()
-        made = dashboard.token()
-        assert made != first and path.read_text(encoding="utf-8") == made
+    for change in (path.unlink, lambda: path.write_text("別的", encoding="utf-8")):  # 不見了、被換掉都要寫回去，不然 App 會以為這是別人的服務
+        change()
+        assert dashboard.token() == first and path.read_text(encoding="utf-8") == first
+    dashboard._token.update(value="", written=(0, 0, 0))  # 重新啟動
+    second = dashboard.token()
+    assert second != first and path.read_text(encoding="utf-8") == second
+    assert request(server + "/api/state", headers={"X-Arthur-Token": first})[0] == 403  # 舊的拿到了也沒有用
     assert request(server + "/api/state")[0] == 200
 
 
@@ -281,13 +283,6 @@ def test_the_service_starts_even_when_the_token_cannot_be_read_yet(tmp_path, mon
     assert started
 
 
-def test_starting_together_ends_up_with_one_token(tmp_path):
-    env = {**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}
-    run = [sys.executable, "-c", "from assistant_arthur import dashboard; print(dashboard.token())"]
-    both = [subprocess.Popen(run, cwd=dashboard.REPO, env=env, stdout=subprocess.PIPE, text=True) for _ in range(3)]
-    assert len({one.communicate(timeout=60)[0].strip() for one in both}) == 1
-
-
 def test_the_token_is_never_logged_shown_or_backed_up(server, tmp_path, capfd):
     mine = dashboard.token()
     request(server + "/api/feature", {"key": "none", "on": True}, POST)
@@ -302,10 +297,9 @@ def test_the_token_is_never_logged_shown_or_backed_up(server, tmp_path, capfd):
     assert mine not in said
 
 
-def test_both_apps_work_out_the_same_proof(monkeypatch):
+def test_both_apps_work_out_the_same_proof():
     """App 的 windows/tests/ServiceTests.cs 用同一組答案。"""
-    monkeypatch.setattr(dashboard, "token", lambda: "abc")
-    assert dashboard.proof("123") == "6baa52ced5397ad26ab035a27718a076fbb7855b66b71858867254de7ee73766"
+    assert dashboard.proof("123", "abc") == "6baa52ced5397ad26ab035a27718a076fbb7855b66b71858867254de7ee73766"
 
 
 def test_both_apps_look_for_the_token_in_the_same_place():
@@ -318,7 +312,7 @@ def test_the_service_proves_itself_without_giving_the_token_away(server):
         said = reply.read().decode()
     assert (dashboard.state.state_dir() / dashboard.TOKEN_FILE).exists()  # App 收到回答之後才去讀，沒有就當成別人的服務
     assert dashboard.stranger(int(server.rsplit(":", 1)[1])) == ""
-    assert json.loads(said) == {"proof": dashboard.proof("123")} and dashboard.token() not in said
+    assert json.loads(said) == {"proof": dashboard.proof("123", dashboard.token())} and dashboard.token() not in said
 
 
 def _other_service(answer):
@@ -373,15 +367,71 @@ def test_the_web_page_is_opened_without_the_token_in_an_argument(server, monkeyp
     assert arthurctl.main(["dashboard", "web"]) == 0
     assert dashboard.token() not in str(opened) + capsys.readouterr().out
     page = Path(opened[0][1])
-    assert f"http://127.0.0.1:{port}/#token={dashboard.token()}" in page.read_text(encoding="utf-8")
     assert dashboard.state.IS_WINDOWS or page.stat().st_mode & 0o777 == 0o600
+    where, given = re.search(r'url=(http://127\.0\.0\.1:\d+)/#token=([^"]+)"', page.read_text(encoding="utf-8")).groups()
+    assert given == dashboard.token() and where != server  # 網頁版不用固定的埠：別的帳號占得到固定的，之後就能讀瀏覽器替那個網址記住的東西
+    assert dashboard.web_page() == f"{where}/#token={given}"  # 同一次啟動，再打開一次還是同一個
+    assert request(where + "/api/state")[0] == 200 and request(where + "/api/state", headers={"X-Arthur-Token": ""})[0] == 403
 
 
-def test_every_request_from_the_page_carries_the_token(server):
-    script = request(server + "/app.js", headers={"X-Arthur-Token": ""})[1].decode()
+def test_every_request_from_the_page_carries_the_token():
+    where = dashboard.web_page().split("/#")[0]
+    script = request(where + "/app.js", headers={"X-Arthur-Token": ""})[1].decode()
     assert script.count("fetch(") == 1 and "X-Arthur-Token" in script
-    page = request(server + "/", headers={"X-Arthur-Token": ""})[1].decode()
+    page = request(where + "/", headers={"X-Arthur-Token": ""})[1].decode()
     assert "/api/" not in page and "/arthur dashboard web" in page
+
+
+def test_the_address_everyone_knows_only_says_how_to_open_the_page(server):
+    page = request(server + "/")[1].decode()
+    assert "/arthur dashboard web" in page and "<script" not in page
+    assert request(server + "/app.js")[0] == 404
+
+
+def _raw(server, sent, wait=10):
+    """照原樣送出去，收到對方關掉連線為止。"""
+    with socket.create_connection(("127.0.0.1", int(server.rsplit(":", 1)[1])), timeout=wait) as line:
+        line.sendall(sent)
+        said = b""
+        while part := line.recv(4096):
+            said += part
+        return said
+
+
+@pytest.mark.parametrize("length", ["-1", "+5", "1_0", "5 5", "0x5", "abc", "100001", "9" * 30])
+def test_an_unreasonable_length_is_refused_without_waiting_for_the_content(server, length):
+    """還不知道是誰送的，不能照他說的一直收。"""
+    head = f"POST /api/feature HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Arthur: 1\r\nContent-Length: {length}\r\n\r\n"
+    assert _raw(server, head.encode()).split(b" ")[1] == b"400"
+
+
+def test_a_line_that_stops_halfway_is_closed(server, monkeypatch):
+    monkeypatch.setattr(dashboard.Handler, "timeout", 0.3)
+    for sent in (b"GET /", b"POST /api/feature HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 50\r\n\r\n{"):
+        _raw(server, sent)  # 沒關掉的話，這裡會等到逾時
+
+
+def test_only_so_many_lines_are_answered_at_once(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(dashboard.Server, "MOST", 2)
+    httpd = dashboard.Server(("127.0.0.1", 0), dashboard.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        held = [socket.create_connection(httpd.server_address, timeout=10) for _ in range(3)]
+        assert held[2].recv(1) == b""  # 滿了，多的馬上關掉
+        for line in held:
+            line.close()
+        for _ in range(100):  # 空出來就接得到
+            try:
+                assert request(f"http://127.0.0.1:{httpd.server_address[1]}/")[0] == 200
+                break
+            except OSError:
+                time.sleep(0.05)
+        else:
+            pytest.fail("放開之後還是連不上")
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_a_file_in_use_is_explained(server, monkeypatch):

@@ -1,6 +1,6 @@
 //! 呼叫 `claude` 指令：開新對話、叫醒既有的對話、用完放手。都會等一下子，只能在別的執行緒呼叫。
 
-use crate::library::Conversation;
+use crate::library::{Conversation, proper};
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -76,13 +76,19 @@ pub fn name(text: &str) -> String {
     text.trim().trim_start_matches('-').chars().take(24).collect::<String>().replace('\n', " ")
 }
 
+/// 真的要放進指令之前再看一次編號，不管它是從哪裡來的。
+fn number(id: &str) -> Result<&str, String> {
+    if proper(id) { Ok(id) } else { Err("這個對話的編號不對，沒有送出去。".into()) }
+}
+
 /// 在背景接著同一個對話說。先確認沒有別的程式開著它：兩邊同時寫同一份紀錄會漏掉訊息。
 pub fn wake(conversation: &Conversation, text: &str) -> Result<(), String> {
+    let id = number(&conversation.id)?;
     let running: Vec<Value> = serde_json::from_str(&ask(&conversation.cwd, &["agents", "--json"])?).map_err(|error| format!("查不到正在執行的對話：{error}"))?;
-    if running.iter().any(|one| one["sessionId"] == conversation.id.as_str()) {
+    if running.iter().any(|one| one["sessionId"] == id) {
         return Err(ALREADY_OPEN.into());
     }
-    let mut arguments = vec!["--resume", &conversation.id];
+    let mut arguments = vec!["--resume", id];
     arguments.extend(conversation.options.iter().map(String::as_str));
     arguments.extend(["--bg", "--", text]);
     run(&conversation.cwd, &arguments).map(drop)
@@ -90,14 +96,14 @@ pub fn wake(conversation: &Conversation, text: &str) -> Result<(), String> {
 
 /// 放掉背景裡的對話。內容都留著，之後在哪裡都能接著說。
 pub fn release(id: &str) {
-    let _ = run(Path::new("/"), &["stop", id.get(..8).unwrap_or(id)]);
+    let _ = number(id).and_then(|id| run(Path::new("/"), &["stop", id.get(..8).unwrap_or(id)]));
 }
 
 /// 在 Claude 裡打開。從 App 開的對話，桌面版還不知道，要請它接手。
 pub fn reveal(conversation: &Conversation) -> Result<(), String> {
     match &conversation.desktop {
         Some(id) => Command::new("/usr/bin/open").arg(format!("claude://claude.ai/epitaxy/{id}")).status().map(drop).map_err(|error| error.to_string()),
-        None => run(&conversation.cwd, &["--desktop", "--resume", &conversation.id]).map(drop),
+        None => run(&conversation.cwd, &["--desktop", "--resume", number(&conversation.id)?]).map(drop),
     }
 }
 
@@ -125,6 +131,12 @@ mod tests {
             assert_eq!(answer(&format!("{noise}{MARK}\n[]\n")), Some("[]"));
         }
         assert_eq!(answer("歡迎回來\n[]"), None); // 沒執行到，不能當成沒有對話在執行
+    }
+
+    #[test]
+    fn a_number_that_is_not_one_never_reaches_the_command() {
+        assert_eq!(number("3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815"), Ok("3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815"));
+        assert!(number("--model").is_err());
     }
 
     #[test]

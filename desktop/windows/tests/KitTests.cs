@@ -98,6 +98,36 @@ public class KitTests
     }
 
     [STATestMethod]
+    [DataRow(3, true)]
+    [DataRow(60, false)] // 放不下的要捲到最底
+    public void What_does_not_fit_counts_as_seen_only_after_scrolling_to_the_end(int lines, bool fits)
+    {
+        var whole = new AskView.Whole(Kit.Copyable(string.Join('\n', Enumerable.Repeat("一行指令", lines)), 12.5, true), 260);
+        var window = new Window { Content = new Border { Child = whole.View, Width = 300 }, Left = -4000, SizeToContent = SizeToContent.WidthAndHeight, ShowActivated = false, ShowInTaskbar = false };
+        void Settle() => window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        window.Show();
+        try
+        {
+            Settle();
+            Assert.AreEqual(fits, whole.Seen);
+            var scroll = All<ScrollViewer>(whole.View).First();
+            scroll.ScrollToVerticalOffset(scroll.ScrollableHeight / 2);
+            Settle();
+            Assert.AreEqual(fits, whole.Seen);
+            scroll.ScrollToBottom();
+            Settle();
+            Assert.IsTrue(whole.Seen);
+            scroll.ScrollToTop(); // 看過就算，再往回捲也一樣
+            Settle();
+            Assert.IsTrue(whole.Seen);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [STATestMethod]
     public void What_a_command_does_is_never_mixed_up_with_what_it_says_it_does()
     {
         const string command = "ls\n\n說明：只是列出來";

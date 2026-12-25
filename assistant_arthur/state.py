@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -290,11 +291,18 @@ def isolated() -> bool:
     return bool(os.environ.get("XDG_STATE_HOME"))
 
 
-def state_dir() -> Path:
-    base = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    path = Path(base) / "assistant-arthur"
-    path.mkdir(parents=True, exist_ok=True)
+def private_folder(path: Path) -> Path:
+    """只有自己進得去的資料夾，沒有就建立。裡面有使用者說過的話、記憶的備份，而 Mac 預設讓同一台電腦的其他帳號也進得去。
+    已經在的也改：以前的版本照系統的預設。Windows 的使用者資料夾本來就只有自己能進去。App 的 store.rs 也會建立同一個資料夾，規則一樣。"""
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not IS_WINDOWS and stat.S_IMODE(path.stat().st_mode) != 0o700:
+        with contextlib.suppress(OSError):  # 放在不支援權限的磁碟上，照樣要能用
+            path.chmod(0o700)
     return path
+
+
+def state_dir() -> Path:
+    return private_folder(Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state") / "assistant-arthur")
 
 
 def _safe(session_id: str) -> str:
@@ -429,6 +437,8 @@ HANDOFF_DAYS = 90  # 交接紀錄留多久；清掉的日期，工作日誌就�
 def cleanup() -> None:
     """清掉過期的暫存檔與舊 session 的紀錄，並限制事件檔大小。儀表板每 6 小時跑一次，朗讀前也會跑。"""
     root = state_dir()
+    if config_dir().is_dir():
+        private_folder(config_dir())  # 使用者照說明自己建立的，權限可能沒有設
     hour, day = 3600, 86400
     for pattern, age in (
         ("speak-*", hour), ("*.tmp", hour), ("*/*.tmp", hour), ("handoffs/*/*.tmp", hour),

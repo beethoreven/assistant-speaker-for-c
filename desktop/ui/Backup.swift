@@ -85,8 +85,10 @@ struct Restorable: Decodable, Equatable {
         let files: [String]
         /// 要放在哪裡。
         let place: String
-        /// 放回來之後 Claude Code 會自動執行、這台原本沒有的指令。
+        /// 放回來之後會自動執行、改變連線或放行權限，而這台原本沒有的。
         let runs: [String]
+        /// 能決定之後執行什麼的那幾項，會改到哪幾行。
+        let diff: [String]
         var id: String { key }
     }
     struct Computer: Decodable, Equatable, Identifiable {
@@ -207,7 +209,7 @@ struct RestoreList: View {
                                 Text(item.group == "設定" ? item.name : "\(item.group)：\(item.name)") + Text(item.newer ? "（這台的比較新）" : "").foregroundStyle(.orange)
                             }
                             small(item.place)
-                            runs(item)
+                            details(item)
                         }
                     }
                 }
@@ -237,7 +239,7 @@ struct RestoreList: View {
             Text("\(group)（\(items.count)）").font(.callout)
             ForEach(items) { item in
                 small("\(item.name)：\(item.place)")
-                runs(item)
+                details(item)
             }
         }
     }
@@ -246,14 +248,28 @@ struct RestoreList: View {
         Text(verbatim: text).font(.caption).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
     }
 
-    @ViewBuilder private func runs(_ item: Restorable.Item) -> some View {
+    @ViewBuilder private func details(_ item: Restorable.Item) -> some View {
+        if !item.diff.isEmpty {
+            DisclosureGroup("看會改到哪幾行") {
+                Text(item.diff.map(coloured).reduce(AttributedString()) { $0 + $1 }).font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .font(.caption)
+        }
         if !item.runs.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
-                Text("還原後 Claude Code 會自動執行這些指令：").font(.caption).foregroundStyle(.orange)
+                Text("還原後會自動執行、改變連線或放行權限的：").font(.caption).foregroundStyle(.orange)
                 ForEach(item.runs, id: \.self) { line in
                     Text(verbatim: line).font(.system(.caption, design: .monospaced)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
+    }
+
+    /// 多的是綠色，少的是紅色。
+    private func coloured(_ line: String) -> AttributedString {
+        var text = AttributedString(line + "\n")
+        if line.hasPrefix("+") { text.foregroundColor = .green } else if line.hasPrefix("-") { text.foregroundColor = .red }
+        return text
     }
 }

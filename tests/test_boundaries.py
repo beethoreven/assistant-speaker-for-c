@@ -45,6 +45,18 @@ def test_wrapper_ignores_same_named_modules_in_the_current_folder(tmp_path, scri
     assert not (repo / "ran").exists()
 
 
+@pytest.mark.skipif(state.IS_WINDOWS, reason="Windows 的使用者資料夾本來就只有自己進得去")
+def test_nobody_else_can_look_into_what_is_kept(tmp_path):
+    folder, config = tmp_path / "state" / "assistant-arthur", state.config_dir()
+    mode = lambda path: path.stat().st_mode & 0o777
+    assert state.state_dir() == folder and mode(folder) == 0o700
+    folder.chmod(0o755)  # 以前的版本建立的
+    config.mkdir(parents=True)
+    config.chmod(0o755)
+    state.cleanup()
+    assert mode(folder) == mode(config) == 0o700
+
+
 def test_folder_holding_every_project_is_not_a_project(places):
     code = places / "Codebase"
     refused = tokenctl.add_projects([str(code), str(places), str(places.parent), str(code / "demo")])

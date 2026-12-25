@@ -950,6 +950,10 @@ pub fn run() {
     watch_ending();
     controller.reload();
     controller.show_state();
+    let left = controller.ivars().state.borrow().chat.queue().len();
+    if left > 0 {
+        ui::update(&json!({"note": format!("上次有 {left} 句話還沒送出去，停在原本的對話裡，要不要送由你決定。")}));
+    }
     if let Some(error) = unheard {
         controller.fail(format!("其他程式連不進來，不會說話：{error}")); // 等角色載入之後才放，載入時會清掉之前的錯誤
     }

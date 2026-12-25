@@ -27,7 +27,7 @@ def save(name: str, key: str, value: str) -> None:
     if not value:
         path.unlink(missing_ok=True)
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
+    state.private_folder(path.parent)
     fresh = path.with_suffix(".new")
     with open(os.open(fresh, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
         fh.write(f"{key}={value}\n")

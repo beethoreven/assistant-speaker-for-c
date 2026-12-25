@@ -28,6 +28,9 @@ static class Conversations
 
     public record Own(string Id, string Title, string Folder, long Used);
 
+    /// <summary>看起來是不是對話的編號。編號會變成 claude 指令的參數，而它是從檔案讀來的：「-」開頭的會被當成選項。</summary>
+    public static bool Proper(string? id) => id is { Length: > 0 and <= 64 } && char.IsAsciiLetterOrDigit(id[0]) && id.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_');
+
     private static string Chats(string state) => Path.Combine(state, "desktop-chats.json");
 
     /// <summary>桌面版放清單的地方：從商店格式安裝的在 Claude-Data 底下，每種安裝一個資料夾；早期的在 Roaming。</summary>
@@ -61,7 +64,7 @@ static class Conversations
         string Text(string key) => data[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : "";
         bool Yes(string key) => data[key] is JsonValue value && value.TryGetValue<bool>(out var on) && on;
         var id = Text("cliSessionId");
-        if (id.Length == 0 || Text("scheduledTaskId").Length > 0) return null;
+        if (!Proper(id) || Text("scheduledTaskId").Length > 0) return null;
         var options = new List<string>();
         // 只沿用一般的模式；略過所有詢問的模式不替使用者帶過來
         if (Text("permissionMode") is "default" or "acceptEdits" or "plan" or "auto") options.AddRange(["--permission-mode", Text("permissionMode")]);
@@ -119,7 +122,7 @@ static class Conversations
 
     private static List<Own> Remembered(string state)
     {
-        try { return JsonSerializer.Deserialize<List<Own>>(File.ReadAllText(Chats(state)), Store.Snake) ?? []; }
+        try { return [.. (JsonSerializer.Deserialize<List<Own>>(File.ReadAllText(Chats(state)), Store.Snake) ?? []).Where(own => Proper(own?.Id))]; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
 
@@ -169,7 +172,7 @@ sealed class Held(Func<double> now)
     /// <summary>放回上次關掉 App 時的名單，閒置時間從現在重新算。已經結束的，下一次整理就會拿掉。</summary>
     public void Restore(IEnumerable<string> saved)
     {
-        foreach (var id in saved) all[id] = now();
+        foreach (var id in saved.Where(Conversations.Proper)) all[id] = now();
     }
 
     /// <summary>背景那一個還在。只剩桌面版開著的不是這個 App 開的，不能替使用者停掉。</summary>

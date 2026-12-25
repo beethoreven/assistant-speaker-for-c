@@ -107,6 +107,7 @@ static class App
         Reload();
         Stage.Show(preferences.Visible);
         Draw();
+        if (chat.Queue.Count > 0) Stage.Note($"上次有 {chat.Queue.Count} 句話還沒送出去，停在原本的對話裡，要不要送由你決定。");
         Browse();
         watch = new();
         var timer = new DispatcherTimer(TimeSpan.FromSeconds(10), DispatcherPriority.Background, (_, _) => Tidy(), app.Dispatcher);

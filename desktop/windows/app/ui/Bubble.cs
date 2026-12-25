@@ -86,12 +86,47 @@ static class AskView
     {
         var message = Kit.Field("拒絕時想告訴 Claude 的話（可以不填）");
         void Reply(bool allow) => App.Answer(ask.Id, new(allow, [], message.Text));
-        // 說明不會執行，跟指令用一條線隔開
-        var detail = Kit.Column(8, [Kit.Copyable(ask.Detail, 12.5, ask.Kind != "plan"), .. ask.Note.Length > 0 ? new[] { Kit.Line(), Kit.Caption($"說明：{ask.Note}").Muted() } : []]);
+        // 說明不會執行，跟指令分開放，最多三行。有說明的時候指令那一塊矮一點，加起來一樣高：小螢幕上按鈕才不會跑出去
+        var whole = new Whole(Kit.Copyable(ask.Detail, 12.5, ask.Kind != "plan"), ask.Note.Length > 0 ? 196 : 260);
         return Kit.Column(10,
-            new Border { CornerRadius = new(10), Padding = new(10, 8, 4, 8), Child = Scroll(detail, 260) }.Use(Border.BackgroundProperty, "FieldBack"),
+            whole.View,
+            ask.Note.Length > 0 ? Kit.Caption($"說明：{ask.Note}").Lines(3).Muted().Tip(ask.Note) : null,
             message,
-            Kit.Row(8, Kit.Button("拒絕", () => Reply(false)).Unless(() => !ready()), Kit.Spacer(), Kit.Main(ask.Kind == "plan" ? "同意這個計畫" : "允許這一次", () => Reply(true)).Unless(() => !ready())));
+            Kit.Row(8, Kit.Button("拒絕", () => Reply(false)).Unless(() => !ready()), Kit.Spacer(),
+                Kit.Main(ask.Kind == "plan" ? "同意這個計畫" : "允許這一次", () => Reply(true)).Unless(() => !ready() || !whole.Seen)));
+    }
+
+    /// <summary>要使用者允許的內容。放不下的要捲到最底才算看過（Seen），在那之前下緣一直寫著還有多少：只有一條細細的捲軸，看起來會像已經是全部。</summary>
+    internal sealed class Whole
+    {
+        private const double Line = 17;
+        private int left;
+
+        /// <summary>看到最底過一次。沒看完就不能允許：還沒看到的也會一起執行。</summary>
+        public bool Seen { get; private set; }
+        public UIElement View { get; }
+
+        /// <param name="most">最高多高，放不下的要捲動。</param>
+        public Whole(UIElement content, double most)
+        {
+            var scroll = Scroll(content, most);
+            scroll.ScrollChanged += (_, e) =>
+            {
+                // 裡面的文字框也有自己的捲動區，它的消息會傳上來，那時候這裡的高度可能還沒算好（都是 0），不能當成看完了
+                if (e.OriginalSource != scroll || scroll.ExtentHeight <= 0) return;
+                var below = scroll.ScrollableHeight - scroll.VerticalOffset;
+                var (seen, lines) = (Seen || below < 4, (int)Math.Ceiling(below / Line));
+                if ((seen, lines) == (Seen, left)) return;
+                (Seen, left) = (seen, lines);
+                Ui.Refresh();
+            };
+            var more = new Border
+            {
+                CornerRadius = new(0, 0, 10, 10), Padding = new(0, 5, 0, 5), VerticalAlignment = VerticalAlignment.Bottom, IsHitTestVisible = false, Background = Tone.Brush(0xA85500),
+                Child = Kit.Say(() => $"↓ 下面大約還有 {left} 行，捲到最底才能允許", 12).With(t => { t.Foreground = Brushes.White; t.HorizontalAlignment = HorizontalAlignment.Center; }),
+            }.Follow(b => b.Visibility = Seen || left == 0 ? Visibility.Collapsed : Visibility.Visible);
+            View = new Grid().Sized([new Border { CornerRadius = new(10), Padding = new(10, 8, 4, 8), Child = scroll }.Use(Border.BackgroundProperty, "FieldBack"), more]);
+        }
     }
 
     private static UIElement Questions(AskItem ask, Func<bool> ready)

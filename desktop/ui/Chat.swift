@@ -400,7 +400,8 @@ private struct QueueList: View {
                 ForEach(shown) { item in
                     HStack(spacing: 7) {
                         Image(systemName: icon(item)).foregroundStyle(color(item)).frame(width: 14)
-                        Text(short(item.text)).lineLimit(1)
+                        // 要使用者決定再不再送的，看得到內容才能決定
+                        if item.state == "unsure" { Text(item.text).lineLimit(6) } else { Text(short(item.text)).lineLimit(1) }
                         Spacer(minLength: 4)
                         Text(label(item)).foregroundStyle(color(item))
                         if item.state == "waiting" {

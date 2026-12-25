@@ -253,8 +253,8 @@ struct Latest {
 
     /// 送任何東西之前，先確認占著這個埠的是自己的背景服務：這台電腦的其他帳號也用得到同一個埠。送一串亂數過去，
     /// 對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_arthur/dashboard.py 的 proof 一樣。
-    private func token() async throws -> String {
-        if let met, met.until > Date.now { return met.token }
+    private func token(fresh: Bool) async throws -> String {
+        if !fresh, let met, met.until > Date.now { return met.token }
         let challenge = UUID().uuidString + UUID().uuidString
         var request = URLRequest(url: URL(string: "/hello", relativeTo: Self.base)!, timeoutInterval: 90)
         request.setValue(challenge, forHTTPHeaderField: "X-Arthur-Challenge")
@@ -275,27 +275,31 @@ struct Latest {
         return token
     }
 
-    /// 自己取消的（換頁、關掉視窗、又問了一次）一律是 `CancellationError`：那不是出錯，不用告訴使用者。
     private func load(_ request: URLRequest) async throws -> Data {
+        // 要對方做事的，內容可能是使用者剛貼上的金鑰：每次都重新確認，不用記著的
+        var (data, code) = try await send(request, fresh: request.httpMethod == "POST")
+        if code == 403 { (data, code) = try await send(request, fresh: true) } // 服務重新啟動過，權杖換了。被拒絕的什麼都還沒做，可以再送
+        guard code == 200 else {
+            let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            throw ServiceError(errorDescription: (reply?["error"] ?? reply?["message"]) as? String ?? "背景服務回應 \(code)")
+        }
+        return data
+    }
+
+    /// 自己取消的（換頁、關掉視窗、又問了一次）一律是 `CancellationError`：那不是出錯，不用告訴使用者。
+    private func send(_ request: URLRequest, fresh: Bool) async throws -> (Data, Int) {
         var request = request
-        let data: Data, response: URLResponse
         do {
-            let mine = try await token()
+            let mine = try await token(fresh: fresh)
             request.setValue(mine, forHTTPHeaderField: "X-Arthur-Token")
-            (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch {
             met = nil
             throw error
         }
-        let code = (response as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 403 { met = nil } // 權杖換過了，下一次重新讀
-        guard code == 200 else {
-            let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-            throw ServiceError(errorDescription: (reply?["error"] ?? reply?["message"]) as? String ?? "背景服務回應 \(code)")
-        }
-        return data
     }
 
     func refresh() async {

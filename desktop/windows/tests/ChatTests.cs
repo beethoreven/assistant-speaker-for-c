@@ -72,13 +72,21 @@ public class ChatTests
         chat.Close(1);
         CollectionAssert.AreEqual(new[] { Delivery.Waiting }, States);
         CollectionAssert.AreEqual(new[] { "a" }, chat.Unreachable());
-        var saved = JsonSerializer.Deserialize<List<Queued>>(JsonSerializer.Serialize(chat.Unsent(), Store.Snake), Store.Snake)!;
-        chat = new(() => time);
-        chat.Restore(saved);
-        CollectionAssert.AreEqual(new[] { "a" }, chat.Unreachable());
         chat.Open(2, Info("a"), Send);
         CollectionAssert.AreEqual(new[] { Delivery.Waiting }, States); // 還不知道對方忙不忙
+        chat.Close(2);
+
+        // 重開 App：留著，但是不自己送，也不自己叫醒對話。使用者按了才送
+        var saved = Saved();
+        chat = new(() => time);
+        chat.Restore(saved);
+        Assert.AreEqual((Delivery.Unsure, "App 重開過，這句還沒有送"), (chat.Queue.Single().State, chat.Queue[0].Problem));
+        Assert.IsEmpty(chat.Unreachable());
+        chat.Open(2, Info("a"), Send);
         Status(2, "idle");
+        CollectionAssert.AreEqual(new[] { Delivery.Unsure }, States);
+        chat.Again(chat.Queue[0].Id);
+        chat.Pump();
         CollectionAssert.AreEqual(new[] { Delivery.Sending }, States);
         chat.Event(2, new SessionEvent.Sent(1));
         CollectionAssert.AreEqual(new[] { Delivery.Delivered }, States);
@@ -234,8 +242,8 @@ public class ChatTests
     {
         const string old = """[{"id": 1, "session": "a", "text": "排著", "state": "Waiting", "problem": ""}, {"id": 2, "session": "a", "text": "在送", "state": "Sending", "problem": ""}, {"id": 3, "session": "b", "text": "停著", "state": "Waiting", "problem": "原因"}]""";
         chat.Restore(JsonSerializer.Deserialize<List<Queued>>(old, Store.Snake)!);
-        Assert.AreEqual("排著\n\n在送", chat.Take("a"));
-        Assert.AreEqual("原因", chat.Queue[2].Problem);
+        const string stopped = "App 重開過，這句還沒有送"; // 在送的那一句，不知道送到了沒
+        CollectionAssert.AreEqual(new[] { ("排著", Delivery.Unsure, stopped), ("在送", Delivery.Unsure, ""), ("停著", Delivery.Unsure, stopped) }, chat.Queue.Select(q => (q.Text, q.State, q.Problem)).ToArray());
     }
 
     [TestMethod]
@@ -466,11 +474,13 @@ public class ChatTests
     [DataRow("Bash", """{"command": "rm -rf build", "description": "清掉"}""", "rm -rf build", "清掉")]
     [DataRow("Bash", """{"command": "ls\n\n說明：只是列出來", "description": "看一下"}""", "ls\n\n說明：只是列出來", "看一下")] // 指令裡假的說明還是在指令那一邊
     [DataRow("PowerShell", """{"command": "e\u200bcho \u202eabc\u001b[8m \udb40\udc41", "description": "看\u2066一下"}""", "e〔U+200B〕cho 〔U+202E〕abc〔U+001B〕[8m 〔U+E0041〕", "看〔U+2066〕一下")]
-    [DataRow("Write", """{"file_path": "a\u00ad.txt", "content": "\ufeff第一行\r\n\t第二行 ⚠️ 😀"}""", "a〔U+00AD〕.txt\n\n〔U+FEFF〕第一行\r\n\t第二行 ⚠️ 😀", "")] // 換行、縮排、一般的表情符號照原樣
+    [DataRow("Write", """{"file_path": "a\u00ad.txt", "content": "\ufeff第一行\r\n\t第二行 ⚠️ 😀"}""", "a〔U+00AD〕.txt\n\n〔U+FEFF〕第一行\n\t第二行 ⚠️ 😀", "")] // 換行、縮排、一般的表情符號照原樣
     [DataRow("Bash", """{"command": "rm\ufe0f 1\ufe0f\u20e3 \u2714\ufe0e \ud83d\udd75\ufe0f 檔\ufe0f"}""", "rm〔U+FE0F〕 1\ufe0f\u20e3 \u2714\ufe0e \ud83d\udd75\ufe0f 檔〔U+FE0F〕", "")] // 選表情符號樣子的，接在別的字後面就看不見
     [DataRow("mcp__x__send", """{"more": [], "text": "　😀 \\u200b \" \u200b\u001b\u007f\n\ufeff\ue000"}""", "{\n  \"more\": [],\n  \"text\": \"　😀 \\\\u200b \\\" 〔U+200B〕\\u001b〔U+007F〕\\n〔U+FEFF〕\ue000\"\n}", "")] // 整份列出來的，表情符號和全形空白也照原樣
     [DataRow("mcp__x__send", """{"to": "someone", "more": {"b": [{"y": 2, "x": 1}], "a": null}, "中": true, "Zone": 1}""", "{\n  \"Zone\": 1,\n  \"more\": {\n    \"a\": null,\n    \"b\": [\n      {\n        \"x\": 1,\n        \"y\": 2\n      }\n    ]\n  },\n  \"to\": \"someone\",\n  \"中\": true\n}", "")] // 每一層的欄位都照字母排
     [DataRow("ExitPlanMode", """{"plan": "一家人 👩\u200d👧"}""", "一家人 👩\u200d👧", "")] // 計畫不會執行，表情符號要好好的
+    [DataRow("Bash", """{"command": "ls\n\n\nrm a\r\r \t\r\n\u3000\r\nrm b", "description": "看\n\n\n\n一下"}""", "ls\n\n\nrm a\n〔這裡空了 3 行〕\nrm b", "看\n〔這裡空了 3 行〕\n一下")] // 一大段空白會把後面的擠到看不見的地方。空一兩行照原樣
+    [DataRow("ExitPlanMode", """{"plan": "1. 先看\n\n\n\n\n2. 再改\n"}""", "1. 先看\n〔這裡空了 4 行〕\n2. 再改\n", "")]
     public void Characters_that_cannot_be_seen_are_pointed_out(string tool, string input, string detail, string note)
     {
         var (id, answer) = Ask(tool, input);
@@ -478,6 +488,15 @@ public class ChatTests
         Assert.AreEqual((detail, note), (ask.Detail, ask.Note));
         chat.Answer(id, new(true, [], ""));
         Assert.DoesNotContain("〔", answer.Result!.ToJsonString(Store.Snake)); // 只有畫面上看到的換掉，允許的還是原本的
+    }
+
+    /// <summary>src/chat.rs 有同一組。</summary>
+    [TestMethod]
+    public void A_long_run_of_spaces_is_counted_instead_of_shown()
+    {
+        var (few, mixed, tabs) = (new string(' ', 39), string.Concat(Enumerable.Repeat(" \u2800\u3000\u00a0", 10)), new string('\t', 41));
+        Ask("Bash", new JsonObject { ["command"] = $"a{few}b{mixed}c{tabs}" }.ToJsonString());
+        Assert.AreEqual($"a{few}b〔這裡有 40 個空白〕c〔這裡有 41 個空白〕", chat.Asks().Single().Detail); // 對齊用的空格照原樣
     }
 
     [TestMethod]

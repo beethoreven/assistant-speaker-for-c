@@ -111,7 +111,7 @@ static class Store
     public static Preferences Preferences(string? folder = null) => Read<Preferences>(Path.Combine(folder ?? Folder, "desktop.json")) ?? new();
     public static void Save(Preferences preferences, string? folder = null) => Write(Path.Combine(folder ?? Folder, "desktop.json"), JsonSerializer.Serialize(preferences, Snake));
 
-    /// <summary>還沒確定送到的話，App 重開之後接著送。</summary>
+    /// <summary>還沒確定送到的話。App 重開之後列出來，由使用者決定要不要送。</summary>
     public static List<T> Queue<T>(string? folder = null) => Read<List<T>>(Path.Combine(folder ?? Folder, "desktop-queue.json")) ?? [];
     public static void SaveQueue<T>(IEnumerable<T> queue, string? folder = null) => Write(Path.Combine(folder ?? Folder, "desktop-queue.json"), JsonSerializer.Serialize(queue, Snake));
 

@@ -107,17 +107,25 @@ sealed class OwnService(HttpMessageHandler line, string place) : DelegatingHandl
     {
         try
         {
-            var now = met is { } before && Environment.TickCount64 < before.Until ? before : met = await Meet(request.RequestUri!, stop);
-            request.Headers.Add("X-Arthur-Token", now.Token);
-            var response = await base.SendAsync(request, stop);
-            if (response.StatusCode == HttpStatusCode.Forbidden) met = null; // 權杖換過了，下一次重新讀
-            return response;
+            // 要對方做事的，內容可能是使用者剛貼上的金鑰：每次都重新確認，不用記著的
+            var response = await Deliver(request, request.Method == HttpMethod.Post, stop);
+            if (response.StatusCode != HttpStatusCode.Forbidden) return response;
+            response.Dispose();
+            return await Deliver(request, true, stop); // 服務重新啟動過，權杖換了。被拒絕的什麼都還沒做，可以再送
         }
         catch
         {
             met = null;
             throw;
         }
+    }
+
+    private async Task<HttpResponseMessage> Deliver(HttpRequestMessage request, bool fresh, CancellationToken stop)
+    {
+        if (fresh || met is not { } now || Environment.TickCount64 >= now.Until) met = now = await Meet(request.RequestUri!, stop);
+        request.Headers.Remove("X-Arthur-Token");
+        request.Headers.Add("X-Arthur-Token", now.Token);
+        return await base.SendAsync(request, stop);
     }
 
     private async Task<Met> Meet(Uri service, CancellationToken stop)

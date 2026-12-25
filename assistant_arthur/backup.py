@@ -1129,11 +1129,17 @@ def _put_back(target: Path, text: str, executable: bool, keep: Path) -> None:
     real.chmod(mode | (mode & 0o444) >> 2 if executable else mode)  # 可以讀的人才可以執行
 
 
+def diff_lines(old: str, new: str) -> list[str]:
+    """差在哪幾行，疑似含金鑰的不顯示。"""
+    lines = difflib.unified_diff(old.splitlines(), new.splitlines(), "這台現在的", "備份裡的", lineterm="", n=1)
+    return ["（這一行疑似含金鑰，不顯示）" if find_secret(line) else line for line in lines]
+
+
 def _show_diff(old: str, new: str) -> None:
     """settings.json、hook 和 git 設定都能決定之後執行什麼，還原前要看得到差在哪。"""
-    lines = [l for l in difflib.unified_diff(old.splitlines(), new.splitlines(), "這台現在的", "備份裡的", lineterm="", n=1)]
+    lines = diff_lines(old, new)
     for line in lines[:80]:
-        print("    " + ("（這一行疑似含金鑰，不顯示）" if find_secret(line) else line))
+        print(f"    {line}")
     if len(lines) > 80:
         print(f"    …還有 {len(lines) - 80} 行")
 

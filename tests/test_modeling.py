@@ -2,9 +2,11 @@
 
 import json
 import socket
+import struct
 import subprocess
 import threading
 import time
+import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from pathlib import Path
 
@@ -1024,6 +1026,20 @@ def test_psd_survives_a_round_trip(tmp_path):
     psd.write(tmp_path / "a.psd", [("front hair", layer), ("空的", Image.new("RGBA", (64, 64)))], 64)
     ((name, back),) = psd.read(tmp_path / "a.psd")
     assert name == "front hair" and np.array_equal(np.asarray(back), np.asarray(layer))
+
+
+@pytest.mark.parametrize("wide, tall, layers", [(psd.SIDE + 1, 8, 1), (8, psd.SIDE + 1, 1), (8000, 8000, 9)])
+def test_a_psd_that_would_fill_the_memory_is_refused(tmp_path, wide, tall, layers):
+    """檔案只有幾十個位元組，照它寫的大小開圖卻要好幾 GB。"""
+    (tmp_path / "a.psd").write_bytes(struct.pack(">4sH6xHIIHH", b"8BPS", 1, 4, tall, wide, 8, 3) + bytes(8) + struct.pack(">IIh", 100, 100, layers))
+    with pytest.raises(ValueError, match="太大"):
+        psd.read(tmp_path / "a.psd")
+
+
+def test_a_layer_never_unpacks_into_more_than_it_says():
+    assert psd._plane(struct.pack(">H", 2) + zlib.compress(bytes(range(16))), 4, 4).shape == (4, 4)
+    with pytest.raises(ValueError):
+        psd._plane(struct.pack(">H", 2) + zlib.compress(bytes(1_000_000)), 4, 4)
 
 
 def test_a_closed_mouth_is_replaced_by_an_open_one():

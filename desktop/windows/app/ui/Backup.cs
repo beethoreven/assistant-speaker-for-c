@@ -100,8 +100,9 @@ record Restorable(Restorable.Item[] New, Restorable.Item[] Changed, string Place
 {
     public record Computer(string Key, string Name);
 
-    /// <summary>Newer：這台的在備份之後又改過。Place：要放在哪裡。Runs：放回來之後 Claude Code 會自動執行、這台原本沒有的指令。</summary>
-    public record Item(string Key, string Name, string Group, bool Newer, string[] Files, string Place, string[] Runs);
+    /// <summary>Newer：這台的在備份之後又改過。Place：要放在哪裡。Runs：放回來之後會自動執行、改變連線或放行權限，而這台原本沒有的。
+    /// Diff：能決定之後執行什麼的那幾項，會改到哪幾行。</summary>
+    public record Item(string Key, string Name, string Group, bool Newer, string[] Files, string Place, string[] Runs, string[] Diff);
 
     [JsonIgnore] public bool Nothing => New.Length == 0 && Changed.Length == 0 && Characters.Length == 0 && !Settings && Empty;
 }
@@ -167,14 +168,17 @@ static class RestoreList
             var name = item.Group == "設定" ? item.Name : $"{item.Group}：{item.Name}";
             var toggle = Kit.Toggle(Kit.Row(8, Kit.Text(name).One().Tip(string.Join("\n", item.Files)), item.Newer ? Kit.Caption("這台的比較新").Ink("Warn") : null), () => replace.Contains(item.Key),
                 on => Now(() => { if (on) replace.Add(item.Key); else replace.Remove(item.Key); })).Named(name);
-            return Kit.Column(4, toggle, Kit.Caption(item.Place).Muted(), Runs(item));
+            return Kit.Column(4, toggle, Kit.Caption(item.Place).Muted(), Details(item));
         }
-        static UIElement? Runs(Restorable.Item item) => item.Runs.Length == 0 ? null
-            : Kit.Column(4, [Kit.Caption("還原後 Claude Code 會自動執行這些指令：").Ink("Warn"), .. item.Runs.Select(line => Kit.Copyable(line, 12, true))]);
+        static UIElement? Details(Restorable.Item item) => item.Runs.Length + item.Diff.Length == 0 ? null : Kit.Column(4, [
+            item.Diff.Length == 0 ? null : Kit.Fold($"diff-{item.Key}", Kit.Caption("看會改到哪幾行"), () => Kit.Copyable(string.Join("\n", item.Diff), 12, true)).Named("看會改到哪幾行"),
+            item.Runs.Length == 0 ? null : Kit.Caption("還原後會自動執行、改變連線或放行權限的：").Ink("Warn"),
+            .. item.Runs.Select(line => Kit.Copyable(line, 12, true)),
+        ]);
         UIElement? Group(string group)
         {
             var items = found.New.Where(item => item.Group == group).ToArray();
-            return items.Length == 0 ? null : Kit.Column(4, [Kit.Callout($"{group}（{items.Length}）"), .. items.SelectMany(item => new[] { Kit.Caption($"{item.Name}：{item.Place}").Muted(), Runs(item) })]);
+            return items.Length == 0 ? null : Kit.Column(4, [Kit.Callout($"{group}（{items.Length}）"), .. items.SelectMany(item => new[] { Kit.Caption($"{item.Name}：{item.Place}").Muted(), Details(item) })]);
         }
 
         UIElement?[] top = [

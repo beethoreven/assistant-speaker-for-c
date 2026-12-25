@@ -131,6 +131,21 @@ public class StoreTests
         CollectionAssert.AreEqual(new[] { ("a", 3L), ("b", 2L) }, Conversations.Read(home, state, []).All.Select(c => (c.Id, c.Used)).ToArray());
     }
 
+    /// <summary>src/library.rs 有同一組。</summary>
+    [TestMethod]
+    public void What_would_be_read_as_an_option_is_not_a_conversation()
+    {
+        foreach (var id in new[] { "3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815", "one", "a_1" }) Assert.IsTrue(Conversations.Proper(id), id);
+        foreach (var id in new[] { null, "", "-", "--model", "-p", "a b", "a\n", "a=b", "a/b", "一", new string('a', 65) }) Assert.IsFalse(Conversations.Proper(id), id);
+        Put("list/account/organisation/local_1.json", """{"cliSessionId": "--model", "title": "桌面版的"}""");
+        Put("state/desktop-chats.json", """[{"id": "--model", "title": "a", "folder": "/a", "used": 1}, null, {"id": "own", "title": "b", "folder": "/a", "used": 2}]""");
+        CollectionAssert.AreEqual(new[] { "own" }, Conversations.Read(home, state, [list]).All.Select(c => c.Id).ToArray());
+        Held held = new(() => 0);
+        held.Restore(["--model", "own"]);
+        CollectionAssert.AreEqual(new[] { "own" }, held.Ids);
+        Assert.ThrowsExactly<ServiceError>(() => Claude.Number("--model")); // 放進指令之前再看一次
+    }
+
     [TestMethod]
     public void A_conversation_held_in_the_background_is_still_let_go_after_a_restart()
     {

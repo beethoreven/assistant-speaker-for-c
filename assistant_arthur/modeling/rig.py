@@ -75,7 +75,7 @@ def install(archive: Path | None = None) -> None:
     if not supported():
         raise RigError("這台電腦沒有可用的綁定工具。")
     name, digest = _archive()
-    home().mkdir(parents=True, exist_ok=True)
+    state.private_folder(home())
     download = archive or home() / name
     if archive is None:
         with urllib.request.urlopen(SOURCE + name, timeout=60) as response, open(download, "wb") as fh:
@@ -99,8 +99,8 @@ def install(archive: Path | None = None) -> None:
 
 def _environment() -> dict[str, str]:
     # 它的設定與暫存放在自己的資料夾，不寫進使用者的家目錄
-    own = home() / "home"
-    own.mkdir(parents=True, exist_ok=True)
+    own = state.private_folder(home()) / "home"
+    own.mkdir(exist_ok=True)
     return {**os.environ, "HOME": str(own), "JAVA_TOOL_OPTIONS": f'-Duser.home="{own}"'}  # 使用者名稱可能有空格
 
 

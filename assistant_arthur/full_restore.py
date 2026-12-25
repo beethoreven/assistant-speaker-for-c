@@ -26,6 +26,18 @@ _UNSEEN = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\xad\u034f\u061c\u115
                      r"\ud800-\udfff\ufe00-\ufe0d\ufeff\uffa0\ufff0-\ufffb\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]"
                      r"|(?<![\u203c-\u303d\U0001f000-\U0001faff])[\ufe0e\ufe0f](?!\u20e3)")
 
+# 這些能決定之後執行什麼、連到哪裡，還原前要列出完整的差異。跟 backupctl restore 列的一樣
+DIFFED = ("settings", "gitconfig", "hooks")
+DIFF_LINES = 2000
+# 換掉了也不會執行東西、不影響連線和權限的設定。不在裡面的一律先給使用者看：Claude Code 和 git 以後多出來的欄位，才不會漏掉
+HARMLESS = {"$schema", "alwaysThinkingEnabled", "attribution", "autoUpdatesChannel", "cleanupPeriodDays", "companyAnnouncements", "effortLevel", "includeCoAuthoredBy",
+            "includeGitInstructions", "language", "model", "outputStyle", "plansDirectory", "prefersReducedMotion", "respectGitignore", "showTurnDuration",
+            "spinnerTipsEnabled", "spinnerTipsOverride", "spinnerVerbs", "terminalProgressBarEnabled", "theme"}
+GIT_HARMLESS = {"branch.autosetuprebase", "branch.sort", "color.ui", "commit.gpgsign", "core.autocrlf", "core.excludesfile", "core.ignorecase", "core.longpaths",
+                "core.precomposeunicode", "core.quotepath", "core.safecrlf", "diff.algorithm", "diff.colormoved", "fetch.prune", "init.defaultbranch", "merge.conflictstyle",
+                "pull.ff", "pull.rebase", "push.autosetupremote", "push.default", "push.followtags", "rebase.autostash", "rerere.enabled", "tag.gpgsign", "tag.sort",
+                "user.email", "user.name", "user.signingkey"}
+
 
 @dataclass
 class Unit:
@@ -181,8 +193,10 @@ def _settings_problem() -> str:
 
 
 def _shown(unit: Unit) -> dict:
+    files = unit.missing + unit.different
     return {"key": unit.key, "name": unit.name, "group": unit.group, "newer": unit.newer, "files": [path.name for _, path in unit.different],
-            "place": _short(unit.place), "runs": _runs(*(unit.missing + unit.different)[0]) if unit.key == "settings" else []}
+            "place": _short(unit.place), "runs": _runs(*files[0]) if unit.key == "settings" else _git_runs(*files[0]) if unit.key == "gitconfig" else [],
+            "diff": _diff(unit) if unit.key in DIFFED else []}
 
 
 def _seen(text: str) -> str:
@@ -202,12 +216,52 @@ def _hooks(text: str) -> list[tuple[str, str, dict]]:
 
 
 def _runs(source: Path, target: Path) -> list[str]:
-    """放回來之後會自動執行、這台沒有一模一樣的指令。不只是一行指令的（網址、另外寫的參數），整份列出來。"""
-    home = backup._home()
-    here = _hooks(backup._hide_home(backup._text(target) or "", home))
-    new = [one[2] for one in _hooks(source.read_text(encoding="utf-8")) if one not in here]
+    """放回來之後會自動執行、改變連線或放行權限，而這台沒有一模一樣的。不只是一行指令的 hook（網址、另外寫的參數），整份列出來。"""
+    before, after = backup._hide_home(backup._text(target) or "", backup._home()), source.read_text(encoding="utf-8")
+    here = _hooks(before)
+    new = [one[2] for one in _hooks(after) if one not in here]
     lines = [hook["command"] if isinstance(hook.get("command"), str) and hook.keys() <= {"type", "command", "timeout"} else json.dumps(hook, ensure_ascii=False) for hook in new]
-    return list(dict.fromkeys(_seen(backup._show_home(line, home)) for line in lines))
+    known = _others(before)
+    return _told(lines + [f"{name}：{value}" for name, value in _others(after) if (name, value) not in known])
+
+
+def _others(text: str) -> list[tuple[str, str]]:
+    """settings.json 裡 hook 以外、不能算無害的設定：（名稱, 內容）。一層裡面還有好幾項的分開列。"""
+    found = []
+    for name, value in (_own(text) or {}).items():
+        if name != "hooks" and name not in HARMLESS:
+            parts = [(f"{name}.{key}", one) for key, one in value.items()] if isinstance(value, dict) and value else [(name, value)]
+            found += [(called, one if isinstance(one, str) else json.dumps(one, ensure_ascii=False)) for called, one in parts]
+    return found
+
+
+def _git_runs(source: Path, target: Path) -> list[str]:
+    known = _git_others(backup._hide_home(backup._text(target) or "", backup._home()))
+    return _told([one for one in _git_others(source.read_text(encoding="utf-8")) if one not in known])
+
+
+def _git_others(text: str) -> list[str]:
+    """git 設定裡不能算無害的。交給 git 讀，寫法才不會看漏；只是讀，不會執行裡面的東西。"""
+    listed = state.run_hidden(["git", "config", "--file", "-", "--list", "--null"], input=text, capture_output=True, text=True).stdout
+    pairs = [one.partition("\n") for one in listed.split("\0") if one]
+    return [f"{name} = {value}" for name, _, value in pairs if name not in GIT_HARMLESS]
+
+
+def _told(lines: list[str]) -> list[str]:
+    hidden = "（這一項疑似含金鑰，不顯示）"
+    return list(dict.fromkeys(hidden if backup.find_secret(line) else _seen(backup._show_home(line, backup._home())) for line in lines))
+
+
+def _diff(unit: Unit) -> list[str]:
+    """完整的差異，每個檔案前面一行是檔名。settings.json 排成同一種樣子再比，也不含助教阿蛇自己的 hook。"""
+    home, found = backup._home(), []
+    for source, target in unit.missing + unit.different:
+        old, new = backup._hide_home(backup._text(target) or "", home), source.read_text(encoding="utf-8")
+        if unit.key == "settings":
+            old, new = (text if (own := _own(text)) is None else json.dumps(own, ensure_ascii=False, indent=2, sort_keys=True) if own else "" for text in (old, new))
+        found += [f"【{target.name}】", *backup.diff_lines(old, new)[2:]]  # 最前面兩行是「這台現在的」「備份裡的」，每個檔案都一樣
+    lines = [_seen(backup._show_home(line, home)) for line in found]
+    return lines if len(lines) <= DIFF_LINES else [*lines[:DIFF_LINES], f"…還有 {len(lines) - DIFF_LINES} 行沒有列出來"]
 
 
 def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
