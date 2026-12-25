@@ -92,7 +92,7 @@ export const register: Register = (on) => {
   on('session.load', async ($, e, next) => {
     const before = await $.session.id()
     const loaded = await next(e)
-    if (loaded.id !== undefined && loaded.id !== before) {
+    if ((await $.session.id()) !== before) {
       const old = bridge
       bridge = undefined
       void connect($)

@@ -15,9 +15,8 @@ function pretend(on: Parameters<TestBody>[1], platform: string, pieces: { stream
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: `s${session}` }))
   on('session.load', (_, e) => {
-    if (e.id === 'locked') return { skip: '不能換' }
-    if (e.id === undefined) session++ // 帶著編號的是回到同一個對話的前面
-    return { id: `s${session}` }
+    if (e.id === undefined) session++ // 帶著編號的是回到同一個對話的前面，或換不過去
+    return { skip: '測試裡不能真的換' } // 換成功的回答只有 Claude Code 自己能給，所以外掛看的是編號
   })
   on('session.root', () => ({ value: '/code/a' }))
   on('session.info', () => ({ value: { transcriptPath: '/t.jsonl', platform } }) as never)
