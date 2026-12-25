@@ -956,7 +956,7 @@ mod tests {
             let (answer, answered) = channel();
             let id = chat.ask(AskInfo { session: session.into(), ..ask("Bash", json!({"command": "ls"})) }, answer, &[]);
             assert_eq!(chat.put_away(id, &["background".to_string()]), told);
-            assert_eq!(answered.recv().ok().map(|decision| decision["behavior"] == "deny"), told.then_some(true));
+            assert_eq!(answered.recv().ok().map(|reply| reply["hookSpecificOutput"]["decision"]["behavior"] == "deny"), told.then_some(true));
             assert_eq!(chat.counts().1, 0);
         }
     }
