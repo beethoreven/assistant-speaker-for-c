@@ -16,7 +16,6 @@ KEEP_DAYS = 31
 # 每個人的額度重設時間不同，查到過官方重設時間就以官方的為準，再來是使用者自己寫在 WEEK_RESET_FILE 的，都沒有才從每週一開始算。
 DEFAULT_WEEK_RESET = datetime(2026, 1, 5).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 WEEK_RESET_FILE = "token/week-reset.txt"  # 狀態資料夾裡：任何一次重設的時間，例如 2026-12-26T08:00:00+08:00
-PERIODS = {"today": "今天", "week": "這一週", "month": "近 30 天"}
 
 
 class Index:
@@ -304,7 +303,7 @@ def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = N
         "period": period, "since": since.timestamp(), "sessions": rows, "official": official,
         "total": {"cost": total, "tokens": sum(r["tokens"] for r in rows), "share": shares(sum(r["counted"] for r in rows)),
                   "peak": shares(windows.get(busiest_at, 0.0))["five"], "peak_at": busiest_at},
-        "rates": rates, "unknown_models": unknown, "promotion": tu.active_promotion(at),
+        "unknown_models": unknown, "promotion": tu.active_promotion(at),
     }
 
 

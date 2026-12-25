@@ -104,7 +104,7 @@ def test_disk_error_falls_back_instead_of_hanging(tmp_path, monkeypatch):
     monkeypatch.setattr(speech.tempfile, "mkstemp", lambda **kw: (_ for _ in ()).throw(OSError("磁碟滿了")))
     spoken = []
     monkeypatch.setattr(speech, "_say", lambda text: spoken.append(text) or 0)
-    assert speech._play_voice("要念的內容。", voices.DEFAULT, {}) == 0 and spoken == ["要念的內容。"]
+    assert speech._play_voice("要念的內容。", voices.VOICES[0], {}) == 0 and spoken == ["要念的內容。"]
 
 
 def test_speak_on_says_when_the_main_switch_is_off(tmp_path, monkeypatch, capsys):

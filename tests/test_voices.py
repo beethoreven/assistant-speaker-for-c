@@ -100,7 +100,7 @@ def test_broken_or_unknown_settings_fall_back_to_default():
     path = state.state_dir() / "voice.json"
     for text in ("{壞掉", "[]", json.dumps({"current": "removed-voice", "by_character": 3})):
         path.write_text(text, encoding="utf-8")
-        assert voices.current() == voices.DEFAULT
+        assert voices.current() == voices.VOICES[0]
     voices.set_voice(ZHE)
     assert voices.current() == ZHE
 

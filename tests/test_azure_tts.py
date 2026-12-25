@@ -72,7 +72,7 @@ def test_failure_falls_back_to_builtin_voice_for_the_rest(tmp_path, monkeypatch)
     monkeypatch.setattr(speech, "_say", lambda text: calls.__setitem__("said", text) or 0)
 
     text = "第一段。" * 30 + "第二段。" * 30
-    assert speech._play_voice(text, voices.DEFAULT, {"AZURE_SPEECH_KEY": "k", "AZURE_SPEECH_REGION": "r"}) == 0
+    assert speech._play_voice(text, voices.VOICES[0], {"AZURE_SPEECH_KEY": "k", "AZURE_SPEECH_REGION": "r"}) == 0
     assert calls["played"] == 1  # 第一段用選的聲音播了
     assert calls["said"] and calls["said"].endswith("第二段。")  # 剩下的交給內建聲音
     assert not list(tmp_path.glob(f"assistant-arthur/speak-*{azure_tts.file_suffix()}"))  # 暫存音檔都清掉了

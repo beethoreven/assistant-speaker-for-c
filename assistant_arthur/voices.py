@@ -120,7 +120,6 @@ LOCAL: tuple[Voice, ...] = (
     Voice("prime:anchen", "安辰", "男聲・免費可商用", "prime", prime_tts.NAME),
     Voice("prime:bowen", "博文", "男聲・免費可商用", "prime", prime_tts.NAME),
 )
-DEFAULT = VOICES[0]  # 台灣華語專用的聲音，不用像多語聲音那樣另外標語言
 
 
 def _match(name: str, among) -> Voice | None:

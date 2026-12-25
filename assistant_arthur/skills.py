@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
 import re
 import time
 import zipfile
@@ -219,7 +218,6 @@ def list_skills() -> list[dict]:
             "files": len(files),
             "size": sum(f.stat().st_size for f in files),
             "updated": max((f.stat().st_mtime for f in files), default=real.stat().st_mtime),  # 空的資料夾也要有時間：App 收到 null 會整頁讀不出來
-            "has_skill_md": bool(text),
         })
     return result
 

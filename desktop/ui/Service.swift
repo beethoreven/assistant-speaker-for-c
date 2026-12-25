@@ -124,7 +124,7 @@ struct Usage: Decodable {
         struct Reading: Decodable { let percent, time: Double; let expired: Bool }
         let five, week: Reading?
     }
-    struct Total: Decodable { let tokens: Int; let share: Share; let peak, peak_at: Double? }
+    struct Total: Decodable { let tokens: Int; let share: Share; let peak: Double? }
     struct Promotion: Decodable { let name: String; let factor, end: Double }
     /// 每週額度什麼時候重設。weekday 0 是星期一；source 是 official、own 或 unknown。
     struct Reset: Decodable, Equatable { let weekday: Int; let time, source: String }

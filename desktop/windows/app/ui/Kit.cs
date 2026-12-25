@@ -400,8 +400,6 @@ static class Kit
         return grid.Sized([track, bar]);
     }
 
-    public static UIElement Dot(Brush color, double size = 8) => new System.Windows.Shapes.Ellipse { Width = size, Height = size, Fill = color, VerticalAlignment = VerticalAlignment.Center };
-
     /// <summary>正在忙的圈圈。</summary>
     public static UIElement Spinner(double size = 16)
     {

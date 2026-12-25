@@ -22,17 +22,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 SHORT = 600  # 在人物旁邊問、回覆卻沒有分區段時，最多說這麼多字
 
 
-def _debug_dump(raw: str) -> None:
-    from assistant_arthur import state
-
-    if (state.state_dir() / "debug").exists():
-        (state.state_dir() / "last-stop-input.json").write_text(raw, encoding="utf-8")
-
-
 def main() -> None:
-    raw = sys.stdin.buffer.read().decode("utf-8")
-    _debug_dump(raw)
-    data = json.loads(raw)
+    data = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 
     from assistant_arthur import avatar, features, handoff, langcheck, sections, speech, state, transcript
 

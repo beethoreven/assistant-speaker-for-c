@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import app_setup, avatar, dashboard, features, install, sections, speech, state, voices
+from assistant_arthur import avatar, dashboard, features, install, sections, speech, state, voices
 
 ROOT = Path(__file__).resolve().parent.parent
 only_windows = pytest.mark.skipif(not state.IS_WINDOWS, reason="Windows 的做法")
@@ -145,7 +145,7 @@ def test_switching_character_switches_to_its_last_voice(home):
     voices.set_voice(male)
     (home / "desktop.json").write_text('{"avatar": "gold"}', encoding="utf-8")
     avatar.sync_voice()
-    voices.set_voice(voices.DEFAULT)
+    voices.set_voice(voices.VOICES[0])
     (home / "desktop.json").write_text('{"avatar": "red"}', encoding="utf-8")
     avatar.sync_voice()
     assert voices.saved() == male
