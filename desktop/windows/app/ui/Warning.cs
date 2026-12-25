@@ -27,7 +27,7 @@ static class WarningView
             .Busy(() => Service.Act(missing.Path, missing.Body)).Tip("點一下就打開").Named($"{missing.Text}，點一下就打開"));
 }
 
-/// <summary>開關可能在別的地方改（控制台、網頁、在對話裡輸入 /speak on），檔案一變就重新讀。由系統通知，不用一直查。</summary>
+/// <summary>開關可能在別的地方改（控制台、在對話裡輸入 /speak on），檔案一變就重新讀。由系統通知，不用一直查。</summary>
 sealed class SwitchWatch : IDisposable
 {
     private readonly List<FileSystemWatcher> watchers = [];

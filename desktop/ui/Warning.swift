@@ -56,7 +56,7 @@ struct WarningView: View {
     }
 }
 
-/// 開關可能在別的地方改（控制台、網頁、在對話裡輸入 /speak on），檔案一變就重新讀。由系統通知，不用一直查。
+/// 開關可能在別的地方改（控制台、在對話裡輸入 /speak on），檔案一變就重新讀。由系統通知，不用一直查。
 @MainActor final class SwitchWatch {
     private var sources: [any DispatchSourceFileSystemObject] = []
     private var seen: [Date?] = []

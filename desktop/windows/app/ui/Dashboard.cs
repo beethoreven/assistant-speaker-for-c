@@ -217,7 +217,7 @@ sealed class Dashboard : Window
     /// <summary>小面板裡的按鈕：一顆一排，跟面板一樣寬。</summary>
     public static Button Wide(Button button) => button.With(b => { b.HorizontalAlignment = HorizontalAlignment.Stretch; b.Height = 36; });
 
-    /// <summary>多久更新一次（秒），跟網頁版一樣：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。</summary>
+    /// <summary>多久更新一次（秒）：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。</summary>
     internal static int Pace(bool busy, bool seen, Page page, bool offline) => busy ? 1 : seen && (offline || page is Page.Overview or Page.Interaction) ? 5 : 60;
 
     /// <summary>等到下次該更新的時候。換頁、從縮小回來時會提早結束，視窗關掉也是。</summary>

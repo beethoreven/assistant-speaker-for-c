@@ -279,11 +279,19 @@ def apply(on: bool) -> str:
     return "桌面人物已打開。" if _wait(True) else "桌面人物打開失敗：App 沒有回應。"
 
 
-def open_dashboard() -> bool:
-    """在 App 裡打開儀表板，App 沒開就先打開；沒安裝就是 False。"""
-    if not running() and (not app_path().exists() or not apply(True) or not running()):
-        return False
-    return bool((_ask({"cmd": "open", "window": "dashboard"}, QUICK) or {}).get("ok"))
+def open_dashboard() -> str:
+    """打開 App 的控制台，App 沒開就先打開。回傳沒有打開的原因。"""
+    if not running():
+        if not app_path().exists():
+            from assistant_arthur import updates
+
+            return f"控制台在助教阿蛇的 App 裡，這台還沒裝。到 https://github.com/{updates.REPO}/releases/latest 下載。"
+        said = apply(True)
+        if not running():
+            return said or "這是開發或測試用的狀態資料夾，不會打開 App。"
+    if (_ask({"cmd": "open", "window": "dashboard"}, QUICK) or {}).get("ok"):
+        return ""
+    return "控制台沒有打開：App 沒有回應。請結束助教阿蛇，再打開一次。"
 
 
 # ---- 跟人物對話：把 App 裡附的外掛和 hook 掛到 Claude Code ----

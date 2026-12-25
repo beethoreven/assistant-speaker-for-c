@@ -46,8 +46,8 @@ def test_an_empty_folder_still_has_a_time(home):
 
 
 def test_package_and_install(home, tmp_path):
-    content, name, skipped, _ = skills.package(["mine", "multi", "secret", "不存在"])
-    assert name.endswith(".zip") and [line.split("：")[0] for line in skipped] == ["secret/key.txt", "secret/notes.md"]
+    content, skipped, _ = skills.package(["mine", "multi", "secret", "不存在"])
+    assert [line.split("：")[0] for line in skipped] == ["secret/key.txt", "secret/notes.md"]
     zf = zipfile.ZipFile(io.BytesIO(content))
     names = set(zf.namelist())
     assert {"install.sh", "安裝說明.md", "skills/mine/SKILL.md", "skills/multi/run.sh"} <= names
@@ -121,7 +121,7 @@ def test_package_refuses_what_it_cannot_check(home, tmp_path):
     outside.mkdir()
     make_link(folder / "linked", outside)
     (folder / "path.md").write_text(f"記憶在 {backup._encode(home)}-demo\n", encoding="utf-8")
-    content, _, skipped, personal = skills.package(["mine"])
+    content, skipped, personal = skills.package(["mine"])
     zf = zipfile.ZipFile(io.BytesIO(content))
     names = set(zf.namelist())
     assert "skills/mine/logo.png" in names and "skills/mine/utf16.txt" not in names
@@ -133,7 +133,7 @@ def test_package_refuses_what_it_cannot_check(home, tmp_path):
 def test_package_points_out_personal_details(home):
     """裝到自己的另一台要完整，所以照樣放進去，只是說清楚。"""
     (home / ".claude" / "skills" / "mine" / "hosts.md").write_text("伺服器在 192.168.77.5，問 someone@gmail.com\n", encoding="utf-8")
-    content, _, skipped, personal = skills.package(["mine"])
+    content, skipped, personal = skills.package(["mine"])
     zf = zipfile.ZipFile(io.BytesIO(content))
     assert not skipped and len(personal) == 1 and personal[0].startswith("mine/hosts.md：")
     assert "192.168.77.5" in zf.read("skills/mine/hosts.md").decode() and personal[0] in zf.read("安裝說明.md").decode()

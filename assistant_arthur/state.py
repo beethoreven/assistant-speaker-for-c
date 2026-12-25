@@ -455,6 +455,7 @@ def cleanup() -> None:
         ("speak-*", hour), ("*.tmp", hour), ("*/*.tmp", hour), ("handoffs/*/*.tmp", hour),
         ("transcripts/*", 14 * day), ("speak/*", 14 * day), ("steps/*", 14 * day),
         ("handoffs/*/*.md", HANDOFF_DAYS * day),
+        ("open_dashboard.html", 0),  # 以前有網頁版時留下的，現在沒有人會用
     ):
         for path in root.glob(pattern):
             try:

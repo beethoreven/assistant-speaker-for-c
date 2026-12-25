@@ -107,7 +107,7 @@ def test_another_copy_of_the_program_leaves_the_skills_alone(linked):
 def test_backup_needs_a_place_first(capsys):
     features.set_enabled("backup", False)
     assert arthurctl.main(["on", "備份"]) == 1 and "GitHub" in capsys.readouterr().out
-    status, answer = dashboard.act("/api/feature", {"key": "backup", "on": True})  # 網頁和 App 拿到的
+    status, answer = dashboard.act("/api/feature", {"key": "backup", "on": True})  # App 拿到的
     assert status == 409 and list(answer) == ["error"] and "GitHub" in answer["error"]
     assert not features.enabled("backup") and features.locked_by("global_backup").key == "backup"
     features.set_enabled("backup", True)  # 還不能選位置的舊版本就開著了

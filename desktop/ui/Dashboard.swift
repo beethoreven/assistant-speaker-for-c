@@ -43,7 +43,7 @@ import SwiftUI
 
     func windowDidChangeOcclusionState(_ notification: Notification) { if seen { wake() } }
 
-    /// 多久更新一次（秒），跟網頁版一樣：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。
+    /// 多久更新一次（秒）：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。
     static func pace(busy: Bool, seen: Bool, page: Page, offline: Bool) -> Int {
         if busy { return 1 }
         return seen && (offline || page == .overview || page == .interaction) ? 5 : 60

@@ -1,4 +1,4 @@
-"""儀表板：狀態 API、動作、與擋掉外部網站的安全檢查。"""
+"""背景服務：狀態 API、動作、與擋掉外部網站的安全檢查。"""
 
 import json
 import os
@@ -42,8 +42,7 @@ def request(url, data=None, headers=None):
 POST = {"Content-Type": "application/json", "X-Arthur": "1"}
 
 
-def test_page_and_state(server):
-    assert request(server + "/")[0] == 200
+def test_state(server):
     status, data = request(server + "/api/state")
     assert status == 200 and {f["key"] for f in data["features"]} >= {"langcheck", "global_backup"}
 
@@ -189,7 +188,7 @@ def test_a_refused_request_is_told_so(server):
 @pytest.mark.parametrize("skipped, personal, said", [([], [], ""), (["a", "b"], [], "有 2 個檔案沒有放進去"), ([], ["c"], "有 1 個檔案含有信箱")])
 def test_a_skill_package_says_what_to_look_at(server, tmp_path, monkeypatch, skipped, personal, said):
     told = queue.Queue()
-    monkeypatch.setattr(dashboard.skills, "package", lambda names: (b"zip", "skills.zip", skipped, personal))
+    monkeypatch.setattr(dashboard.skills, "package", lambda names: (b"zip", skipped, personal))
     monkeypatch.setattr(state, "notify", lambda title, message: told.put(message))
     status, _ = request(server + "/api/skills/package", {"names": ["mine"], "file": str(tmp_path / "skills.zip")}, POST)
     assert status == 200 and (tmp_path / "skills.zip").read_bytes() == b"zip"
@@ -248,7 +247,7 @@ def test_nothing_is_answered_or_done_without_the_token(server, monkeypatch, give
                 with pytest.raises(urllib.error.HTTPError) as refused:
                     urllib.request.urlopen(urllib.request.Request(f"{server}/api/{path}", data=body, headers={**more, **headers}, method=method))
                 said = json.loads(refused.value.read())["error"]
-                assert refused.value.code == 403 and "/arthur dashboard web" in said, path
+                assert refused.value.code == 403 and "認不出" in said, path
                 assert "releases/latest" in said, path  # 不會帶權杖的舊版 App，重開幾次都一樣，要更新
 
 
@@ -338,17 +337,15 @@ def _other_service(answer):
 
 
 @pytest.mark.parametrize("answer, why", [((200, b'{"proof": "00"}'), "另一個帳號"), ((200, b"<html>"), "另一個帳號"), ((200, b"[]"), "另一個帳號"), ((404, b'{"error": "not found"}'), "舊版")])
-def test_nothing_is_sent_to_someone_elses_service(tmp_path, monkeypatch, capsys, answer, why):
+def test_nothing_is_sent_to_someone_elses_service(tmp_path, monkeypatch, answer, why):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    opened = []
-    monkeypatch.setattr(dashboard.os, "startfile", opened.append, raising=False)
-    monkeypatch.setattr(dashboard.subprocess, "run", lambda args, **more: opened.append(args))
     httpd, seen = _other_service(answer)
     port = httpd.server_address[1]
     monkeypatch.setattr(dashboard, "PORT", port)
     try:
         assert why in dashboard.stranger(port)
-        assert arthurctl.main(["dashboard", "web"]) == 1 and why in capsys.readouterr().out and not opened
+        with pytest.raises(RuntimeError, match=why):
+            dashboard.ask("/api/speak/stop", {}, port)
         assert avatar._ask_service_to_open() is False
         assert {path for path, _ in seen} == {"/hello"} and dashboard.token() not in str(seen)
     finally:
@@ -357,35 +354,40 @@ def test_nothing_is_sent_to_someone_elses_service(tmp_path, monkeypatch, capsys,
     assert "沒有回應" in dashboard.stranger(port)
 
 
-def test_the_web_page_is_opened_without_the_token_in_an_argument(server, monkeypatch, capsys):
-    """別的帳號看得到程式的參數，所以系統打開的是一個只有本人讀得到的檔案，由它轉到帶著權杖的網址。"""
-    opened, port = [], int(server.rsplit(":", 1)[1])
-    monkeypatch.setattr(dashboard.os, "startfile", lambda path: opened.append(["open", str(path)]), raising=False)
-    monkeypatch.setattr(dashboard.subprocess, "run", lambda args, **more: opened.append(args))
-    monkeypatch.setattr(dashboard, "PORT", port)
-    monkeypatch.setattr(avatar, "open_dashboard", lambda: pytest.fail("說了要用瀏覽器開"))
-    assert arthurctl.main(["dashboard", "web"]) == 0
-    assert dashboard.token() not in str(opened) + capsys.readouterr().out
-    page = Path(opened[0][1])
-    assert dashboard.state.IS_WINDOWS or page.stat().st_mode & 0o777 == 0o600
-    where, given = re.search(r'url=(http://127\.0\.0\.1:\d+)/#token=([^"]+)"', page.read_text(encoding="utf-8")).groups()
-    assert given == dashboard.token() and where != server  # 網頁版不用固定的埠：別的帳號占得到固定的，之後就能讀瀏覽器替那個網址記住的東西
-    assert dashboard.web_page() == f"{where}/#token={given}"  # 同一次啟動，再打開一次還是同一個
-    assert request(where + "/api/state")[0] == 200 and request(where + "/api/state", headers={"X-Arthur-Token": ""})[0] == 403
+def test_there_is_no_web_page_and_browsers_get_nothing(server):
+    """瀏覽器一定會標明請求是哪個網站發的，App 和指令不會。帶著對的權杖也一樣不理。"""
+    for path in ("/", "/index.html", "/app.js", "/style.css", "/favicon.ico"):
+        assert request(server + path)[0] == 404, path
+    assert request(server + "/api/web", {}, POST)[0] == 404
+    for site in ("none", "same-origin", "same-site", "cross-site"):
+        for path in ("/", "/hello", "/api/state"):
+            with pytest.raises(urllib.error.HTTPError) as refused:
+                urllib.request.urlopen(urllib.request.Request(server + path, headers={"Sec-Fetch-Site": site, "X-Arthur-Token": dashboard.token()}))
+            assert refused.value.code == 403 and "App" in json.loads(refused.value.read())["error"], (site, path)
+            assert "frame-ancestors 'none'" in refused.value.headers["Content-Security-Policy"]
+        assert request(server + "/api/speak/stop", {}, {**POST, "Sec-Fetch-Site": site})[0] == 403
 
 
-def test_every_request_from_the_page_carries_the_token():
-    where = dashboard.web_page().split("/#")[0]
-    script = request(where + "/app.js", headers={"X-Arthur-Token": ""})[1].decode()
-    assert script.count("fetch(") == 1 and "X-Arthur-Token" in script
-    page = request(where + "/", headers={"X-Arthur-Token": ""})[1].decode()
-    assert "/api/" not in page and "/arthur dashboard web" in page
+def test_the_dashboard_command_opens_the_app_or_says_why(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(avatar, "app_path", lambda: tmp_path / "沒有裝")
+    monkeypatch.setattr(avatar, "running", lambda: False)
+    assert arthurctl.main(["dashboard"]) == 1 and "releases/latest" in capsys.readouterr().out
+    monkeypatch.setattr(avatar, "app_path", lambda: tmp_path)
+    monkeypatch.setattr(avatar, "apply", lambda on: "桌面人物打開失敗：App 沒有回應。")
+    assert arthurctl.main(["dashboard"]) == 1 and "打開失敗" in capsys.readouterr().out
+    asked, answers = [], [None, {"ok": True}]
+    monkeypatch.setattr(avatar, "running", lambda: True)
+    monkeypatch.setattr(avatar, "_ask", lambda command, wait: asked.append(command) or answers.pop(0))
+    assert arthurctl.main(["dashboard"]) == 1 and "沒有回應" in capsys.readouterr().out
+    assert arthurctl.main(["dashboard"]) == 0 and "已打開控制台" in capsys.readouterr().out
+    assert asked == [{"cmd": "open", "window": "dashboard"}] * 2
 
 
-def test_the_address_everyone_knows_only_says_how_to_open_the_page(server):
-    page = request(server + "/")[1].decode()
-    assert "/arthur dashboard web" in page and "<script" not in page
-    assert request(server + "/app.js")[0] == 404
+def test_an_unknown_argument_does_not_start_the_service(monkeypatch, capsys):
+    started = []
+    monkeypatch.setattr(dashboard, "serve", started.append)
+    assert dashboard.main(["open"]) == 1 and "用法" in capsys.readouterr().out and not started
+    assert dashboard.main(["--port", "5"]) == 0 and dashboard.main([]) == 0 and started == [5, dashboard.PORT]
 
 
 def _raw(server, sent, wait=10):
@@ -423,7 +425,7 @@ def test_only_so_many_lines_are_answered_at_once(tmp_path, monkeypatch):
             line.close()
         for _ in range(100):  # 空出來就接得到
             try:
-                assert request(f"http://127.0.0.1:{httpd.server_address[1]}/")[0] == 200
+                assert request(f"http://127.0.0.1:{httpd.server_address[1]}/hello")[0] == 200
                 break
             except OSError:
                 time.sleep(0.05)
@@ -606,15 +608,8 @@ def test_usage_page_data(server, tmp_path, monkeypatch):
     assert request(server + "/api/usage/add", {"name": "../x"}, POST)[0] == 400
 
 
-def test_other_sites_cannot_embed_or_trigger(server):
-    with urllib.request.urlopen(server + "/") as res:  # 網頁本身沒有內容，不用帶權杖
-        assert "frame-ancestors 'none'" in res.headers["Content-Security-Policy"]
-    assert request(server + "/api/state", headers={"Sec-Fetch-Site": "cross-site"})[0] == 403
-    assert request(server + "/api/state", headers={"Sec-Fetch-Site": "same-origin"})[0] == 200
-
-
 def test_closed_tab_is_not_an_error(server, monkeypatch):
-    """計算到一半關掉分頁：不能記成伺服器錯誤，不然儀表板會紅一整天。"""
+    """計算到一半關掉 App：不能記成伺服器錯誤，不然控制台會紅一整天。"""
     import struct
 
     waiting, go = threading.Event(), threading.Event()
@@ -675,8 +670,8 @@ def test_polling_starts_no_processes(server, tmp_path, monkeypatch):
     assert dashboard.backup_state()["scheduled"] and len(asked) == 1
 
 
-def test_the_page_and_both_apps_say_the_same_about_the_daily_backup():
-    for file in ("assistant_arthur/dashboard_static/app.js", "desktop/ui/Dashboard.swift", "desktop/windows/app/ui/Dashboard.cs"):
+def test_both_apps_say_the_same_about_the_daily_backup():
+    for file in ("desktop/ui/Dashboard.swift", "desktop/windows/app/ui/Dashboard.cs"):
         text = (dashboard.REPO / file).read_text(encoding="utf-8")
         for said in ("每天的自動備份沒有打開，要用的話到上面的「功能開關」打開「全域備份」。", "每天中午 12:00 自動備份，有變更才推上 GitHub。", "還沒設定每天的自動備份。"):
             assert said in text, file

@@ -1,20 +1,21 @@
-"""助教阿蛇的本機儀表板：一個只聽 127.0.0.1 的小網頁伺服器，把總開關、備份、朗讀、待辦、今天的交接紀錄集中在一頁。
+"""助教阿蛇的背景服務，只聽 127.0.0.1。App 的控制台從這裡讀寫總開關、備份、朗讀、待辦、用量和建模；
+定時的清理、每週總結、分類同步也在這裡做。
 
-用法：python -m assistant_arthur.dashboard [--port 47321]
-  平常由 launchd（com.assistant-arthur.dashboard）在登入時啟動、掛了自動重啟；網頁版用 /arthur dashboard web 打開
+用法：python -m assistant_arthur.dashboard [install-service] [--port 47321]
+  平常由 launchd（com.assistant-arthur.dashboard）或 Windows 的工作排程器在登入時啟動，install-service 就是設定成這樣
 
 資料全部讀寫既有的狀態檔（features.json、runs.json、voice.json、rate、pause、handoffs/…），跟 /arthur、/speak、handoffctl 看到的是同一份。
 
 安全：
 - 只綁 127.0.0.1，外面的電腦連不到。
 - 檢查 Host 標頭只能是 127.0.0.1 或 localhost，擋掉 DNS rebinding（惡意網站把自己的網域指到 127.0.0.1）。
-- 會改東西的請求一律 POST，必須帶 JSON 與自訂標頭 X-Arthur；別的網站的網頁要送這種請求，瀏覽器會先問伺服器（CORS 預檢），
-  我們不回應預檢，所以送不出來。
+- 只給 App 和指令用，瀏覽器送來的一律不理。會改東西的請求還要是 POST，帶 JSON 與自訂標頭 X-Arthur；別的網站的網頁要送這種請求，
+  瀏覽器會先問伺服器（CORS 預檢），我們不回應預檢，所以送不出來。
 - /api/ 底下的一律要帶權杖（見 token）：同一台電腦的別的帳號也連得到這個埠。反過來，占著這個埠的也可能是別的帳號，
   所以 App 和指令送出任何東西之前，先用 /hello 確認對方是自己的服務。
 - 權杖每次啟動都換。別的帳號占得到這個埠的時候，這個服務一定已經停了；他那時候拿到的，等服務再啟動就沒有用。
-- 網頁版另外用一個隨機的埠，也是每次啟動都換（見 web_page）。瀏覽器照「網址加埠」分辨網站，埠固定的話，
-  別的帳號占到它的時候留在瀏覽器裡的東西，之後還會在。固定的埠上只有一頁說明，沒有任何內容。
+- 這裡不要放網頁。瀏覽器照「網址加埠」分辨網站，而這個埠是固定的：別的帳號占到它的時候留在瀏覽器裡的東西，
+  等服務回來還在，跟我們的網頁算同一個網站，拿得到網頁手上的權杖。
 """
 
 from __future__ import annotations
@@ -26,7 +27,6 @@ import json
 import os
 import re
 import secrets
-import subprocess
 import sys
 import threading
 import time
@@ -75,7 +75,6 @@ from assistant_arthur.modeling.ask import AskError
 
 PORT = 47321
 LABEL = "com.assistant-arthur.dashboard"
-STATIC = Path(__file__).resolve().parent / "dashboard_static"
 REPO = Path(__file__).resolve().parent.parent
 
 _backup_lock = threading.Lock()
@@ -141,7 +140,7 @@ def speech_state() -> dict:
         "voice": voices.saved().id,
         "voices": _voice_rows(voices.menu()),
         "sample": voices.custom_sample(),
-        "can_manage": True,  # 網頁檔改了就生效、伺服器要重新啟動才會換新：沒有這個欄位就不顯示「管理聲音」
+        "can_manage": True,  # App 更新了，這個服務可能還是舊的：沒有這個欄位就不顯示「管理聲音」
         "time": last.get("time") if last else None,
         "rate": state.speech_rate(),
         "pause": state.pause_ms(),
@@ -567,8 +566,6 @@ def act(path: str, body: dict) -> tuple[int, dict]:
             return 400, {"error": "要選一個已經存在的資料夾。"}
         state.write_atomic(state.codebase_file(), f"{folder}\n")
         return 200, {"ok": True}
-    if path == "/api/web":
-        return 200, {"url": web_page()}
     if path == "/api/backup":
         ok, message = start_backup(str(body.get("what", "")), list(body.get("names") or []))
         return (200 if ok else 409), {"ok": ok, "message": message}
@@ -669,7 +666,8 @@ TOKEN_FILE = "service_token"
 _token = {"value": "", "written": (0, 0, 0)}
 _token_lock = threading.Lock()
 # 現在的 App 會自己重新讀權杖；一直看到這句的是不會帶權杖的舊版，重開也沒用
-NO_TOKEN = f"背景服務認不出這是誰送的。網頁版：在 Claude Code 輸入 /arthur dashboard web 重新打開。App：一直看到這句的話，到 https://github.com/{updates.REPO}/releases/latest 下載最新版。"
+NO_TOKEN = f"背景服務認不出這是誰送的。一直看到這句的話，到 https://github.com/{updates.REPO}/releases/latest 下載最新版。"
+NO_PAGE = f"這裡沒有網頁，控制台在助教阿蛇的 App 裡。還沒裝的話，到 https://github.com/{updates.REPO}/releases/latest 下載。"  # 書籤裡可能還存著這個網址
 
 
 def token() -> str:
@@ -761,10 +759,6 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     server_version = "assistant-arthur"
     timeout = 15  # 秒。送到一半就停住的連線不能一直占著
-    files = {"/": ("closed.html", "text/html; charset=utf-8"),  # 不用權杖就拿得到的，裡面不能有任何內容
-             "/style.css": ("style.css", "text/css; charset=utf-8"),
-             "/favicon.png": ("favicon.png", "image/png"),
-             "/favicon.ico": ("favicon.png", "image/png")}
 
     def log_message(self, *args) -> None:  # 不要每個請求都印出來
         pass
@@ -773,14 +767,14 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
         return host in ("127.0.0.1", "localhost")
 
-    def _own_page(self) -> bool:
-        """瀏覽器會標明請求是哪個網站發的；別的網站讀不到回應，但也不該讓它觸發計算。直接開網址是 none。"""
-        return (self.headers.get("Sec-Fetch-Site") or "none") in ("same-origin", "none")
+    def _from_browser(self) -> bool:
+        """瀏覽器會標明請求是哪個網站發的，App 和指令不會。別的網站讀不到回應，但也不該讓它觸發計算。"""
+        return "Sec-Fetch-Site" in self.headers
 
     def _has_token(self) -> bool:
         return hmac.compare_digest((self.headers.get("X-Arthur-Token") or "").encode(), token().encode())
 
-    def _send(self, status: int, body: bytes, ctype: str, **headers: str) -> None:
+    def _send(self, status: int, body: bytes, ctype: str) -> None:
         # 標頭和內容要一次送出去：會檢查本機連線的防毒，遇到分兩次送的會變慢，偶爾還會在中間斷線
         out, self.wfile = self.wfile, io.BytesIO()
         try:
@@ -789,26 +783,23 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy",
-                             "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
-            for name, value in headers.items():
-                self.send_header(name.replace("_", "-"), value)
+            self.send_header("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
             self.end_headers()
             head = self.wfile.getvalue()
         finally:
             self.wfile = out
         try:
             self.wfile.write(head + body)
-        except ConnectionError:  # 還沒送完分頁就關了，不是伺服器的錯
+        except ConnectionError:  # 還沒送完對方就關了，不是伺服器的錯
             self.close_connection = True
 
     def _json(self, status: int, data: dict) -> None:
         self._send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
-    def _file(self, content: bytes, ctype: str, to: str, kind: str, **headers: str) -> None:
+    def _file(self, content: bytes, ctype: str, to: str, kind: str) -> None:
         """要存成檔案的內容。給了位置（to）就直接存到那裡，不從網路送回去：有些防毒會檢查本機的 HTTP，大的回應會少最後一段。"""
         if not to:
-            return self._send(200, content, ctype, **headers)
+            return self._send(200, content, ctype)
         path = Path(to)
         if not path.is_absolute() or path.suffix.lower() != kind:
             return self._json(400, {"error": f"檔名要用 {kind} 結尾。"})
@@ -821,9 +812,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         if not self._host_ok():
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+        if self._from_browser():
+            return self._json(HTTPStatus.FORBIDDEN, {"error": NO_PAGE})
         path = self.path.split("?", 1)[0]
-        if path.startswith("/api/") and not self._own_page():
-            return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
         try:
             if path == "/hello":  # 對方還沒確認這裡是自己的服務，不會先帶權杖來
                 return self._json(200, {"proof": proof(self.headers.get("X-Arthur-Challenge") or "", token())})
@@ -863,9 +854,6 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, voice_choices())
         if path == "/api/state":
             return self._json(200, full_state())
-        if path in self.files:
-            name, ctype = self.files[path]
-            return self._send(200, (STATIC / name).read_bytes(), ctype)
         self._json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
@@ -874,7 +862,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             return self._json(400, {"error": "bad request"})
         sent = self.rfile.read(int(length))  # 要擋的也先收完再回答：沒收完就關掉連線，對方常常只看到斷線
-        if not self._host_ok() or self.headers.get("X-Arthur") != "1" or "json" not in (self.headers.get("Content-Type") or ""):
+        if not self._host_ok() or self._from_browser() or self.headers.get("X-Arthur") != "1" or "json" not in (self.headers.get("Content-Type") or ""):
             return self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
         if not self._has_token():
             return self._json(HTTPStatus.FORBIDDEN, {"error": NO_TOKEN})
@@ -886,7 +874,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(400, {"error": "bad request"})
         if self.path.split("?", 1)[0] == "/api/skills/package":
             try:
-                content, filename, skipped, personal = skills.package([str(n) for n in body.get("names") or []])
+                content, skipped, personal = skills.package([str(n) for n in body.get("names") or []])
             except ValueError as error:
                 return self._json(400, {"error": str(error)})
             except Exception as error:
@@ -895,7 +883,7 @@ class Handler(BaseHTTPRequestHandler):
             said = [f"有 {len(skipped)} 個檔案沒有放進去"] * bool(skipped) + [f"有 {len(personal)} 個檔案含有信箱、電腦位址這類個人資訊"] * bool(personal)
             if said:  # 通知要開 PowerShell，不能讓下載等它
                 threading.Thread(target=state.notify, args=("助教阿蛇：skill 安裝包", "；".join(said) + "。傳給別人之前，先看安裝包裡的「安裝說明.md」。"), daemon=True).start()
-            return self._file(content, "application/zip", str(body.get("file") or ""), ".zip", Content_Disposition=f'attachment; filename="{filename}"')
+            return self._file(content, "application/zip", str(body.get("file") or ""), ".zip")
         if self.path.split("?", 1)[0] == "/api/characters/export":
             try:
                 content = share.export(str(body.get("id") or ""))
@@ -913,28 +901,7 @@ class Handler(BaseHTTPRequestHandler):
         self._json(status, data)
 
 
-# ---- 網頁版 ----
-
-
-class Page(Handler):
-    """網頁版的埠：內容跟 App 看到的一樣，只多了網頁本身。"""
-
-    files = {**Handler.files, "/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "text/javascript; charset=utf-8")}
-
-
-_page = {"port": 0}
-_page_lock = threading.Lock()
-
-
-def web_page() -> str:
-    """網頁版的網址，權杖放在 # 後面。第一次有人要打開才開始聽，埠由系統給，跟著這個服務一起結束；為什麼不能固定，見檔案開頭。"""
-    with _page_lock:
-        if not _page["port"]:
-            server = Server(("127.0.0.1", 0), Page)
-            threading.Thread(target=server.serve_forever, daemon=True, name="web-page").start()
-            _page["port"] = server.server_address[1]
-    return f"http://127.0.0.1:{_page['port']}/#token={token()}"
-
+# ---- 啟動 ----
 
 PORT_RETRY_SECONDS = 30
 
@@ -959,7 +926,7 @@ def serve(port: int = PORT) -> None:
     # Windows 的 SO_REUSEADDR 會讓第二個儀表板也綁得上同一個 port 而不報錯（兩個都在跑、請求亂分）
     ThreadingHTTPServer.allow_reuse_address = not state.IS_WINDOWS
     server = _listen(port)
-    print(f"儀表板：http://127.0.0.1:{port}/", flush=True)
+    print(f"背景服務：127.0.0.1:{port}", flush=True)
     threading.Thread(target=_chores_loop, daemon=True).start()
     projects.start()
     server.serve_forever()
@@ -974,25 +941,6 @@ def windows_args(port: int = PORT) -> list[str]:
     return ["-m", "assistant_arthur.dashboard", "--port", str(port)]
 
 
-def open_browser(port: int) -> str:
-    """用瀏覽器打開網頁版，回傳沒有打開的原因。權杖放在網址的 # 後面，不會送到伺服器；
-    也不能直接叫系統打開那個網址，別的帳號看得到程式的參數。所以寫成一個只有本人讀得到的檔案，由它轉過去。"""
-    try:
-        url = ask("/api/web", {}, port)["url"]
-    except RuntimeError as problem:
-        return str(problem)
-    page = state.state_dir() / "open_dashboard.html"
-    state.write_atomic(page, f'''<!DOCTYPE html>
-<html lang="zh-Hant-TW"><meta charset="utf-8"><title>助教阿蛇 儀表板</title>
-<meta http-equiv="refresh" content="0;url={url}">
-''')
-    if state.IS_WINDOWS:
-        os.startfile(page)
-    else:
-        subprocess.run(["open", str(page)])
-    return ""
-
-
 def plist_path() -> Path:
     return Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
 
@@ -1003,7 +951,7 @@ def install_service(port: int = PORT) -> str:
 
         return winsched.install(
             WINDOWS_TASK, windows_args(port), at_logon=True, keep_running=True,
-            done="儀表板已設定為登入時自動啟動（工作排程器），現在也已啟動。在 Claude Code 輸入 /arthur dashboard 打開。",
+            done="背景服務已設定為登入時自動啟動（工作排程器），現在也已啟動。",
             restart=True,
         )
     python = state.venv_python()
@@ -1028,8 +976,8 @@ def install_service(port: int = PORT) -> str:
 """
     path = plist_path()
     if problem := state.load_agent(path, plist):
-        return f"儀表板服務載入失敗：{problem}"
-    return "儀表板已設定為登入時自動啟動。在 Claude Code 輸入 /arthur dashboard 打開。"
+        return f"背景服務載入失敗：{problem}"
+    return "背景服務已設定為登入時自動啟動。"
 
 
 def main(argv: list[str]) -> int:
@@ -1038,10 +986,9 @@ def main(argv: list[str]) -> int:
         result = install_service(port)
         print(result)
         return 1 if "失敗" in result else 0
-    if argv and argv[0] == "open":
-        problem = open_browser(port)
-        print(problem or "已在瀏覽器打開儀表板。")
-        return 1 if problem else 0
+    if argv and argv[0] != "--port":  # 不能當成要啟動：埠已經有人用的話，會一直等下去
+        print(__doc__)
+        return 1
     serve(port)
     return 0
 

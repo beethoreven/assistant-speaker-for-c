@@ -1,7 +1,7 @@
 """/arthur 控制台：列出外掛功能、開關單一功能、全部關掉或打開。
 
-用法：arthurctl [list|on 功能|off 功能|all-off|all-on|dashboard [web]]
-  dashboard  打開儀表板：裝了桌面人物的 App 就開 App 裡的視窗，沒有才開瀏覽器；加上 web 就一定用瀏覽器開
+用法：arthurctl [list|on 功能|off 功能|all-off|all-on|dashboard]
+  dashboard  打開 App 的控制台
   功能可以寫 key（langcheck、handoff、speak、step_announce）或中文名稱（語言檢查、交接紀錄、朗讀、念步驟名稱）。
 """
 
@@ -75,16 +75,12 @@ def main(argv: list[str]) -> int:
         for key, reason in skipped.items():
             print(f"- {features.BY_KEY[key].name}：{reason}")
     elif command == "dashboard":
-        from assistant_arthur import avatar, dashboard
+        from assistant_arthur import avatar
 
-        if "web" not in argv[1:] and avatar.open_dashboard():
-            print("已在 App 裡打開儀表板。")
-            return 0
-
-        if problem := dashboard.open_browser(dashboard.PORT):
+        if problem := avatar.open_dashboard():
             print(problem)
             return 1
-        print("已在瀏覽器打開儀表板。重新開機或更新之後，網址會換，要再用這個指令打開一次。")
+        print("已打開控制台。")
     else:
         print(__doc__)
         return 1

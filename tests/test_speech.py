@@ -136,7 +136,7 @@ def test_cleanup_removes_old_files_but_keeps_todos(tmp_path, monkeypatch):
         os.utime(path, (time.time() - days * 86400,) * 2)
         return path
 
-    gone = [make("steps/old.json", 20), make("handoffs/a-1/s.md", 91), make("speak-x.mp3", 1), make("runs.json.abc.tmp", 1)]
+    gone = [make("steps/old.json", 20), make("handoffs/a-1/s.md", 91), make("speak-x.mp3", 1), make("runs.json.abc.tmp", 1), make("open_dashboard.html", 1)]
     kept = [make("steps/new.json", 1), make("handoffs/b-1/s.md", 89), make("handoffs/b-1/todo.md", 400), make("features.json", 400)]
     state.set_speak_mode("s1", "on")
     os.utime(root / "speak" / "s1", (0, 0))

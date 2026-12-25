@@ -35,7 +35,7 @@
 | 朗讀 | Stop hook＋`/speak` | 用微軟神經語音念出回覆裡三個固定區段 |
 | 念步驟名稱 | PostToolUse hook | 任務清單換到下一步時念「開始下一步：某某」；要先打開「朗讀」才能開 |
 | 交接紀錄 | Stop hook＋`/handoff` | 每次回完話留一份精簡交接檔，新 session 說「接續上次的工作」就能接手；另外每天各留一份，給工作日誌用。在專案的 `.claude/worktrees/` 底下（Claude Code 開 worktree 的地方）開的對話，算在原本的專案。也有跨 session 的待辦清單 |
-| 儀表板 | 本機網頁 | 用 `/arthur dashboard` 打開（裝了 App 時加上 `web` 才會用瀏覽器開）：一頁看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`，選好備份位置後會在自己的幾台電腦之間自動同步），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
+| 控制台 | 桌面人物 App 的視窗 | 按人物右上角的光球，或輸入 `/arthur dashboard` 打開：「總覽」看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`，選好備份位置後會在自己的幾台電腦之間自動同步），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
 | 桌面人物 | Mac 與 Windows 的 App（[desktop/](desktop)） | 浮在畫面上的 2D 角色：把回覆說出來、對嘴、換表情，可以在旁邊對 Claude 說話、回答它的問題；控制台是同一個 App 的原生視窗 |
 | 建模 | 控制台的「建模」頁 | 給一張參考圖，照著提示詞到 ChatGPT 生圖，再把圖放回來，就自動切成圖層、綁定成桌面人物。切圖漏掉或畫錯的部分會照原圖補回來。可以再給第二張（同一張、閉著眼睛和嘴巴），眨眼和閉嘴就照那張；做好之後才補也行，不用重新切圖 |
 | 匯出、匯入模型 | 控制台的「建模」頁；匯出在角色的「管理」裡 | 把一個角色存成一個 `.asfcm` 檔案傳給別人，裡面有模型、頭像、名字、個性與表情設定、配的是哪個聲音。對方點兩下、或拖進「匯入模型」就能用，不用建模；重名會在後面加編號，不會蓋掉原本的。參考圖、提示詞、畫風規格、金鑰都不在裡面；語音檔也不在，對方用自己的金鑰或自己下載 |
@@ -79,7 +79,7 @@ Claude Code 的 hook 如果以結束碼 2 結束，會擋住 Claude 停下來或
 
 Claude 的回覆常夾著程式碼、表格和過程說明，整則念出來很冗長。朗讀開啟時，UserPromptSubmit hook 會提醒 Claude 把要念的內容放在三個固定標題底下（「我做了什麼」「我沒做什麼」「需要你做什麼」），Stop hook 只念這三段。這是刻意由 Claude 在輸出時分好段，而不是由程式事後分析內容挑重點。
 
-語音用微軟語音服務的神經語音，有五十多個聲音可以選：三個台灣聲音曉雨（女，預設）、曉臻（女）、雲哲（男），其他是會講台灣國語的多語聲音，它們也能念整句的英文、日文等外文。在儀表板「互動」頁籤的選單換，按「試聽」會用選單上的聲音念「試聽內容」框裡的文字，內容可以自己改（最多 5000 字，會記住），留空就念預設的範例；也可以用 `/speak voice 雲哲` 換。換了之後所有 session 從下一次朗讀開始生效。回覆會切段，邊產生邊播；每段頭尾的靜音固定歸零，不然段與段之間會多出將近一秒的停頓。沒有金鑰、或某段產生失敗時，改用系統內建的聲音；試聽失敗時不會換聲音，只在畫面上顯示原因。
+語音用微軟語音服務的神經語音，有五十多個聲音可以選：三個台灣聲音曉雨（女，預設）、曉臻（女）、雲哲（男），其他是會講台灣國語的多語聲音，它們也能念整句的英文、日文等外文。在控制台「互動」頁籤的選單換，按「試聽」會用選單上的聲音念「試聽內容」框裡的文字，內容可以自己改（最多 5000 字，會記住），留空就念預設的範例；也可以用 `/speak voice 雲哲` 換。換了之後所有 session 從下一次朗讀開始生效。回覆會切段，邊產生邊播；每段頭尾的靜音固定歸零，不然段與段之間會多出將近一秒的停頓。沒有金鑰、或某段產生失敗時，改用系統內建的聲音；試聽失敗時不會換聲音，只在畫面上顯示原因。
 
 選單上的聲音可以自己增減：在「互動」頁籤按「管理聲音」，第一份清單是選單上的，按「刪除」就拿掉；第二份是可以加的（向微軟查你的區域有哪些），按「加入」就放進選單。也可以用 `/speak voice remove 雲哲`、`/speak voice add 雲哲`。微軟的聲音在雲端產生，電腦上沒有要刪的檔案；刪除會連記著它的設定一起清掉。
 
@@ -116,9 +116,9 @@ hook 寫在 Claude Code 的全域設定檔裡就是開著，拿掉就是關著�
 - 你准許 Claude 操控電腦時，它按得到 App 裡的開關，跟你自己按分不出來。
 - 「最後列出沒做的事」要靠 Claude 照做。
 
-### 儀表板只在這台電腦上、而且外面的網站動不了它
+### 背景服務只在這台電腦上、而且外面的網站動不了它
 
-儀表板是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，讀寫的是跟 `/arthur`、`/speak` 同一份狀態檔，所以畫面上看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；會改東西的請求一定要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。權杖每次啟動都會換，網頁版也另外用一個每次啟動都不同的埠，所以網頁版要由 `/arthur dashboard web` 打開，重新開機或更新之後要再打開一次；直接輸入 `127.0.0.1:47321` 只會看到一頁說明。同一時間只有一個帳號的儀表板能用，另一個帳號的 App 會說明埠被占用了。版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
+背景服務是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，只給 App 的控制台和指令用，沒有網頁。它讀寫的是跟 `/arthur`、`/speak` 同一份狀態檔，所以控制台看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；瀏覽器送來的一律不理，會改東西的請求還要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。權杖每次啟動都會換。同一時間只有一個帳號的背景服務能用，另一個帳號的 App 會說明埠被占用了。控制台的版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
 
 ### token 用量怎麼換算成「占上限幾 %」
 
@@ -129,7 +129,7 @@ Anthropic 沒有公布方案上限等於多少 token，官方只給整個帳號�
 
 估算有誤差，顯示時取範圍裡最大的值，寫成小數，1 代表整個上限。限制：只有桌面 App 查得到官方百分比，在終端機使用時只記 token；對話紀錄的格式不是公開介面，Claude Code 改版後可能要跟著修；部分背景呼叫不寫進紀錄，token 會少算一些。換方案後要執行 `tokenctl plan-changed` 重新校正。
 
-儀表板的「用量」頁用同一套計算，打開時才讀檔，不花 token。只讀列入名單的資料夾：用過 `/start-record-token` 的會自動列入，最近跑過但沒列入的會在頁面上列出，按一下就能加入。「最忙 5 小時」照官方規則模擬 5 小時窗口（第一則訊息起算，滿 5 小時後重開）；一個窗口最多用到 100%，這也用來修正「1% 等於多少」的下限。
+控制台的「用量」頁用同一套計算，打開時才讀檔，不花 token。只讀列入名單的資料夾：用過 `/start-record-token` 的會自動列入，最近跑過但沒列入的會在頁面上列出，按一下就能加入。「最忙 5 小時」照官方規則模擬 5 小時窗口（第一則訊息起算，滿 5 小時後重開）；一個窗口最多用到 100%，這也用來修正「1% 等於多少」的下限。
 
 Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後會把用量存成小摘要永久保留（總開關的「每週用量總結」，預設關閉）。
 
@@ -161,8 +161,8 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 | `assistant_arthur/steps.py` | 任務清單的步驟追蹤 |
 | `assistant_arthur/backup.py` | 全域備份、專案備份、還原、每日排程 |
 | `assistant_arthur/install.py` | 安裝：skill 連結、把 hook 合併進 settings.json |
-| `assistant_arthur/winsched.py` | Windows 工作排程器（每日備份、儀表板常駐） |
-| `assistant_arthur/dashboard.py`、`dashboard_static/` | 儀表板的本機伺服器與網頁 |
+| `assistant_arthur/winsched.py` | Windows 工作排程器（每日備份、背景服務常駐） |
+| `assistant_arthur/dashboard.py` | 背景服務：控制台的資料和動作，加上定時的清理 |
 | `assistant_arthur/skills.py` | 列出全域 skill、打包安裝包 |
 | `assistant_arthur/avatar.py` | 跟桌面人物 App 的接點 |
 | `assistant_arthur/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
@@ -285,7 +285,7 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 ~/Codebase/assistant-speaker-for-c/install.sh
 ```
 
-它會：安裝 Python 3.14 和套件（uv 依照 `.python-version` 自動下載對的版本）、把 `skills/` 連結到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份成 `settings.json.bak-時間`）、裝好每天中午的備份排程與登入時啟動的儀表板。可以重複執行，已經裝好的不會重複加。
+它會：安裝 Python 3.14 和套件（uv 依照 `.python-version` 自動下載對的版本）、把 `skills/` 連結到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份成 `settings.json.bak-時間`）、裝好每天中午的備份排程與登入時啟動的背景服務。可以重複執行，已經裝好的不會重複加。
 
 ### 3. 放微軟語音金鑰（要用神經語音才需要）
 
@@ -342,7 +342,7 @@ git clone https://github.com/beethoreven/assistant-speaker-for-c.git D:\Codebase
 powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\install.ps1
 ```
 
-它會：安裝 Python 3.14 和套件、用目錄連結把 `skills/` 掛到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份）、在工作排程器建立每日備份與登入時啟動的儀表板。可以重複執行。
+它會：安裝 Python 3.14 和套件、用目錄連結把 `skills/` 掛到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份）、在工作排程器建立每日備份與登入時啟動的背景服務。可以重複執行。
 
 5. 微軟語音金鑰（要用神經語音才需要）：照 Part B 第 3 步拿到金鑰與區域，存成 `%USERPROFILE%\.config\assistant-arthur\azure.env`，內容同樣兩行。沒有金鑰時朗讀用 Windows 內建的聲音。
 
@@ -393,7 +393,7 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 ```
 
-3. 在 Claude Code 輸入 `/arthur`，應該會列出所有功能和開關狀態；再輸入 `/arthur dashboard`，應該會打開儀表板。
+3. 在 Claude Code 輸入 `/arthur`，應該會列出所有功能和開關狀態；裝了 App 的話，再輸入 `/arthur dashboard`，應該會打開控制台。
 4. 輸入 `/speak on`，再隨便問一個問題，應該會聽到回覆被念出來。
 5. 要每天中午自動做全域備份：先登入 `gh`（`gh auth login`），再選備份位置（Windows 在 Git Bash 執行，路徑換成 `D:/Codebase/assistant-speaker-for-c/...`）：
 
@@ -411,7 +411,7 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 |---|---|---|
 | `ASSISTANT_ARTHUR_LANGCHECK` | 否 | 在某個專案設成 `off` 關掉語言檢查；設成 `no-simplified` 只關簡體檢查 |
 | `ASSISTANT_ARTHUR_TTS` | 否 | 設成 `say` 強制用系統內建聲音 |
-| `ASSISTANT_ARTHUR_AZURE_VOICE` | 否 | 指定微軟聲音的名稱，可以是清單以外的；設了它的 session 會蓋過選單選的聲音，儀表板看不到這個設定 |
+| `ASSISTANT_ARTHUR_AZURE_VOICE` | 否 | 指定微軟聲音的名稱，可以是清單以外的；設了它的 session 會蓋過選單選的聲音，控制台看不到這個設定 |
 | `ASSISTANT_ARTHUR_VOICE` | 否 | 內建聲音的名稱：Mac 預設美佳；Windows 預設第一個台灣中文的 SAPI 聲音 |
 | `ASSISTANT_ARTHUR_CODEBASE` | 否 | 放所有專案的資料夾，蓋過在設定頁選的 |
 | `XDG_STATE_HOME` | 否 | 狀態資料夾的上層，預設 `~/.local/state` |
@@ -456,7 +456,7 @@ assistant-arthur is not a separate agent wrapper. Every feature is a native Clau
 | Read aloud | Stop hook + `/speak` | Reads the three fixed sections of a reply with a Microsoft neural voice |
 | Step announcements | PostToolUse hook | Says "starting next step: X" when the task list moves to the next step; needs read-aloud to be switched on first |
 | Handoff notes | Stop hook + `/handoff` | Keeps a short handoff note after every reply so a new session can pick up the work, plus one note per day for the work journal. Conversations started under a project's `.claude/worktrees/` (where Claude Code puts worktrees) count toward the original project. Also a cross-session to-do list |
-| Dashboard | Local web page | Opened with `/arthur dashboard` (add `web` to use the browser when the app is installed): one page for feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder and kept in sync between your computers once a backup location is chosen), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
+| Control panel | Window of the desktop character app | Opened with the orb at the character's upper right or `/arthur dashboard`: an overview of feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder and kept in sync between your computers once a backup location is chosen), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
 | Desktop character | Mac and Windows app ([desktop/](desktop)) | A 2D character floating on the screen: speaks replies with lip sync and expressions, and lets you talk to Claude and answer its questions beside it; the control panel is a native window of the same app |
 | Character making | The control panel's "建模" page | Give it a reference picture, generate the drawing in ChatGPT with the prepared prompt, put the result back, and it is cut into layers and rigged into a desktop character automatically. Parts the cutting step lost or drew wrong are restored from the picture. A second picture (the same drawing with eyes and mouth closed) is optional and is used for blinking and the closed mouth; it can be added after the character is finished, without cutting again |
 | Export and import a model | The control panel's "建模" page; export is under a character's 「管理」 | Saves one character as a single `.asfcm` file to share: the model, portrait, name, personality and expressions, and which voice it uses. The recipient double-clicks it or drops it on 「匯入模型」, with no character making needed; a taken name gets a number and nothing is replaced. The reference picture, prompts, drawing style and keys are not in the file, and neither is any voice data: the recipient uses their own key or download |
@@ -500,7 +500,7 @@ Unattended runs (`claude -p`) and replies that are entirely JSON are not checked
 
 Replies often mix code, tables and progress notes, which are tedious to listen to. While read-aloud is on, the UserPromptSubmit hook asks Claude to put what should be spoken under three fixed headings ("what I did", "what I did not do", "what you need to do"), and the Stop hook reads only those. This is deliberate: Claude splits the reply as it writes, rather than a program guessing the important parts afterward.
 
-Speech uses Microsoft's neural voices, with more than fifty to choose from: three Taiwanese voices, HsiaoYu (曉雨, female, default), HsiaoChen (曉臻, female) and YunJhe (雲哲, male), plus multilingual voices that speak Taiwanese Mandarin and can also read whole sentences in English, Japanese and other languages. Pick one from the menu in the dashboard's "互動" tab, where "試聽" (Preview) reads the text in the "試聽內容" box with the voice shown in the menu (edit it freely, up to 5,000 characters; it is remembered, and leaving it empty reads the default sample), or use `/speak voice 雲哲`. The change applies to every session from the next time something is read. The reply is split into chunks that are synthesized and played as they arrive; leading and trailing silence on each chunk is forced to zero, otherwise nearly a second of silence appears between chunks. Without a key, or when a chunk fails, playback falls back to the built-in system voice; a failed preview does not switch voices and shows the reason on the page instead.
+Speech uses Microsoft's neural voices, with more than fifty to choose from: three Taiwanese voices, HsiaoYu (曉雨, female, default), HsiaoChen (曉臻, female) and YunJhe (雲哲, male), plus multilingual voices that speak Taiwanese Mandarin and can also read whole sentences in English, Japanese and other languages. Pick one from the menu in the control panel's "互動" tab, where "試聽" (Preview) reads the text in the "試聽內容" box with the voice shown in the menu (edit it freely, up to 5,000 characters; it is remembered, and leaving it empty reads the default sample), or use `/speak voice 雲哲`. The change applies to every session from the next time something is read. The reply is split into chunks that are synthesized and played as they arrive; leading and trailing silence on each chunk is forced to zero, otherwise nearly a second of silence appears between chunks. Without a key, or when a chunk fails, playback falls back to the built-in system voice; a failed preview does not switch voices and shows the reason on the page instead.
 
 You can edit the voice menu yourself: press "管理聲音" (Manage voices) in the "互動" tab. The first list is what is in the menu, where "刪除" removes a voice; the second is what can be added (queried from Microsoft for your region), where "加入" adds one. `/speak voice remove 雲哲` and `/speak voice add 雲哲` do the same. Microsoft voices are generated in the cloud, so there are no files on the computer to delete; removing a voice also clears any setting that refers to it.
 
@@ -537,9 +537,9 @@ It is meant for casual reading, and for trying another way after being blocked. 
 - If you let Claude control the computer, it can press the switch in the app, and that looks the same as you pressing it.
 - Listing the skipped steps at the end depends on Claude doing so.
 
-### The Dashboard Stays on This Machine, and Other Websites Cannot Drive It
+### The Background Service Stays on This Machine, and Other Websites Cannot Drive It
 
-The dashboard is a small server that listens only on the local machine (127.0.0.1), starts at login, and reads and writes the same state files as `/arthur` and `/speak`, so the page and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; every request that changes something must carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. The token is new every time the service starts, and the web page is served on a separate port that also changes each time, so the web page has to be opened with `/arthur dashboard web`, and again after a restart or an update; typing `127.0.0.1:47321` only shows a page explaining this. Only one account's dashboard can run at a time; the app in the other account says that the port is taken. The layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
+The background service is a small server that listens only on the local machine (127.0.0.1) and starts at login. It serves only the app's control panel and the commands; there is no web page. It reads and writes the same state files as `/arthur` and `/speak`, so the control panel and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; requests from a browser are refused, and every request that changes something must also carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. The token is new every time the service starts. Only one account's service can run at a time; the app in the other account says that the port is taken. The control panel's layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
 
 ### How Token Usage Becomes "Percent of the Limit"
 
@@ -550,7 +550,7 @@ Anthropic does not publish how many tokens a plan limit equals; it only reports 
 
 The estimate has a margin of error; the largest value in the range is shown as a decimal, where 1 means the whole limit. Limitations: the official percentages are only available in the desktop app, so terminal sessions record tokens only; the transcript format is not a public interface and may need fixes after a Claude Code update; some background calls are not written to the transcript, so tokens are slightly undercounted. After switching plans, run `tokenctl plan-changed` to recalibrate.
 
-The dashboard's Usage tab uses the same calculation, reads the files only when opened, and costs no tokens. Only listed folders are read: folders where `/start-record-token` was used are added automatically, and recently used folders that are not listed appear on the page with a button to add them. "Busiest 5 hours" simulates the official 5-hour windows (each starts at the first message and reopens after 5 hours); since a window can never exceed 100%, it also sets a floor for what 1% equals.
+The control panel's Usage tab uses the same calculation, reads the files only when opened, and costs no tokens. Only listed folders are read: folders where `/start-record-token` was used are added automatically, and recently used folders that are not listed appear on the page with a button to add them. "Busiest 5 hours" simulates the official 5-hour windows (each starts at the first message and reopens after 5 hours); since a window can never exceed 100%, it also sets a floor for what 1% equals.
 
 Claude Code deletes old transcripts after about 30 days by default, so each finished week is saved as a small permanent summary (the "每週用量總結" switch, off by default).
 
@@ -582,8 +582,8 @@ The point of the backup is that Claude on a new machine can read it and know how
 | `assistant_arthur/steps.py` | Task-list step tracking |
 | `assistant_arthur/backup.py` | Global backup, project backup, restore, daily schedule |
 | `assistant_arthur/install.py` | Installer: skill links, merging hooks into settings.json |
-| `assistant_arthur/winsched.py` | Windows Task Scheduler (daily backup, dashboard service) |
-| `assistant_arthur/dashboard.py`, `dashboard_static/` | Dashboard local server and page |
+| `assistant_arthur/winsched.py` | Windows Task Scheduler (daily backup, background service) |
+| `assistant_arthur/dashboard.py` | Background service: data and actions for the control panel, plus scheduled clean-up |
 | `assistant_arthur/skills.py` | Listing global skills and building install packages |
 | `assistant_arthur/avatar.py` | Connection to the desktop character app |
 | `assistant_arthur/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
@@ -706,7 +706,7 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 ~/Codebase/assistant-speaker-for-c/install.sh
 ```
 
-It installs Python 3.14 and the packages (uv downloads the right version from `.python-version`), links `skills/` into `~/.claude/skills/`, adds the hooks to `~/.claude/settings.json` (backing up the original as `settings.json.bak-<time>`), and installs the daily backup schedule and the dashboard that starts at login. It is safe to run again; nothing is added twice.
+It installs Python 3.14 and the packages (uv downloads the right version from `.python-version`), links `skills/` into `~/.claude/skills/`, adds the hooks to `~/.claude/settings.json` (backing up the original as `settings.json.bak-<time>`), and installs the daily backup schedule and the background service that starts at login. It is safe to run again; nothing is added twice.
 
 ### 3. Add the Microsoft speech key (only for neural voices)
 
@@ -763,7 +763,7 @@ git clone https://github.com/beethoreven/assistant-speaker-for-c.git D:\Codebase
 powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\install.ps1
 ```
 
-It installs Python 3.14 and the packages, links `skills/` into `~/.claude/skills/` with directory junctions, adds the hooks to `~/.claude/settings.json` (backing up the original), and creates the daily backup and the at-logon dashboard in Task Scheduler. It is safe to run again.
+It installs Python 3.14 and the packages, links `skills/` into `~/.claude/skills/` with directory junctions, adds the hooks to `~/.claude/settings.json` (backing up the original), and creates the daily backup and the at-logon background service in Task Scheduler. It is safe to run again.
 
 5. Microsoft speech key (only for neural voices): get the key and region as in Part B step 3 and save them to `%USERPROFILE%\.config\assistant-arthur\azure.env` with the same two lines. Without a key, read-aloud uses the built-in Windows voice.
 
@@ -814,7 +814,7 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 ```
 
-3. Type `/arthur` in Claude Code; it should list every feature and its switch. Then type `/arthur dashboard`; the dashboard should open.
+3. Type `/arthur` in Claude Code; it should list every feature and its switch. If the app is installed, type `/arthur dashboard`; the control panel should open.
 4. Type `/speak on`, then ask anything; the reply should be read aloud.
 5. For the daily global backup at noon: sign in to `gh` (`gh auth login`), then choose where backups go (on Windows, run it in Git Bash with `D:/Codebase/assistant-speaker-for-c/...`):
 
@@ -832,7 +832,7 @@ None are required; defaults apply when unset.
 |---|---|---|
 | `ASSISTANT_ARTHUR_LANGCHECK` | No | Set to `off` in a project to disable the language check; `no-simplified` disables only the Simplified Chinese check |
 | `ASSISTANT_ARTHUR_TTS` | No | Set to `say` to force the built-in system voice |
-| `ASSISTANT_ARTHUR_AZURE_VOICE` | No | Name of a Microsoft voice, which may be one outside the list; it overrides the menu in sessions where it is set, and the dashboard cannot see it |
+| `ASSISTANT_ARTHUR_AZURE_VOICE` | No | Name of a Microsoft voice, which may be one outside the list; it overrides the menu in sessions where it is set, and the control panel cannot see it |
 | `ASSISTANT_ARTHUR_VOICE` | No | Built-in voice name: Meijia on Mac; on Windows, the first Taiwanese Chinese SAPI voice |
 | `ASSISTANT_ARTHUR_CODEBASE` | No | Folder holding all projects; overrides the one chosen on the settings page |
 | `XDG_STATE_HOME` | No | Parent of the state folder, default `~/.local/state` |

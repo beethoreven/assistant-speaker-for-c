@@ -250,8 +250,8 @@ echo "完成。重新開啟 Claude Code 讓新的 skill 生效。"
 """
 
 
-def package(names: list[str]) -> tuple[bytes, str, list[str], list[str]]:
-    """把指定的 skill 打包。回傳（zip 內容, 檔名, 沒放進去的檔案說明, 放進去了但含有個人資訊的檔案說明）。"""
+def package(names: list[str]) -> tuple[bytes, list[str], list[str]]:
+    """把指定的 skill 打包。回傳（zip 內容, 沒放進去的檔案說明, 放進去了但含有個人資訊的檔案說明）。"""
     available = {s["name"]: s for s in list_skills()}
     chosen = [n for n in dict.fromkeys(names) if n in available]
     if not chosen:
@@ -320,5 +320,4 @@ def package(names: list[str]) -> tuple[bytes, str, list[str], list[str]]:
 
 {personal_text}
 """)
-    filename = f"skills-{time.strftime('%Y%m%d-%H%M')}.zip"
-    return buffer.getvalue(), filename, skipped, personal
+    return buffer.getvalue(), skipped, personal
