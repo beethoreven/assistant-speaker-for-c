@@ -130,18 +130,21 @@ def _kind(path: str, whole: bool) -> str:
             if file.startswith(one.rstrip("/") + "/"):
                 return kind
         if "*" in one or "?" in one:
-            import fnmatch
-
             kept[_low(timer_file())] = "switch"
             for file, kind in kept.items():
-                if fnmatch.fnmatch(file, one) or whole and any(fnmatch.fnmatch(str(up), one) for up in _parents(file)):
+                if _matches(file, one, whole):
                     return kind
     return ""
 
 
-def _parents(path: str) -> list[str]:
-    parts = path.split("/")
-    return ["/".join(parts[:i]) for i in range(2, len(parts))]
+def _matches(file: str, pattern: str, whole: bool) -> bool:
+    """萬用字元對不對得上，一層一層比：* 不會跨過斜線，** 才會。whole：對上它的上層資料夾也算。"""
+    from fnmatch import fnmatchcase
+
+    if "**" in pattern:
+        return fnmatchcase(file, pattern)
+    parts, wanted = file.split("/"), pattern.split("/")
+    return (len(wanted) <= len(parts) if whole else len(wanted) == len(parts)) and all(map(fnmatchcase, parts, wanted))
 
 
 _SWITCH = re.compile(rf"credentialctl(?:\.py)?[\"']?\s+[\"']?(?:--)?(?:open|off)\b|{SKILL}[\"'\s]+(?:--)?(?:open|off)\b", re.I)
@@ -176,11 +179,16 @@ def _runs(name: str, rest: list[str], here: str) -> str:
     return ""
 
 
-def _said(text: str) -> str:
+# 程式裡的設定檔路徑：整個字串就是它，或一段一段接起來（home / ".claude" / "settings.json"）。文章裡提到的不算
+_QUOTED = re.compile(r"""["'`][^"'`\s]{0,300}\.claude[/\\]{1,2}settings(\.local)?\.json["'`]""")
+_JOINED = (re.compile(r"""["'`/]\.claude["'`]"""), re.compile(r"""["'`]settings(\.local)?\.json["'`]"""))
+
+
+def _said(text: str, code: bool) -> str:
     """拆不開的指令，和直接寫在指令裡的程式。"""
     if _SWITCH.search(text) or _SWITCH_CODE.search(text) or TIMER in text:
         return "switch"
-    if re.search(r"settings(\.local)?\.json", text) and ".claude" in text:
+    if (_QUOTED.search(text) or all(one.search(text) for one in _JOINED)) if code else re.search(r"settings(\.local)?\.json", text) and ".claude" in text:
         return "settings"
     if os.path.basename(shell.folders_file()) in text:
         return "folders"

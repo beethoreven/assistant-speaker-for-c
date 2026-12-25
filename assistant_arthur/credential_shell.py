@@ -157,7 +157,7 @@ def opens(token: str, here: str, hidden: bool = False) -> bool:
         return False
     if is_secret(token, here):
         return True
-    if any(c in token for c in "*?["):
+    if any(c in token for c in "*?[") and not token.endswith("/"):  # 斜線結尾的只有資料夾
         found = glob.iglob(full(token, here), include_hidden=hidden)
         return any(is_secret(f, here) for _, f in zip(range(MOST_FOLDERS), found) if os.path.isfile(f))
     return False
@@ -516,7 +516,7 @@ class Changes(Look):
     """會不會改到不能改的檔案，或執行不能由 Claude 執行的指令。
 
     kind(路徑, 連同裡面的) 回傳那個檔案是哪一種，不是就是空字串；runs(指令名稱, 參數, 目前資料夾) 回傳哪一種不能執行的；
-    said(文字) 看拆不開的指令和直接寫在指令裡的程式。找到的放在 found。"""
+    said(文字, 是不是程式) 看拆不開的指令和直接寫在指令裡的程式。找到的放在 found。"""
 
     GONE = {"rm", "unlink", "shred", "rmdir"}
     WRITTEN = {"tee", "touch", "sponge", "truncate", "chmod", "chflags", "chown"}
@@ -530,13 +530,15 @@ class Changes(Look):
         return bool(what)
 
     def unsure(self, text):
-        return self._hit(self.said(text))
+        return self._hit(self.said(text, False))
 
     def code(self, code, here, depth):
         if not CODE_WRITES.search(code):
             return False
-        named = (self.kind(full(text, here), False) for _, text in re.findall(r"(['\"])((?:\\.|(?!\1).)+)\1", code) if len(text) < 500)
-        return self._hit(self.said(code) or next(filter(None, named), ""))
+        texts = [text for _, text in re.findall(r"(['\"`])((?:\\.|(?!\1).)+)\1", code) if len(text) < 500]
+        # 程式裡的字串不是 shell 的萬用字元：「/**」是註解，不是每個檔案
+        named = (self.kind(full(text, here), False) for text in texts if not {"*", "?"} & set(text))
+        return self._hit(self.said(code, True) or next(filter(None, named), "")) or any(self.bash(text, here, depth + 1) for text in texts if " " in text)
 
     def simple(self, name, rest, reads, writes, piped, here, depth):
         plain = [w for w in rest if not w.startswith("-") and "\0" not in w]
