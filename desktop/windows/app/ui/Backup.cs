@@ -187,7 +187,7 @@ static class RestoreList
         var adds = found.Characters.Length > 0 || found.New.Length > 0;
         return Kit.Column(12, [
             .. top,
-            asks || adds ? null : Kit.Text("這台跟備份一樣，沒有要換掉或補上的。"),
+            asks || adds ? null : Kit.Text("這份備份跟這台一樣，沒有要換掉或補上的。"),
             asks ? Kit.Head("這台已經有、跟備份不一樣的") : null,
             asks ? Kit.Callout("打開的會換成備份的，原本的另外留一份。沒打開的不動。").Muted() : null,
             found.Settings ? Kit.Column(4, Kit.Toggle("助教阿蛇的開關、聲音、外觀", settings, on => Now(() => set(on))), Kit.Caption(found.Place).Muted()) : null,

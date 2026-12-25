@@ -297,7 +297,7 @@ static class Setup
         Turn(Stage.Listing);
         try
         {
-            var found = await Service.Get<Restorable>($"/api/restore?from={from}");
+            var found = await Service.Get<Restorable>($"/api/restore?from={Uri.EscapeDataString(from)}");
             if (Step != Stage.Listing) return; // 等的時候又去做別的了
             (Found, chosen) = (found, found.From);
             Turn(Stage.Choose);

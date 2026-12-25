@@ -21,7 +21,10 @@ def _isolated_config(tmp_path, monkeypatch):
 def pytest_configure(config):
     # 測試一律不碰這台真正的家目錄、設定和狀態資料夾：裡面有使用者的設定、金鑰和備份的位置。各個測試會再換成自己的；
     # 沒有換的，還有測試結束後才跑完的背景工作，會用到這一份。
-    config.stand_in = tempfile.mkdtemp(prefix="arthur-tests-")
+    spare = REPO / ".pytest-tmp" if sys.platform == "win32" else None  # 不放 AppData 的原因跟下面一樣
+    if spare:
+        spare.mkdir(exist_ok=True)
+    config.stand_in = tempfile.mkdtemp(prefix="arthur-tests-", dir=spare)
     for name, folder in (("HOME", "home"), ("USERPROFILE", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state")):
         os.environ[name] = str(Path(config.stand_in) / folder)
         Path(os.environ[name]).mkdir(exist_ok=True)

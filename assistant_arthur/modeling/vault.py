@@ -428,7 +428,7 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
             raise BackupError(f"這些檔案被 git 的忽略規則擋掉，沒有備份：{'、'.join(lost[:3])}")
         result = note or "都已經備份過了，沒有新的變更。"
         if github.staged(tree):
-            if problem := _push(tree, f"備份：{'、'.join(names) or SETTINGS_NAME}"):
+            if problem := _push(tree, github.signed(f"備份：{'、'.join(names) or SETTINGS_NAME}")):
                 return "", problem
             result = f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}"
     category_sync.agreed(shared)

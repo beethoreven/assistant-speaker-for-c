@@ -119,7 +119,7 @@ def _run(*args: str) -> subprocess.CompletedProcess:
 
 GIT_TIMEOUT = 120  # 秒，本機的指令
 TRANSFER_TIMEOUT = 600  # 秒，clone、fetch、push。被中斷不會續傳，給得太短，內容一大就每次都從頭來、每次都失敗
-TRANSFER_TOTAL = 1500  # 秒，一次備份的傳輸連重試加起來。Windows 的排程工作整個只有 1 小時，裡面要做全域和設定兩次備份
+TRANSFER_TOTAL = 1500  # 秒，一次備份的傳輸連重試加起來。Windows 的排程工作整個只有 2 小時，裡面要做全域和設定兩次備份
 TRANSFERS = ("clone", "fetch", "push")
 # 只抓主分支：每台電腦的 records-* 分支可能很大，別台用不到。寫成萬用字元，GitHub 上還是空的時候 fetch 才不會失敗
 MAIN = "+refs/heads/main*:refs/remotes/origin/main*"
@@ -238,6 +238,7 @@ def discard_broken(clone: Path, tree: Path | None = None) -> bool:
 
 MACHINES = "machines"
 AREAS = ("settings", "global_backup", "project_backup")
+BACKUPS = ("備份：", "全域設定備份（", "專案設定備份（")  # 每一版備份的提交都是這樣開頭；使用者自己在 GitHub 上改的不是
 
 
 def _read_json(name: str) -> dict:
@@ -251,15 +252,17 @@ def _read_json(name: str) -> dict:
 def machine() -> dict:
     """這台的代號 id（隨機的，跟電腦名稱無關），和 before：第一次產生代號時，這台已經在哪些網址備份過。
 
-    之後不再更新：還沒認領就中斷的備份，留下的跡象跟備份過一模一樣。這個檔不能備份或還原，不然兩台會變成同一台。"""
+    之後不再更新：還沒認領就中斷的備份，留下的跡象跟備份過一模一樣。檔案壞掉時也不看：跡象可能是這台用新位置備份時留下的。
+    這個檔不能備份或還原，不然兩台會變成同一台。"""
     if (data := _read_json("machine.json")).get("id"):
         return data
     with state.FileLock("machine.lock", wait=10):
         if (data := _read_json("machine.json")).get("id"):
             return data
-        chosen = place() or {}
-        data = {"id": secrets.token_hex(16), "before": sorted({chosen[kind] for kind in ("global", "characters") if chosen and _used(kind)})}
-        state.write_atomic(state.state_dir() / "machine.json", json.dumps(data, indent=1))
+        chosen, path = place() or {}, state.state_dir() / "machine.json"
+        before = {chosen[kind] for kind in ("global", "characters") if chosen and _used(kind)} if not path.exists() else ()
+        data = {"id": secrets.token_hex(16), "before": sorted(before)}
+        state.write_atomic(path, json.dumps(data, indent=1))
         return data
 
 
@@ -278,7 +281,7 @@ def _used(kind: str) -> bool:
 
 def _owners(tree: Path) -> dict[str, str]:
     """位置 → 那一台的代號。1.1.0 以前的版本不會記。"""
-    return {path.name: state.read_text(path).strip() for path in (tree / MACHINES).glob("*") if path.is_file()}
+    return {path.name: who for path in (tree / MACHINES).glob("*") if path.is_file() and (who := state.read_text(path).strip())}
 
 
 def slot(tree: Path, kind: str) -> str:
@@ -293,6 +296,11 @@ def slot(tree: Path, kind: str) -> str:
         return min(own, key=lambda name: (len(name), name))
     if here not in owners and chosen[kind] in me["before"]:
         return here
+    return _free(tree)
+
+
+def _free(tree: Path) -> str:
+    here, owners = state.platform_name(), _owners(tree)
     names = itertools.chain([here], (f"{here}-{number}" for number in itertools.count(2)))
     return next(name for name in names if name not in owners and not any((tree / area / name).exists() for area in AREAS))
 
@@ -302,11 +310,30 @@ def claim(tree: Path, kind: str) -> tuple[str, list[str]]:
     name = slot(tree, kind)
     if not place():
         return name, []
-    path = tree / MACHINES / name
-    if not path.exists():
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(machine()["id"] + "\n", encoding="utf-8", newline="\n")
-    return name, [f"{MACHINES}/{name}"]
+    changed = [name]
+    if _shared(tree, name):
+        (tree / MACHINES / name).unlink()
+        old, name = name, _free(tree)
+        state.notify("助教阿蛇：備份換了位置", f"另一台還沒更新的電腦也把備份放在 {old}，這台改放 {name}，不會再互相蓋掉。請把那一台也更新到最新版。")
+        changed.append(name)
+    if _owners(tree).get(name) != machine()["id"]:
+        (tree / MACHINES).mkdir(exist_ok=True)
+        (tree / MACHINES / name).write_text(machine()["id"] + "\n", encoding="utf-8", newline="\n")
+    return name, [f"{MACHINES}/{name}" for name in changed]
+
+
+def signed(message: str) -> str:
+    """備份的提交要寫是哪一台做的，_shared() 才分得出來。"""
+    return f"{message}\n\nmachine: {machine()['id']}"
+
+
+def _shared(tree: Path, name: str) -> bool:
+    """1.1.0 以前的版本不知道有 machines/，比這台晚加入的話會寫進這台的位置。看得出來：這台認領之後，還有不是這台做的備份。"""
+    claimed = git("log", "-1", "--format=%H", "--", f"{MACHINES}/{name}", cwd=tree).stdout.strip()
+    if not claimed or not (tree / MACHINES / name).exists():
+        return False
+    log = git("log", "--format=%x1e%B", f"{claimed}..HEAD", "--", *(f"{area}/{name}" for area in AREAS), cwd=tree).stdout
+    return any(one.startswith(BACKUPS) and f"machine: {machine()['id']}" not in one for one in log.split("\x1e"))
 
 
 def computers(tree: Path, kind: str, area: str) -> dict[str, str]:

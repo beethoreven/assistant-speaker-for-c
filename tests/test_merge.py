@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from assistant_arthur import avatar, dashboard, github, state, voices
+from assistant_arthur import avatar, backup, dashboard, github, state, voices
 from assistant_arthur.modeling import characters, merge, style, vault
 
 RED = "red"
@@ -621,7 +621,7 @@ def test_transfers_get_more_time_but_a_whole_backup_has_a_limit(tmp_path, monkey
         github.git("push", cwd=tmp_path)
     github.git("clone", cwd=tmp_path)
     assert given == [github.GIT_TIMEOUT, github.TRANSFER_TIMEOUT, 100, 0, github.TRANSFER_TIMEOUT]
-    assert 2 * github.TRANSFER_TOTAL < 3600  # Windows 的排程工作整個只有 1 小時，全域和設定兩次備份都在裡面
+    assert 2 * (github.TRANSFER_TOTAL + backup.SCHEDULE_WAIT) < 7200 / 2  # Windows 的排程工作整個只有 2 小時，全域和設定兩次備份都在裡面，還要留時間給不連網路的部分
 
 
 def test_a_git_failure_is_never_taken_as_no_change(tmp_path):

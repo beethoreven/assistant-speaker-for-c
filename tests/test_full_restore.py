@@ -5,6 +5,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import make_link, posix_shell
@@ -413,11 +414,13 @@ def old_version(patch):
     patch.setattr(github, "machine", lambda: {"id": "", "before": []})
     patch.setattr(github, "slot", lambda tree, kind: HERE)
     patch.setattr(github, "claim", lambda tree, kind: (HERE, []))
+    patch.setattr(github, "signed", lambda message: message)
 
 
-@pytest.mark.parametrize("repos", [1, 2])
-def test_computers_with_the_same_system_never_replace_each_other(hub, tmp_path, monkeypatch, repos):
-    if repos == 2:
+@pytest.fixture(params=[1, 2])
+def fleet(hub, tmp_path, monkeypatch, request):
+    """好幾台電腦共用備份：放在一個 repo，或全域和人物各一個。"""
+    if request.param == 2:
         for name in (github.OLD_GLOBAL, github.OLD_CHARACTERS):
             git("init", "-q", "--bare", "-b", "main", hub / f"{name}.git")
             empty = git("--git-dir", hub / f"{name}.git", "hash-object", "-t", "tree", "-w", os.devnull).strip()
@@ -442,6 +445,11 @@ def test_computers_with_the_same_system_never_replace_each_other(hub, tmp_path, 
         assert "失敗" not in result, result
         return result
 
+    return SimpleNamespace(all_repos=all_repos, saved=saved, use=use)
+
+
+def test_computers_with_the_same_system_never_replace_each_other(fleet, tmp_path, monkeypatch):
+    all_repos, saved, use = fleet.all_repos, fleet.saved, fleet.use
     with monkeypatch.context() as patch:
         old_version(patch)
         use("old", "舊的", "+10%")
@@ -487,6 +495,50 @@ def test_computers_with_the_same_system_never_replace_each_other(hub, tmp_path, 
     assert "machine.json" not in listed and Path(state.state_dir() / "machine.json").exists()
 
 
+def test_an_older_version_that_joins_later_does_not_share_a_place_for_long(fleet, monkeypatch):
+    told = []
+    monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
+    fleet.use("new", "新的", "+20%")
+    assert fleet.saved(HERE) == ("新的", "+20%")
+    with monkeypatch.context() as patch:
+        old_version(patch)
+        fleet.use("old", "舊的", "+10%")  # 不認得 machines/，寫進同一個位置
+    assert fleet.saved(HERE) == ("舊的", "+10%") and not told
+    fleet.use("new")
+    assert fleet.saved(HERE) == ("舊的", "+10%") and fleet.saved(SECOND) == ("新的", "+20%")
+    assert told and all(SECOND in text and "更新到最新版" in text for text in told)
+    before, said = fleet.all_repos("rev-list", "main"), len(told)
+    with monkeypatch.context() as patch:
+        old_version(patch)
+        fleet.use("old")
+    fleet.use("new")
+    fleet.use("old")  # 升級之後認領原本的位置
+    fleet.use("new")
+    assert fleet.saved(HERE) == ("舊的", "+10%") and fleet.saved(SECOND) == ("新的", "+20%")
+    assert len(told) == said and len(fleet.all_repos("rev-list", "main").split()) <= len(before.split()) + 2  # 只多了升級後認領的提交
+
+
+def test_what_the_owner_changes_on_github_is_not_another_computer(fleet, hub, tmp_path):
+    fleet.use("new", "新的", "+20%")
+    work = tmp_path / "web"
+    git("clone", "-q", github.place()["global"], work)
+    write(work / "global_backup" / HERE / "claude" / "CLAUDE.md", "在網頁上改的\n")
+    git("-C", work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "Update CLAUDE.md")
+    git("-C", work, "push", "-q")
+    fleet.use("new")
+    assert fleet.saved(HERE) == ("新的", "+20%") and SECOND not in fleet.all_repos("ls-tree", "-r", "--name-only", "main")
+
+
+def test_a_backup_of_only_one_kind_says_so(fleet, tmp_path, monkeypatch):
+    fleet.use("full", "完整的", "+20%")
+    move(tmp_path, monkeypatch, "half")
+    github.connect()
+    vault.backup()  # 只備份了人物和設定
+    shown = full_restore.preview()
+    assert [computer["name"].partition(" 備份")[2] for computer in shown["computers"]] == ["，只有助教阿蛇的設定）", "）"]
+    assert not shown["new"] and "claude-md" in {item["key"] for item in full_restore.preview(shown["computers"][1]["key"])["new"]}
+
+
 @pytest.fixture
 def computer(tmp_path, monkeypatch):
     """選好位置、還沒備份過的電腦，和一份不連網路的 clone。"""
@@ -529,6 +581,19 @@ def test_a_computer_that_backed_up_before_keeps_its_place(computer, kind, name, 
     assert github.slot(computer, {"characters": "global", "global": "characters"}[kind]) == SECOND  # 兩個 repo 各自判斷
     write(computer / "machines" / HERE, "別台的")
     assert github.slot(computer, kind) == SECOND
+
+
+def test_a_broken_code_never_takes_the_place_of_another_computer(computer):
+    write(computer / "global_backup" / HERE / "x", "別台的，還沒認領")
+    write(state.state_dir() / "backup-last.txt", "2026-01-01 12:00:00 已提交並推上 GitHub。")  # 這台用別的位置備份過
+    write(state.state_dir() / "machine.json", "")
+    assert github.slot(computer, "global") == SECOND and github.machine()["before"] == []
+
+
+def test_an_empty_mark_belongs_to_nobody(computer):
+    write(computer / "settings" / HERE / "x", "x")
+    write(computer / "machines" / HERE, "")
+    assert github.computers(computer, "characters", "settings") == {HERE: HERE} and github.claim(computer, "characters")[0] == SECOND
 
 
 def test_a_backup_that_never_finished_is_not_a_sign_of_an_earlier_one(computer):

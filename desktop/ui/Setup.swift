@@ -211,7 +211,8 @@ import SwiftUI
         self.from = from
         step = .listing
         do {
-            let found = try await Service.shared.get("/api/restore?from=\(from)", Restorable.self)
+            let chosen = from.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+            let found = try await Service.shared.get("/api/restore?from=\(chosen)", Restorable.self)
             if step == .listing { (self.from, step) = (found.from, .choose(found)) } // 等的時候可能又去做別的了
         } catch {
             if step == .listing { fail(error.localizedDescription) { await self.list(from: self.from) } }

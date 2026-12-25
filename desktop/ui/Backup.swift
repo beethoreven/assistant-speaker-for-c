@@ -188,7 +188,7 @@ struct RestoreList: View {
                     Label { Text(verbatim: found.settings_problem) } icon: { Image(systemName: "exclamationmark.triangle.fill") }
                         .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
                 }
-                if found.nothing { Text("備份裡沒有這種電腦可以拿回來的東西。") } else if found.same { Text("這台跟備份一樣，沒有要換掉或補上的。") }
+                if found.nothing { Text("備份裡沒有這種電腦可以拿回來的東西。") } else if found.same { Text("這份備份跟這台一樣，沒有要換掉或補上的。") }
                 // 要使用者決定的放最上面，不用捲動就看得到
                 if found.settings || !found.changed.isEmpty {
                     Text("這台已經有、跟備份不一樣的").font(.headline)

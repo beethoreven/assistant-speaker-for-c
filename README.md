@@ -163,6 +163,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 - 本機資訊掃描是用樣式比對，可能誤判：例如記憶檔裡只是寫到一個公開的信箱，也會被跳過。
 - 排程任務的時間表存在 Claude 桌面 App 裡，備份只有任務內容，還原後要在 App 裡重新建立。
 - 同一台電腦的兩個使用者帳號不能同時使用：背景服務用固定的埠，後開的那個帳號會看到說明，連不上別人的。
+- 每台電腦的備份位置認的是一個隨機代號。用系統移轉之類的方式把整個資料夾複製到新電腦，兩台會共用同一個位置，所以舊的那台不要再繼續備份。
 - 背景服務和 App 擋的是別的帳號和外面的網站。用你自己的帳號執行的程式，本來就能做你能做的事，擋不住。
 
 ---
@@ -560,6 +561,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 - The machine-information scan is pattern based and can misfire: a memory file that merely mentions a public email address is skipped too.
 - Scheduled-task timetables live inside the Claude desktop app; the backup holds only the task contents, so schedules must be recreated in the app after restoring.
 - Two user accounts on one computer cannot use it at the same time: the background service uses a fixed port, so the account that starts later sees an explanation and cannot connect to the other one's.
+- A computer is recognised in the backup by a random code. If you copy everything to a new computer (for example with Migration Assistant), both share one place in the backup, so stop backing up from the old one.
 - The background service and the app keep out other accounts and outside websites. Programs running under your own account can already do whatever you can, so they are not kept out.
 
 ---

@@ -705,7 +705,7 @@ def _push(ws: Path) -> subprocess.CompletedProcess:
 
 
 BUSY = "另一個備份正在執行，這次略過。"
-SCHEDULE_WAIT = 120  # 秒。排程剛好遇到別的備份就等它做完，不然那天就沒有備份。全域和設定各等一次，跟兩次的傳輸時限加起來要在 1 小時以內
+SCHEDULE_WAIT = 120  # 秒。排程剛好遇到別的備份就等它做完，不然那天就沒有備份。全域和設定各等一次，跟兩次的傳輸時限加起來要在排程工作的 2 小時以內
 
 
 @contextlib.contextmanager
@@ -769,7 +769,7 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
         result = f"沒有變更（{len(done)} 個項目），不用提交。"
     else:
         message = f"全域設定備份（{slot}）{time.strftime('%Y-%m-%d')}\n\n由 assistant_arthur/backup.py 自動產生。"
-        commit = _git("commit", "-q", "-m", message, "--", target, *claimed, cwd=ws)
+        commit = _git("commit", "-q", "-m", github.signed(message), "--", target, *claimed, cwd=ws)
         if commit.returncode != 0:
             result = f"提交失敗：{commit.stderr.strip()[:300]}"
         elif push:
@@ -998,7 +998,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
         _mark_project_backup(name)
         result = f"{name}：沒有變更（{saved} 個檔案）。"
     else:
-        commit = _git("commit", "-q", "-m", f"專案設定備份（{slot}）：{name}", "--", target, *claimed, cwd=ws)
+        commit = _git("commit", "-q", "-m", github.signed(f"專案設定備份（{slot}）：{name}"), "--", target, *claimed, cwd=ws)
         if commit.returncode != 0:
             return f"提交失敗：{commit.stderr.strip()[:300]}"
         if push:

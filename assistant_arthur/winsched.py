@@ -99,7 +99,7 @@ def install(name: str, args: list[str], *, done: str, daily_at: str | None = Non
     settings = (
         "$s = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
         + ("-ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew"
-           if keep_running else "-ExecutionTimeLimit (New-TimeSpan -Hours 1)")
+           if keep_running else "-ExecutionTimeLimit (New-TimeSpan -Hours 2)")
     )
     script = ";".join([
         "$ErrorActionPreference = 'Stop'",
