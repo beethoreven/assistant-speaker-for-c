@@ -150,6 +150,17 @@ def test_the_modeling_tool_does_not_block_a_reinstall():
     assert f"'{rig.home().name}'" in occupied
 
 
+def test_an_update_stops_before_deleting_when_a_program_cannot_be_written():
+    """防毒隔離過的執行檔，原本的路徑會一直被封住。先刪了舊的才發現放不進去，新的舊的就都沒有了。"""
+    script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
+    checked = re.search(r"Names := StringSplit\('([^']+)'", script)[1].split("|")
+    packaged = set(re.findall(r'"\$HERE/(\w+\.exe)"', (SCRIPTS / "package-windows.sh").read_text(encoding="utf-8")))
+    assert "{#Exe}" in checked and packaged and packaged <= {name.rsplit("\\", 1)[-1] for name in checked}
+    prepare = script.split("function PrepareToInstall(")[1].split("\nend;")[0]
+    missing, stop, present = (prepare.index(part) for part in ("Refused(Folder, False)", "app_setup stop", "Refused(Folder, True)"))
+    assert missing < prepare.index("if not Replacing then Exit") < stop < present  # 還沒停服務就先看；全新安裝也要看
+
+
 def test_choosing_a_folder_warns_about_shared_computers():
     script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
     assert re.search(r"^zh\.SelectDirBrowseLabel=多人共用.*預設位置", script, re.M) and "SelectDirBrowseLabel.Hide" not in script

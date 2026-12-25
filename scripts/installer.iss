@@ -154,20 +154,73 @@ begin
       mbConfirmation, MB_YESNO or MB_DEFBUTTON2, IDYES) = IDYES;
 end;
 
+{ 有執行檔放不進去，就回傳它的名稱；都可以就是空的。防毒隔離過的檔案，原本的路徑會一直被封住，連空的檔案都放不進去。
+  Present 是 True 時看已經在那裡的能不能換掉，False 時看還沒有的能不能放。試完都會恢復原狀。 }
+function Refused(Folder: String; Present: Boolean): String;
+var
+  Names: TArrayOfString;
+  Place, Parent: String;
+  Item, Round: Integer;
+begin
+  Result := '';
+  Names := StringSplit('{#Exe}|backend\.venv\Scripts\python.exe|backend\.venv\Scripts\pythonw.exe|backend\.venv\Scripts\uv.exe|backend\.venv\Scripts\gh.exe', ['|'], stAll);
+  for Item := 0 to GetArrayLength(Names) - 1 do
+  begin
+    Place := Folder + '\' + Names[Item];
+    if FileExists(Place) <> Present then Continue;
+    Parent := ExtractFileDir(Place);
+    if not Present then ForceDirectories(Parent);
+    // 接在後面寫空的內容，原本的檔案不會變。剛結束的程式或防毒可能還開著它，等一下再試
+    Round := 0;
+    while (Round < 10) and not SaveStringToFile(Place, '', True) do
+    begin
+      Round := Round + 1;
+      Sleep(300);
+    end;
+    if Round = 10 then Result := ExtractFileName(Place);
+    if not Present then
+    begin
+      if (Round < 10) and not DeleteFile(Place) then
+      begin
+        Sleep(500);
+        DeleteFile(Place);
+      end;
+      while (Length(Parent) >= Length(Folder)) and RemoveDir(Parent) do Parent := ExtractFileDir(Parent); // 只刪得掉空的
+    end;
+    if Result <> '' then
+    begin
+      Log('Cannot write: ' + Place);
+      Exit;
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Folder: String;
+  Folder, Name: String;
   Code: Integer;
 begin
   Result := '';
+  Folder := ExpandConstant('{app}');
   Replacing := Upgrading;
+  // 這之後就會刪掉舊的，再放新的：有放不進去的要現在就停下來，不然新的舊的都沒有。背景服務也還沒停，舊的可以照常用
+  Name := Refused(Folder, False);
+  if Name <> '' then
+  begin
+    Result := '「' + Name + '」放不進去，可能被防毒軟體隔離了。先到防毒軟體的隔離區把它還原。' + #13#10#13#10 + '現在什麼都還沒換掉。';
+    Exit;
+  end;
   if not Replacing then Exit;
   // 執行中的檔案換不掉：先停背景服務，再請 App 和每個對話連著的那支結束
-  Folder := ExpandConstant('{app}');
   Exec(Folder + '\backend\.venv\Scripts\python.exe', '-m assistant_arthur.app_setup stop', Folder + '\backend', SW_HIDE, ewWaitUntilTerminated, Code);
   // 1 才是還在執行（Link.Exit）。別的代碼是檔案壞了、跑不起來，照樣要裝，不然就沒辦法靠重裝修好
   if Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 1) then
-    Result := '{#Name}還在執行，沒辦法更新。請在螢幕右下角的圖示按右鍵、選「結束」。';
+    Result := '{#Name}還在執行，沒辦法更新。請在螢幕右下角的圖示按右鍵、選「結束」。'
+  else
+  begin
+    Name := Refused(Folder, True);
+    if Name <> '' then Result := '「' + Name + '」還在使用中，換不掉。等一下再試，還是不行就重新開機。' + #13#10#13#10 + '現在什麼都還沒換掉。';
+  end;
 end;
 
 { ---- 外觀：左邊是背景圖裡的色塊，內容排在右邊。數字是 100% 縮放時的點數 ---- }
