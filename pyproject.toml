@@ -1,6 +1,6 @@
 [project]
 name = "assistant-arthur"
-version = "1.1.0"
+version = "2.0.0"
 description = "助教阿蛇：Claude Code 的個人外掛（語言檢查、朗讀、交接紀錄、總開關）"
 # 用 3.14：最新的 3.15 沒有 opencc 1.4.2 的預編譯 wheel（只到 cp314），
 # 從原始碼編譯需要額外的建置工具。opencc 出了 cp315 wheel 就改回最新版。
