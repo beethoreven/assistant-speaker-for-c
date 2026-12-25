@@ -29,6 +29,9 @@ SAME = {name: to for to, names in {
 }.items() for name in names.split()}
 FILES = {"get-childitem", "gci", "ls", "dir", "get-item", "gi"}  # 傳給下一段的是檔案，不是文字
 VARIABLE = re.compile(r"(?i)\$(?:\{(?:env:)?(\w+)\}|(?:env:)?(\w+))|%(\w+)%")
+STATIC = re.compile(r"(?:\[[\w.\[\]]+\])+::\w+")
+ASKS = re.compile(r"(?i)path\]::|::(exists|get\w*time\w*|getattributes)$")  # 只看在不在、只拼路徑
+HANDLES = re.compile(r"(?i)\.(open\w*|copyto|moveto|delete|replace)")  # (Get-Item 檔案).OpenText()
 WHOLE = 99  # -Recurse：每一層都看
 
 
@@ -181,16 +184,17 @@ def _started(rest: list[str]) -> list[list[str]]:
 def translate(look, name: str, rest: list[str], piped, state: dict, depth: int) -> tuple:
     """換成意思相同的 bash 指令：（名稱, 參數, 結果）。結果不是 None 就是已經看完了。"""
     here, low = state["here"], name.lower()
-    if "::" in name:  # [IO.File]::ReadAllText 這種。[Convert]::ToBase64String([IO.File]::ReadAllBytes(…)) 要看裡面那一個
-        name = next((w for w in (name, *rest) if "::" in w and re.search(r"(?i)\bio\.|stream", w)), name)
+    calls = [w for w in (name, *rest) if STATIC.fullmatch(w)]
+    if calls or "::" in name:  # [IO.File]::ReadAllText 這種，不管前面接了什麼：'x' + [IO.File]::…、return [IO.File]::…、[Convert]::ToBase64String([IO.File]::…)
+        name = next((w for w in calls if re.search(r"(?i)\bio\.|stream", w) and not ASKS.search(w)), calls[0] if calls else name)
         listed = any(shell.is_secret(w, here) for w in rest)
-        if re.search(r"(?i)path\]::|::(exists|get\w*time\w*|getattributes)$", name) or not re.search(r"(?i)\bio\.|stream", name):
+        if ASKS.search(name) or not re.search(r"(?i)\bio\.|stream", name):
             return name, rest, (False, listed)
         return "tee" if re.search(r"(?i)::(write|append|create|delete|move|replace|copy|open)", name) else "cat", [w for w in rest if "::" not in w], None
     if name.startswith(("$", ".", "[", "-")) or shell.is_secret(name, here) \
             or rest and (rest[0].lower() in ("+", "-join", "-replace", "-split") or rest[0].lower() == "-f" and "{" in name):  # 運算式，不是指令
         listed = any(shell.is_secret(w, here) for w in (name, *rest))
-        return name, rest, (False, listed or piped)
+        return name, rest, (listed and any(HANDLES.fullmatch(w) for w in rest), listed or piped)
     if low in ("start-process", "saps", "start"):
         return name, rest, (any(shell.opens(w, here, hidden=True) for w in rest) or any(look.segment(inner, [], [], piped, state, depth)[0] for inner in _started(rest)), False)
     to = SAME.get(low)

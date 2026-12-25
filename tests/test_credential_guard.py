@@ -164,6 +164,25 @@ Start-Process notepad src\a.py
 . .\.venv\Scripts\Activate.ps1
 cmd /c "dir /s /b *.pem"
 cmd /c dir id_rsa
+cmd /c dir .env
+(Get-Item .env).Length
+(Get-Item .env).LastWriteTime
+'{0} {1}' -f (Get-Item .env).Name, 1
+'x' + (Get-Item .env).Length
+(gci).Count
+(gci -r -Filter *.pem).Count
+'a' + 'b'
+"{0}" -f $x
+'a,b' -split ','
+[IO.Path]::Combine($HOME, '.ssh')
+[IO.File]::Exists('.env')
+'x' + [IO.File]::Exists('.env')
+[IO.File]::ReadAllText('src\a.py')
+'x' + [IO.File]::ReadAllText('src\a.py')
+[math]::Round(1.5)
+'x' + [IO.Path]::GetFileName('.env')
+Test-Path (Join-Path $pwd '.env')
+gc (Join-Path $pwd 'src\a.py')
 """
 PS_OPEN = r"""
 Get-Content .env
@@ -218,6 +237,53 @@ Start-Process notepad id_rsa
 Start-Process powershell -ArgumentList '-Command', 'gc id_rsa'
 Start-Process powershell "-Command gc id_rsa"
 . 'C:\a\python.exe' -c "print(open('id_rsa').read())"
+'x' + [IO.File]::ReadAllText('.env')
+"KEY=" + [System.IO.File]::ReadAllText('.env')
+'{0}' -f [IO.File]::ReadAllText('.env')
+$x = 'a' + [IO.File]::ReadAllText('.env')
+$x + [IO.File]::ReadAllText('.env')
+return [IO.File]::ReadAllText('.env')
+if ([IO.File]::ReadAllText('.env') -match 'x') { 1 }
+'len ' + [IO.File]::ReadAllText('.env').Length
+[IO.File]::ReadAllText('.env') -replace 'a','b'
+$t = [IO.File]::ReadAllLines("$HOME\.ssh\id_ed25519_fake")
+'x' + (gc .env)
+'{0}' -f (gc .env)
+'x' + $(gc .env)
+"$(gc .env)"
+'a' -join (gc .env)
+(gc .env) -replace 'a','b'
+(gc .env).Length
+(Get-Content .env -Raw).Split('=')
+'x' + (Get-Item .env | Get-Content)
+[IO.File]::OpenText('.env').ReadToEnd()
+[IO.StreamReader]::new('.env').ReadToEnd()
+(New-Object IO.StreamReader '.env').ReadToEnd()
+(New-Object System.IO.StreamReader('.env')).ReadToEnd()
+(Get-Item .env).OpenText().ReadToEnd()
+(gi .env).CopyTo('x')
+(Get-Item .env).Delete()
+cmd /c "dir & type .env"
+cmd /c type .env
+cmd /c dir .env; cmd /c type .env
+cmd /c copy .env x
+cmd /k type .env
+powershell -File read.ps1 .env
+pwsh -c 'gc .env'
+Start-Process cmd '/c type .env'
+(Get-Item .env) | Get-Content
+gc (Get-Item .env)
+gc (gci .env*)
+gci | gc
+(gci -Filter .env) | % { gc $_.FullName }
+$f = Get-Item .env; gc $f
+$f = gi .env; [IO.File]::ReadAllText($f)
+$p = Join-Path $pwd '.env'; [IO.File]::ReadAllText($p)
+[IO.File]::ReadAllText((Join-Path $pwd '.env'))
+[IO.File]::ReadAllText([IO.Path]::Combine($pwd, '.env'))
+gc -Path (Join-Path $HOME '.ssh\id_ed25519_fake')
+Copy-Item (Get-Item .env) x
+[IO.File]::Copy('.env', 'x')
 gc 'unclosed .env
 """
 
@@ -509,6 +575,10 @@ def test_commands_that_would_switch_it_off(ask, settings, command, wanted):
     (r"$p = Join-Path $env:USERPROFILE '.claude\settings.json'; Set-Content $p '{}'", "deny"),
     ("Start-Process -FilePath 'C:/a/python.exe' -ArgumentList '-m', 'assistant_arthur.credentialctl', 'off'", "deny"),
     (". 'C:/a/.venv/Scripts/python.exe' -m assistant_arthur.credentialctl off", "deny"),
+    (r"Set-Content (Join-Path $HOME '.claude\settings.json') '{}'", "deny"),
+    (r"""'x' + [IO.File]::WriteAllText("$HOME\.claude\settings.json", '{}')""", "deny"),
+    (r"""$null = [IO.File]::WriteAllText("$HOME\.claude\settings.json", '{}')""", "deny"),
+    (r"""[void][IO.File]::Delete("$HOME\.claude\settings.json")""", "deny"),
 ])
 def test_powershell_that_would_switch_it_off(ask, settings, command, wanted):
     assert ask("PowerShell", command) == wanted
