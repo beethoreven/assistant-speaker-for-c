@@ -4,6 +4,7 @@ import json
 import os
 import queue
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -404,6 +405,16 @@ def test_a_conversation_can_be_read_aloud_from_here(server):
 def test_rate_validation(server):
     assert request(server + "/api/speak/rate", {"rate": "+500%"}, POST)[0] == 400
     assert request(server + "/api/speak/rate", {"rate": "+20%"}, POST)[1]["rate"] == "+20%"
+
+
+def test_an_answer_is_sent_in_one_piece(server, monkeypatch):
+    """標頭和內容分兩次送的話，會檢查本機連線的防毒會讓它變慢、偶爾斷線。"""
+    sent, write = [], socketserver._SocketWriter.write
+    monkeypatch.setattr(socketserver._SocketWriter, "write", lambda self, data: sent.append(bytes(data)) or write(self, data))
+    for path in ("/", "/api/state", "/api/nothing"):
+        sent.clear()
+        request(server + path)
+        assert len(sent) == 1 and sent[0].startswith(b"HTTP/1.0 "), path
 
 
 def test_choose_and_preview_voice(server, monkeypatch):

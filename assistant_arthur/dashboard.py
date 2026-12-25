@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -716,6 +717,8 @@ class Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest((self.headers.get("X-Arthur-Token") or "").encode(), token().encode())
 
     def _send(self, status: int, body: bytes, ctype: str, **headers: str) -> None:
+        # 標頭和內容要一次送出去：會檢查本機連線的防毒，遇到分兩次送的會變慢，偶爾還會在中間斷線
+        out, self.wfile = self.wfile, io.BytesIO()
         try:
             self.send_response(status)
             self.send_header("Content-Type", ctype)
@@ -727,7 +730,11 @@ class Handler(BaseHTTPRequestHandler):
             for name, value in headers.items():
                 self.send_header(name.replace("_", "-"), value)
             self.end_headers()
-            self.wfile.write(body)
+            head = self.wfile.getvalue()
+        finally:
+            self.wfile = out
+        try:
+            self.wfile.write(head + body)
         except ConnectionError:  # 還沒送完分頁就關了，不是伺服器的錯
             self.close_connection = True
 
