@@ -14,6 +14,7 @@ import os
 import posixpath
 import re
 import shlex
+import time
 
 WINDOWS = os.name == "nt"
 
@@ -47,6 +48,7 @@ FOLDER_IGNORES = re.compile(r"(?i)^(google-services\.json|\.?credentials\.json|.
 SSH_PUBLIC = re.compile(r"(?i)^(.*\.pub|config|known_hosts.*|authorized_keys)$")
 SKIPPED_FOLDERS = {"node_modules", ".git", ".venv", "venv", "dist", "build", "__pycache__"}
 MOST_FOLDERS = 2000
+MOST_SECONDS = 5  # 一個動作最多花多久看資料夾裡有什麼：硬碟慢、網路磁碟連不上時，超過 hook 的時限就等於沒有檢查
 
 # ---- 指令 ----
 
@@ -59,9 +61,10 @@ NAME_ONLY = {"ls", "stat", "test", "[", "[[", "echo", "printf", "du", "basename"
 SEARCHERS = {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "jq"}
 SKIP_NEXT = {"-e", "--regexp", "-A", "-B", "-C", "-m", "-g", "--glob", "--include", "--exclude", "--exclude-dir", "-t", "--type"}
 TEXT_OPTIONS = {"--body", "-b", "--title", "-t", "--notes", "-n", "--message", "-m", "--subject", "--description", "-d"}
-INTERPRETERS = {"python", "python3", "pythonw", "node", "ruby", "perl", "osascript", "deno", "bun"}
+INTERPRETERS = {"python", "python3", "pythonw", "py", "node", "ruby", "perl", "osascript", "deno", "bun"}
 CODE_OPTIONS = {"-c", "-e", "-p", "-pe", "-ne", "--eval", "--print"}
 SHELLS = {"bash", "sh", "zsh", "eval", "ssh"}
+RUN_FILE = {"bash", "sh", "zsh", "source", "."}  # 後面接一個檔案，就是執行那個檔案
 POWERSHELLS = {"powershell", "pwsh", "cmd"}
 GIT_NAME_ONLY = {"ls-files", "ls-tree", "check-ignore", "status", "commit", "rev-list", "rev-parse", "config", "push", "pull",
                  "fetch", "tag", "branch", "clone", "remote", "log"}
@@ -76,6 +79,11 @@ VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
 
 def home() -> str:
     return os.path.expanduser("~").replace("\\", "/")
+
+
+def program_name(word: str) -> str:
+    """python.exe、python3.14 都是 python。"""
+    return re.sub(r"(?i)\.(exe|cmd|bat)$", "", re.sub(r"(?i)^(pythonw?)[\d.]+(?=$|\.exe$)", r"\1", word))
 
 
 def slashes(text: str) -> str:
@@ -94,6 +102,7 @@ def full(part: str, here: str) -> str:
 
 
 _own: list[str] | None = None
+_until = float("inf")
 
 
 def folders_file() -> str:
@@ -101,9 +110,9 @@ def folders_file() -> str:
 
 
 def forget() -> None:
-    """下一次要用到時，重新讀使用者列的資料夾。"""
-    global _own
-    _own = None
+    """新的一個動作：重新讀使用者列的資料夾，重新算時間。"""
+    global _own, _until
+    _own, _until = None, time.monotonic() + MOST_SECONDS
 
 
 def own_folders() -> list[str]:
@@ -125,6 +134,11 @@ def commands_in(text: str) -> list[str]:
     found = [text[start + 2:end]] if 0 <= start < end else []
     parts = (text[:start] + text[end + 1:] if found else text).split("`")
     return found + parts[1:len(parts) - 1:2]
+
+
+def elsewhere(path: str) -> bool:
+    """網路上的位置（//主機/資料夾）只比對文字：在 Windows 上去看它，會真的連到那台主機，連不到時每個要等一秒以上。"""
+    return WINDOWS and path.startswith("//")
 
 
 def is_secret(token: str, here: str) -> bool:
@@ -157,7 +171,7 @@ def opens(token: str, here: str, hidden: bool = False) -> bool:
         return False
     if is_secret(token, here):
         return True
-    if any(c in token for c in "*?[") and not token.endswith("/"):  # 斜線結尾的只有資料夾
+    if any(c in token for c in "*?[") and not token.endswith("/") and not elsewhere(full(token, here)):  # 斜線結尾的只有資料夾
         found = glob.iglob(full(token, here), include_hidden=hidden)
         return any(is_secret(f, here) for _, f in zip(range(MOST_FOLDERS), found) if os.path.isfile(f))
     return False
@@ -185,7 +199,7 @@ def holds_secret(folder: str, deep: int = 3) -> bool:
                     or (name in {"hosts.yml", "hosts.yaml"} and os.path.basename(where) == "gh"):
                 return True
         seen += 1
-        if seen > MOST_FOLDERS:
+        if seen > MOST_FOLDERS or time.monotonic() > _until:  # 看不完就當作有
             return True
         folders[:] = [] if where.replace("\\", "/").count("/") - base >= deep else [
             f for f in folders if f not in SKIPPED_FOLDERS and allowed(os.path.join(where, f))]
@@ -239,7 +253,7 @@ class Look:
 
         def take(m):
             line = command[:m.start()].rsplit("\n", 1)[-1]
-            bodies.append((set(re.findall(r"[\w.-]+", line)), m[1], m[4]))
+            bodies.append(({program_name(w) for w in re.findall(r"[\w.-]+", line)}, m[1], m[4]))
             return " " + m[3]
 
         text = HEREDOC.sub(take, command)
@@ -294,17 +308,19 @@ class Look:
 
         def leave():
             nonlocal words, reads, writes, piped
-            listed = finish(False)
+            state.pop("made", None)
+            listed = self.flows(finish(False))
+            made = state.pop("made", "")
             if stack:
                 words, reads, writes, piped, item = stack.pop()
                 state["known"].pop("_", None)
                 if item is not None:
                     state["known"]["_"] = item
-                if listed:
+                if listed or made:
                     if words and words[-1].endswith("$"):
-                        words[-1] = words[-1][:-1] + SECRET_MARK
+                        words[-1] = words[-1][:-1] + (made or SECRET_MARK)
                     else:
-                        words.append(SECRET_MARK)
+                        words.append(made or SECRET_MARK)
 
         for is_mark, token in tokens:
             if is_mark:
@@ -360,7 +376,7 @@ class Look:
                 return VARIABLE.sub(lambda m: known.get(m[1] or m[2], os.environ.get(m[1] or m[2], m[0])), text)
 
         words, reads, writes = ([fill(w) for w in some] for some in (words, reads, writes))
-        while words and (words[0].lower() in PREFIXES or re.match(r"^\w+=", words[0])):
+        while words and (words[0].lower() in PREFIXES or re.match(r"^\w+=", words[0]) or state.get("powershell") and words[0] == "." and len(words) > 1):
             first = words.pop(0)
             if "=" in first:
                 key, value = first.split("=", 1)
@@ -368,7 +384,7 @@ class Look:
         if not words:
             return self.simple("", [], reads, writes, piped, state["here"], depth)
         here, name, rest = state["here"], posixpath.basename(words[0].replace("\\", "/") if WINDOWS or state.get("powershell") else words[0]), words[1:]
-        name = re.sub(r"(?i)\.(exe|cmd|bat)$", "", name)
+        name = program_name(name)
 
         def again(inner):
             return self.segment(inner, reads, writes, piped, state, depth)
@@ -398,11 +414,19 @@ class Look:
         if name == "cd":
             state["here"] = full(next((w for w in rest if not w.startswith("-")), "~"), here)
             return False, False
+        if name in RUN_FILE and not any(re.fullmatch(r"-\w*c\w*", w) for w in rest):  # bash 檔案 參數：跟直接執行那個檔案一樣
+            file = next((i for i, w in enumerate(rest) if not w.startswith("-")), None)
+            if file is not None and again(rest[file:])[0]:
+                return True, False
         if name in SHELLS or name in POWERSHELLS:
             shell = self.powershell if name in POWERSHELLS else shell if name == "eval" else self.bash
             if any(shell(w, here, depth + 1) for w in rest if " " in w):
                 return True, False
-            if name in {"eval", *POWERSHELLS} and shell(" ".join(w for w in rest if not re.match(r"(?i)[-/](c|command|noprofile|nologo|noninteractive)$", w)), here, depth + 1):
+            if name in POWERSHELLS:  # -Command、/c 後面整個都是指令。Git Bash 裡要寫成 //c
+                at = next((i for i, w in enumerate(rest) if re.fullmatch(r"(?i)//?[ck]", w) or len(w) > 1 and "-command".startswith(w.lower())), None)
+                if at is not None:
+                    return shell(" ".join(rest[at + 1:]), here, depth + 1) or self.simple("sh", rest[:at], reads, writes, False, here, depth)[0], False
+            if name in {"eval", *POWERSHELLS} and shell(" ".join(w for w in rest if not re.match(r"(?i)-(noprofile|nologo|noninteractive)$", w)), here, depth + 1):
                 return True, False
             return self.simple("sh", [w for w in rest if " " not in w], reads, writes, False, here, depth)[0], False
         return self.simple(name, rest, reads, writes, piped, here, depth)

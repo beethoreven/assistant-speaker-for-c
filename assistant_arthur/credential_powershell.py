@@ -121,7 +121,7 @@ def filler(known: dict):
             return shell.home()
         return known.get(name.lower(), os.environ.get(name, m[0]))
 
-    return lambda text: VARIABLE.sub(value, text)
+    return lambda text: VARIABLE.sub(value, re.sub(r"(?i)\$\((\$(?:env:)?\w+)\)", r"\1", text))  # "$($env:X)\a" 跟 "$env:X\a" 一樣
 
 
 def assign(look, words: list[str], reads: list[str], writes: list[str], piped, state: dict, depth: int):
@@ -135,8 +135,12 @@ def assign(look, words: list[str], reads: list[str], writes: list[str], piped, s
     if len(rest) == 1:  # 一個值，不是指令
         state["known"][name] = filler(state["known"])(rest[0])
         return False, shell.is_secret(state["known"][name], state["here"])
+    state.pop("made", None)
     hit, listed = look.segment(rest, reads, writes, piped, state, depth) if rest else (False, False)
     state["known"].pop(name, None)
+    if made := state.pop("made", ""):
+        state["known"][name] = made
+        return hit, listed
     if look.flows(listed) if listed else any(shell.is_secret(w, state["here"]) for w in rest):
         state["known"][name] = shell.SECRET_MARK
     return hit, listed
@@ -161,23 +165,44 @@ def _named(rest: list[str], *names: str) -> tuple[list[str], list[str]]:
     return values, plain
 
 
+def _started(rest: list[str]) -> list[list[str]]:
+    """Start-Process 執行的是什麼。-ArgumentList 可以是一個一個，也可以是一整串。"""
+    words, skip = [], False
+    for w in rest:
+        if skip:
+            skip = False
+        elif re.fullmatch(r"(?i)-(verb|windowstyle|workingdirectory|credential|redirectstandard\w+)", w):
+            skip = True
+        elif not re.fullmatch(r"(?i)-(file\w*|arg\w*|wait|nonewwindow|passthru|loaduserprofile|usenewenvironment)", w):
+            words.append(w)
+    return [words, [*words[:1], *" ".join(words[1:]).split()]] if words else []
+
+
 def translate(look, name: str, rest: list[str], piped, state: dict, depth: int) -> tuple:
     """換成意思相同的 bash 指令：（名稱, 參數, 結果）。結果不是 None 就是已經看完了。"""
     here, low = state["here"], name.lower()
-    if "::" in name:  # [IO.File]::ReadAllText 這種
+    if "::" in name:  # [IO.File]::ReadAllText 這種。[Convert]::ToBase64String([IO.File]::ReadAllBytes(…)) 要看裡面那一個
+        name = next((w for w in (name, *rest) if "::" in w and re.search(r"(?i)\bio\.|stream", w)), name)
         listed = any(shell.is_secret(w, here) for w in rest)
         if re.search(r"(?i)path\]::|::(exists|get\w*time\w*|getattributes)$", name) or not re.search(r"(?i)\bio\.|stream", name):
             return name, rest, (False, listed)
-        return "tee" if re.search(r"(?i)::(write|append|create|delete|move|replace|copy|open)", name) else "cat", rest, None
-    if name.startswith(("$", ".", "[", "-")) or shell.is_secret(name, here):  # 運算式，不是指令
+        return "tee" if re.search(r"(?i)::(write|append|create|delete|move|replace|copy|open)", name) else "cat", [w for w in rest if "::" not in w], None
+    if name.startswith(("$", ".", "[", "-")) or shell.is_secret(name, here) \
+            or rest and (rest[0].lower() in ("+", "-join", "-replace", "-split") or rest[0].lower() == "-f" and "{" in name):  # 運算式，不是指令
         listed = any(shell.is_secret(w, here) for w in (name, *rest))
         return name, rest, (False, listed or piped)
+    if low in ("start-process", "saps", "start"):
+        return name, rest, (any(shell.opens(w, here, hidden=True) for w in rest) or any(look.segment(inner, [], [], piped, state, depth)[0] for inner in _started(rest)), False)
     to = SAME.get(low)
     if to is None:
         return low if shell.WINDOWS else name, rest, None
     rest = _options(rest)
     flags = {w.lower() for w in rest if w.startswith("-")}
     deep = any("-recurse".startswith(f) and len(f) > 1 for f in flags) or "/s" in {w.lower() for w in rest}
+    if low == "join-path":  # 拼出來的路徑要接著往下傳：$p = Join-Path …、gc (Join-Path …)
+        named, plain = _named(rest, "-path", "-childpath", "-additionalchildpath")
+        state["made"] = "/".join(shell.slashes(w).rstrip("/") for w in [*named, *plain])
+        return to, rest, (False, shell.is_secret(state["made"], here))
     if to == "true":
         listed = any(shell.is_secret(w, here) for w in rest)
         return to, rest, (False, ("files" if isinstance(piped, tuple) or piped == "files" else "names") if listed else piped)

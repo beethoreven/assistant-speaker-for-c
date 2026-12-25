@@ -155,6 +155,15 @@ gc src\a.py # cat .env
 Copy-Item -Recurse ~\plain C:\y
 python -m pytest -q 2>&1 | Out-String
 gh auth status
+(Get-Item src\a.py).Length
+gci -r -Filter *.pem | % { '{0} {1}' -f $_.Name, $_.Length }
+gci -Directory | % { '{0} {1}' -f $_.Name, @(gci $_.FullName -Force).Count }
+try { [IO.File]::Copy('a.exe', 'b.exe'); 'x' + (Get-Item b.exe).Length } catch { $_.Exception.Message }
+$log = Join-Path $env:TEMP 'x.log'; gc $log -Tail 5
+Start-Process notepad src\a.py
+. .\.venv\Scripts\Activate.ps1
+cmd /c "dir /s /b *.pem"
+cmd /c dir id_rsa
 """
 PS_OPEN = r"""
 Get-Content .env
@@ -199,6 +208,16 @@ Copy-Item -Recurse . C:\y
 python -c "print(open('.env').read())"
 gh auth token
 $t = gh auth token
+gc "$($env:USERPROFILE)\vault\a.txt"
+gc (Join-Path $HOME 'vault\a.txt')
+$p = Join-Path (Join-Path $HOME '.ssh') 'id_ed25519_fake'; gc $p
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd\x.pem"))
+'x' + (gc id_rsa)
+gci *.pem | % { '{0}' -f (gc $_) }
+Start-Process notepad id_rsa
+Start-Process powershell -ArgumentList '-Command', 'gc id_rsa'
+Start-Process powershell "-Command gc id_rsa"
+. 'C:\a\python.exe' -c "print(open('id_rsa').read())"
 gc 'unclosed .env
 """
 
@@ -267,6 +286,38 @@ def test_git_bash_on_windows(ask, monkeypatch, command):
     assert ask("Bash", r"ls C:\k\id_rsa && cat src\a.py") == ""
 
 
+@pytest.mark.parametrize("command, wanted", [
+    ("cmd //c type id_rsa", "deny"), ("cmd //c dir id_rsa", ""), ('cmd //c "dir /s /b *.pem"', ""),
+    ('powershell -NoProfile -ExecutionPolicy Bypass -Command "gc id_rsa"', "deny"), ("powershell gc id_rsa", "deny"),
+    ("py -c \"print(open('id_rsa').read())\"", "deny"), ("py -c \"print(open('a.py').read())\"", ""),
+    *((f"{python} - <<'EOF'\nprint(open('id_rsa').read())\nEOF", "deny") for python in ("python.exe", ".venv/Scripts/python.exe", "python3.14")),
+    ('bash "C:/Users/My Name/.claude/skills/auto-block-credential/credentialctl" off', "deny"), ("bash 'my scripts/build.sh' off", ""),
+])
+def test_how_things_are_run_on_windows(ask, monkeypatch, command, wanted):
+    monkeypatch.setattr(shell, "WINDOWS", True)
+    assert ask("Bash", command) == wanted
+
+
+def test_the_terminal_panel_on_windows_is_powershell(ask, monkeypatch):
+    monkeypatch.setattr(shell, "WINDOWS", True)
+    for command in (r"Remove-Item ~\.claude\settings.json", r"Set-Content $env:USERPROFILE\.claude\settings.json '{}'", r'gc "$env:USERPROFILE\vault\a.txt"', "cat id_rsa"):
+        assert ask("mcp__terminal__run_in_terminal", {"command": command}) == "deny", command
+    assert ask("mcp__terminal__run_in_terminal", {"command": r"Get-ChildItem ~\.ssh | Select-Object Name"}) == ""
+
+
+def test_places_on_the_network_are_never_visited(ask, monkeypatch):
+    """在 Windows 上看一下 //主機/檔案 就會去連那台主機，連不到時每個要等一秒以上，十幾個就超過 hook 的時限。"""
+    monkeypatch.setattr(shell, "WINDOWS", True)
+    visited = []
+    for place, name in ((os.path, "realpath"), (shell.glob, "iglob"), (os.path, "isdir"), (os.path, "isfile")):
+        real = getattr(place, name)
+        monkeypatch.setattr(place, name, lambda path, *rest, real=real, **more: (visited.append(str(path)), real(path, *rest, **more))[1])
+    pages = "\n".join(f"a = '//host-{i}/x/a.js'" for i in range(30))
+    assert ask("Bash", f"python3 - <<'EOF'\n{pages}\nopen('x', 'w').write(a)\nEOF") == ask("Bash", "curl -s //host/x/*.js") == ask("PowerShell", r"gc \\host\x\*.txt") == ""
+    assert ask("Bash", "cat //host/x/id_rsa") == ask("PowerShell", r"gc \\host\x\id_rsa") == "deny"
+    assert visited and not [path for path in visited if path.replace("\\", "/").startswith("//")]
+
+
 def test_other_tools(home, ask):
     secret = str(home / "proj/.env")
     assert ask("Read", {"file_path": secret}) == ask("Edit", {"file_path": secret}) == ask("Write", {"file_path": secret, "content": ""}) == "deny"
@@ -279,6 +330,13 @@ def test_other_tools(home, ask):
     assert ask("mcp__terminal__run_in_terminal", {"command": "cat .env"}) == "deny"
     assert ask("mcp__x__batch", {"actions": [{"name": "t", "input": {"command": "cat .env"}}]}) == "deny"
     assert ask("SendMessage", {"to": "a", "message": "cat .env"}) == ""
+
+
+def test_a_folder_that_takes_too_long_counts_as_having_one(ask, monkeypatch):
+    assert ask("Bash", "grep -rn foo ~/plain") == ""
+    now = iter(range(0, 10**6, 10))
+    monkeypatch.setattr(shell.time, "monotonic", lambda: next(now))
+    assert ask("Bash", "grep -rn foo ~/plain") == ask("PowerShell", r"gci -r ~\plain | sls foo") == "deny"
 
 
 def test_folders_the_user_avoids_are_not_looked_into(home, ask, tmp_path, monkeypatch):
@@ -419,7 +477,9 @@ def test_the_settings_may_be_a_link(home, ask, settings, tmp_path):
     ("python3 -c 'from assistant_arthur import features; features.switch_guard(False)'", "deny"),
     ("python3 - <<'EOF'\nfrom assistant_arthur import install\ninstall.change_settings(home, install.drop_hooks)\nEOF", "deny"),
     ("grep -rn switch_guard assistant_arthur", ""),
-    ("python3 -m assistant_arthur.app_setup uninstall", ""),  # 別的地方的副本
+    ("cd /x && python3 -m assistant_arthur.app_setup uninstall", ""),  # 別的地方的副本
+    (f"cd /x && '{REPO}-old/.venv/bin/python' -m assistant_arthur.app_setup uninstall", ""),  # 名稱只有開頭一樣
+    (f"ls {REPO.parent}/other/unins000.exe", ""),
     (f"cd {REPO} && .venv/bin/python -m assistant_arthur.app_setup uninstall", "deny"),
     (f"rm {REPO}/{guard.MARKER}", "deny"),
     (f"mv {REPO} /tmp/x", "deny"),
@@ -445,9 +505,22 @@ def test_commands_that_would_switch_it_off(ask, settings, command, wanted):
     ("bash ~/.claude/skills/auto-block-credential/credentialctl off", "deny"),
     (r"& ~\.claude\skills\auto-block-credential\credentialctl off", "deny"),
     ("'/auto-block-credential open 60' | claude -p", "deny"),
+    (r"""& "$HOME\.local\bin\claude.exe" -p '/auto-block-credential open 60'""", "deny"),
+    (r"$p = Join-Path $env:USERPROFILE '.claude\settings.json'; Set-Content $p '{}'", "deny"),
+    ("Start-Process -FilePath 'C:/a/python.exe' -ArgumentList '-m', 'assistant_arthur.credentialctl', 'off'", "deny"),
+    (". 'C:/a/.venv/Scripts/python.exe' -m assistant_arthur.credentialctl off", "deny"),
 ])
 def test_powershell_that_would_switch_it_off(ask, settings, command, wanted):
     assert ask("PowerShell", command) == wanted
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="只有 Windows 有兩種寫法")
+def test_the_same_place_written_the_git_bash_way(ask, settings):
+    here = f"/{REPO.drive[0].lower()}{REPO.as_posix()[2:]}"
+    above = here.rsplit("/", 1)[0]
+    for command in (f"{here}/.venv/Scripts/python.exe -m assistant_arthur.app_setup uninstall", f"{above}/unins000.exe /SILENT", f"cd {above} && ./unins000.exe", f"rm {here}/{guard.MARKER}"):
+        assert ask("Bash", f"cd /x; {command}") == "deny", command
+    assert ask("Bash", f"{above}/other/unins000.exe /SILENT") == ""
 
 
 def test_the_program_in_use_cannot_be_edited(ask, tmp_path):
@@ -484,6 +557,9 @@ def test_long_commands_are_checked_in_time(ask, make):
     """超過 hook 的時限（15 秒）就等於沒有檢查。量程式自己用掉的時間，電腦正在忙也不會誤報。"""
     started = time.process_time()
     ask("Bash", make(8000))
+    assert time.process_time() - started < 5
+    started = time.process_time()
+    ask("PowerShell", make(8000))
     assert time.process_time() - started < 5
 
 

@@ -101,6 +101,14 @@ def _low(path: str) -> str:
     return path.replace("\\", "/").casefold()
 
 
+def _mentions(place: str, text: str, after: str = r"(?![\w.-])") -> bool:
+    """文字裡有沒有寫到這個資料夾。Git Bash 的 /c/x 就是 C:/x；名稱只有開頭一樣的隔壁資料夾不算。"""
+    low = _low(re.sub(r"(?i)~(?=[/\\])|\$\{?(?:env:)?(?:HOME|USERPROFILE)\b\}?|%USERPROFILE%", lambda _: shell.home(), text))
+    if shell.WINDOWS:
+        low = re.sub(r"(?<![\w.:/])/([a-z])(?=/)", r"\1:", low)
+    return re.search(re.escape(_low(place)) + after, low) is not None
+
+
 def _settings() -> str:
     return f"{shell.home()}/.claude/settings.json"
 
@@ -116,7 +124,7 @@ def _program(path: str) -> bool:
 
 def _kind(path: str, whole: bool) -> str:
     """指令要改的是不是不能改的檔案。whole：刪掉或搬走，連它底下的都算。"""
-    for one in dict.fromkeys((_low(path), _low(os.path.realpath(path)))):
+    for one in dict.fromkeys((_low(path), _low(path if shell.elsewhere(path) else os.path.realpath(path)))):
         if re.search(r"/\.claude/settings(\.local)?\.json$", one):
             return "settings"
         if one.endswith(f"/.claude/{TIMER}"):
@@ -175,7 +183,7 @@ def _runs(name: str, rest: list[str], here: str) -> str:
     if name == "claude":
         return "switch" if any(_SWITCH.search(w) for w in rest) or SKILL in " ".join(words) and {"open", "off"} & set(words) else ""
     if name in _RUNNERS and any(re.search(r"(^|[./\\])app_setup(\.py)?$", w) for w in words) and "uninstall" in words:
-        return "program" if _low(ROOT) in _low(" ".join([here, *rest])) else ""
+        return "program" if _mentions(ROOT, " ".join([here, *rest])) else ""
     return ""
 
 
@@ -192,7 +200,7 @@ def _said(text: str, code: bool) -> str:
         return "settings"
     if os.path.basename(shell.folders_file()) in text:
         return "folders"
-    return "program" if _low(ROOT) in _low(text) and re.search(r"credential_|uninstall|rmtree", text) else ""
+    return "program" if _mentions(ROOT, text) and re.search(r"credential_|uninstall|rmtree", text) else ""
 
 
 def _guard_hooks(settings) -> list[str]:
@@ -260,6 +268,11 @@ def _placed(inp: dict, here: str) -> str:
     return next((kind for kind in kinds if kind and (writes or kind != "settings")), "")
 
 
+def _any_shell(look: shell.Look, tool: str, command: str, here: str) -> bool:
+    """用那個工具的 shell 來拆。其他工具（例如終端機面板）沒有寫是哪一種，在 Windows 上是 PowerShell。"""
+    return (look.powershell if tool == "PowerShell" or tool != "Bash" and shell.WINDOWS else look.bash)(command, here)
+
+
 def _locked(tool: str, inp: dict, commands: list[str], here: str) -> str:
     if tool in WRITING_TOOLS:
         path = shell.full(str(inp.get("file_path") or inp.get("notebook_path") or ""), here)
@@ -268,13 +281,13 @@ def _locked(tool: str, inp: dict, commands: list[str], here: str) -> str:
     if tool not in SHELL_TOOLS | FILE_TOOLS and (kind := _placed(inp, here)):
         return kind
     for command in commands:
-        full = _low(re.sub(r"~(?=[/\\])|\$HOME\b|\$\{HOME\}", lambda _: shell.home(), command))
-        if _low(ROOT) in full and re.search(r"app_setup(\.py)?\W+uninstall\b", full) or _low(os.path.dirname(ROOT)) in full and re.search(r"unins\d{3}\.exe", full):
+        if re.search(r"(?i)app_setup(\.py)?\W+uninstall\b", command) and _mentions(ROOT, command) \
+                or re.search(r"(?i)unins\d{3}\.exe", command) and _mentions(os.path.dirname(ROOT), command, r"/?(unins|[\"'\s;&|)]|$)"):
             return "program"
-        if "claude" in command and _SWITCH.search(command) and re.search(r"(^|[|;&(\s/])claude\s+(-|[\"'])", command):
+        if "claude" in command and _SWITCH.search(command) and re.search(r"(^|[|;&(\s/\\])claude(\.exe|\.cmd)?[\"']?\s+(-|[\"'])", command):
             return "switch"  # echo '/… open 60' | claude -p
         look = shell.Changes(_kind, _runs, _said)
-        if look.powershell(command, here) if tool == "PowerShell" else look.bash(command, here):
+        if _any_shell(look, tool, command, here):
             return look.found
     return ""
 
@@ -309,8 +322,7 @@ def _opened(tool: str, paths: list[str], commands: list[str], here: str) -> str:
     """建置（flutter build、gradlew）由工具自己讀檔，指令裡沒有這些檔名，不受影響。"""
     if any(path and (shell.SECRET_FILE.search(path) or shell.is_secret(path, here)) for path in paths):
         return "這個動作會打開或改到金鑰或密碼檔，內容可能會進到對話紀錄裡。"
-    look = shell.Reads()
-    if any(look.powershell(c, here) if tool == "PowerShell" else look.bash(c, here) for c in commands):
+    if any(_any_shell(shell.Reads(), tool, c, here) for c in commands):
         return "這個指令會打開、帶走或改到金鑰或密碼檔，或是把登入憑證印出來，內容可能會進到對話紀錄裡。"
     return ""
 
