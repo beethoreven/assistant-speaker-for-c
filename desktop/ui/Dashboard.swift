@@ -192,7 +192,7 @@ struct FeatureRow: View {
 
     private static let icons = ["langcheck": "character.book.closed.fill", "handoff": "arrow.triangle.2.circlepath", "speak": "speaker.wave.2.fill",
                                 "step_announce": "list.number", "avatar_chat": "bubble.left.and.bubble.right.fill", "backup": "externaldrive.fill",
-                                "global_backup": "clock.arrow.circlepath", "records_backup": "tray.and.arrow.up.fill", "usage": "chart.bar.xaxis", "token_weekly": "calendar"]
+                                "global_backup": "clock.arrow.circlepath", "records_backup": "tray.and.arrow.up.fill", "usage": "chart.bar.xaxis", "token_weekly": "calendar", "auto_block_credential": "lock.shield.fill"]
 
     private var what: String {
         (feature.locked.isEmpty ? "" : "要先打開「\(feature.locked)」。") + feature.what
@@ -200,7 +200,15 @@ struct FeatureRow: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            toggle
+            if feature.isGuard, feature.on { GuardTimer(until: feature.open_until ?? 0) }
+        }
+    }
+
+    private var toggle: some View {
         Toggle(isOn: Binding(get: { feature.on }, set: { on in
+            if feature.isGuard, !on { Task { await Service.shared.credential("off") }; return }
             Task { await Service.shared.act("/api/feature", ["key": feature.key, "on": on], done: "\(feature.name)已\(on ? "開啟" : "關閉")") }
         })) {
             HStack(spacing: 12) {
@@ -215,6 +223,40 @@ struct FeatureRow: View {
         .disabled(!feature.locked.isEmpty)
         .padding(.leading, feature.parent.isEmpty || feature.parent == "avatar" ? 0 : 22)
         .help(feature.last_run.map { "上次執行 \(Show.ago($0))" } ?? "還沒執行過")
+    }
+}
+
+/// 金鑰檔防護開著時，開關下面那一列：暫時開放多久，或開放到幾點。
+private struct GuardTimer: View {
+    let until: Double
+    @State private var time = "60"
+    @State private var hours = false
+    @State private var working = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            if until > 0 {
+                Text("暫時開放到 \(Show.moment(until))，Claude 要打開金鑰檔時會先問你。").foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                Button("提早結束") { run("close") }
+            } else {
+                TextField("時間", text: $time).field().frame(width: 52).onSubmit(open)
+                Picker("單位", selection: $hours) { Text("分鐘").tag(false); Text("小時").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize()
+                Button("暫時開放", action: open)
+            }
+        }
+        .font(.callout)
+        .disabled(working)
+        .padding(.leading, 48)
+    }
+
+    private func open() { run("open", time.trimmingCharacters(in: .whitespaces) + (hours ? "h" : "m")) }
+
+    private func run(_ command: String, _ time: String? = nil) {
+        working = true
+        Task {
+            if let time { await Service.shared.credential(command, time) } else { await Service.shared.credential(command) }
+            working = false
+        }
     }
 }
 

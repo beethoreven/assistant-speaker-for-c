@@ -69,7 +69,7 @@ def _stamp(path: Path) -> tuple[int, int, int]:
 if __name__ == "__main__":  # 要在載入其他模組之前：套件不對、檔案被防毒收走時，載入就會失敗
     _keep_log()
 
-from assistant_arthur import backup, category_sync, features, full_restore, github, handoff, skills, speech, token_report, tokenctl, updates, voices
+from assistant_arthur import backup, category_sync, credential_guard, features, full_restore, github, handoff, skills, speech, token_report, tokenctl, updates, voices
 from assistant_arthur.modeling import ask_api, characters, projects, prompts, rig, seethrough, share, style, vault
 from assistant_arthur.modeling.ask import AskError
 
@@ -359,7 +359,7 @@ def _chores_loop() -> None:
 
 def features_state() -> list[dict]:
     """每個開關的樣子。規則跟 features.enabled、locked_by 一樣，但是每個檔只讀一次，App 有沒有開著也只問一次。"""
-    files = [_stamp(state.state_dir() / name) for name in ("features.json", "runs.json")]
+    files = [_stamp(path) for path in (*(state.state_dir() / name for name in ("features.json", "runs.json")), Path.home() / ".claude" / "settings.json")]
     own, runs = _if_changed("features", files, lambda: (
         {f.key: features.switched_on(f.key) for f in features.FEATURES if f.key != "avatar"},
         {f.key: features.last_run(f.key) for f in features.FEATURES},
@@ -369,7 +369,9 @@ def features_state() -> list[dict]:
         locked = features.BY_KEY[f.parent].name if f.parent and not on[f.parent] else ""
         on[f.key] = on[f.key] and not locked
         rows.append({"key": f.key, "name": f.name, "what": f.what, "where": f.where, "on": on[f.key], "last_run": runs[f.key],
-                     "tab": f.tab, "parent": f.parent, "locked": locked, "skills": list(f.skills)})
+                     "tab": f.tab, "parent": f.parent, "locked": locked, "skills": list(f.skills),
+                     # 金鑰檔防護：暫時開放到什麼時候，沒有開放是 0。關掉和開放只有使用者能做，不經過這個服務
+                     "open_until": credential_guard.open_until() if f.key == features.GUARD and on[f.key] else 0})
     return rows
 
 
@@ -554,7 +556,10 @@ def act(path: str, body: dict) -> tuple[int, dict]:
             return 400, {"error": "沒有這個功能。"}
         if body["on"] and (reason := features.blocked(key)):
             return 409, {"error": reason}
-        features.set_enabled(key, body["on"])
+        try:
+            features.set_enabled(key, body["on"])
+        except ValueError as error:  # 只有使用者能關的，或 Claude Code 的設定檔改不了
+            return 409, {"error": str(error)}
         return 200, {"ok": True}
     if path == "/api/codebase":
         folder = Path(str(body.get("path") or ""))

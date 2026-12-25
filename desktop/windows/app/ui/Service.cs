@@ -10,7 +10,10 @@ using System.Text.Json;
 namespace AssistantArthurDesktop;
 
 /// <summary>Skills：跟著這個開關出現、消失的 skill。</summary>
-record Feature(string Key, string Name, string What, bool On, double? LastRun, string Tab, string Parent, string Locked, string[] Skills);
+record Feature(string Key, string Name, string What, bool On, double? LastRun, string Tab, string Parent, string Locked, string[] Skills, double? OpenUntil = null) // OpenUntil：金鑰檔防護暫時開放到什麼時候，沒有開放是 0
+{
+    public bool IsGuard => Key == "auto_block_credential";
+}
 
 /// <summary>Download：加入時要先下載多少，例如「約 160 MB」；不用下載的沒有這個欄位或是空的。</summary>
 record Voice(string Id, string Name, string Note, string Group, string? Download = null)
@@ -278,6 +281,14 @@ static class Service
         {
             Say(Explain(error));
         }
+        await Refresh();
+    }
+
+    /// <summary>金鑰檔防護的關掉和開放。由 App 直接執行後端的程式，背景服務不接受：那個服務 Claude 也連得到。</summary>
+    public static async Task Credential(params string[] arguments)
+    {
+        try { Say(await Setup.Credential(arguments)); }
+        catch (Exception error) { Say(Explain(error)); }
         await Refresh();
     }
 

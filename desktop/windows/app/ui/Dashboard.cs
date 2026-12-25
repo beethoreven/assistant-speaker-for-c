@@ -295,7 +295,7 @@ static class FeatureRow
     private static readonly Dictionary<string, string> Icons = new()
     {
         ["langcheck"] = Sign.Language, ["handoff"] = Sign.Sync, ["speak"] = Sign.Speaker, ["step_announce"] = Sign.List, ["avatar_chat"] = Sign.Message,
-        ["avatar"] = Sign.Person, ["backup"] = Sign.Drive, ["global_backup"] = Sign.Clock, ["records_backup"] = Sign.Document, ["usage"] = Sign.Chart, ["token_weekly"] = Sign.Calendar,
+        ["avatar"] = Sign.Person, ["backup"] = Sign.Drive, ["global_backup"] = Sign.Clock, ["records_backup"] = Sign.Document, ["usage"] = Sign.Chart, ["token_weekly"] = Sign.Calendar, ["auto_block_credential"] = Sign.Lock,
     };
 
     private static Feature? Now(string key) => Service.State?.Features.FirstOrDefault(f => f.Key == key);
@@ -308,13 +308,31 @@ static class FeatureRow
         var toggle = Kit.Toggle(label, () => Now(feature.Key)?.On == true,
             async on =>
             {
+                if (feature.IsGuard && !on)
+                {
+                    await Service.Credential("off");
+                    return;
+                }
                 await Service.Act("/api/feature", new { key = feature.Key, on }, $"{feature.Name}已{(on ? "開啟" : "關閉")}");
                 App.Browse(); // 「跟人物對話」開或關，人物旁邊的對話框要跟著變
                 if (feature.Key == "backup") await Service.CheckProjects();
             }).Named(feature.Name);
         toggle.IsEnabled = feature.Locked.Length == 0 && !blocked;
         toggle.Tip(feature.LastRun is { } time ? $"上次執行 {Show.Ago(time)}" : "還沒執行過");
-        return toggle.Space(22 * depth, 0, 0, 0);
+        toggle.Space(22 * depth, 0, 0, 0);
+        return feature.IsGuard && feature.On ? Kit.Column(8, toggle, Timer(feature.OpenUntil ?? 0)) : toggle;
+    }
+
+    /// <summary>金鑰檔防護開著時，開關下面那一列：暫時開放多久，或開放到幾點。</summary>
+    private static UIElement Timer(double until)
+    {
+        if (until > 0)
+            return Kit.Row(8, Kit.Callout($"暫時開放到 {Show.Moment(until)}，Claude 要打開金鑰檔時會先問你。").Ink("Warn").Fill(), Kit.Button("提早結束", () => { }).Busy(() => Service.Credential("close"))).Space(48, 0, 0, 0);
+        var unit = "m";
+        var time = Kit.Field("時間", "60").Wide(56);
+        var open = Kit.Button("暫時開放", () => { }).Busy(() => Service.Credential("open", time.Text.Trim() + unit));
+        time.Enter(() => Ui.Run(() => Service.Credential("open", time.Text.Trim() + unit)));
+        return Kit.Row(8, time, Kit.Segments([new("m", "分鐘"), new("h", "小時")], unit, picked => unit = picked), open).Left().Space(48, 0, 0, 0);
     }
 
     /// <summary>同一頁的開關，資料變了才重畫。屬於別的功能底下的，縮排接在它下面。blocked 是現在還不能打開的。</summary>

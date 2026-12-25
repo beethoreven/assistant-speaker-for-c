@@ -1144,6 +1144,19 @@ def _show_diff(old: str, new: str) -> None:
         print(f"    …還有 {len(lines) - 80} 行")
 
 
+def _keep_guard(text: str, home: Path) -> str:
+    """換掉 settings.json 時，這台開著的金鑰檔防護要留著。"""
+    from assistant_arthur import install
+
+    if not install.guard_state(home)[0]:
+        return text
+    try:
+        settings = install._parse(text.encode("utf-8"))
+        return json.dumps(install.keep_guard(settings, home), ensure_ascii=False, indent=2) + "\n"
+    except ValueError as error:
+        raise BackupError(f"備份裡的 Claude Code 設定檔{error}，沒有還原：放回來的話，這台開著的金鑰檔防護會失效。") from None
+
+
 def restore(apply: bool, source: str | None = None) -> int:
     home = _home()
     if source and not github.system(source):
@@ -1183,6 +1196,8 @@ def _restore_locked(home: Path, source: str | None, apply: bool) -> int:
         if here is not None and _hide_home(here, home) == saved:  # 用備份裡的寫法比：只差斜線不算不同
             print(f"相同，略過：{shown}")
             continue
+        if shown == "~/.claude/settings.json":
+            text = _keep_guard(text, home)
         action = "覆蓋（原檔先備份）" if dst.exists() else "新增"
         print(f"{action}：{shown}")
         if shown in ("~/.claude/settings.json", "~/.gitconfig") or shown.startswith("~/.claude/hooks/"):

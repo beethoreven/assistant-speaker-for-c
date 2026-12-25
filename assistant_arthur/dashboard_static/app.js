@@ -162,14 +162,17 @@ function renderFeatures(s) {
     card.classList.toggle("locked", !!f.locked);
     const input = card.querySelector("input");
     input.checked = f.on;
-    input.disabled = !!f.locked;
-    card.querySelector("b").textContent = f.locked ? `關（要先打開「${f.locked}」）` : f.on ? "開" : "關";
+    input.disabled = !!f.locked || f.key === GUARD && f.on;  // 金鑰檔防護：網頁上能打開，不能關掉
+    card.querySelector("b").textContent = f.locked ? `關（要先打開「${f.locked}」）` : f.on ? `開${guardNote(f)}` : "關";
     const last = card.querySelector("[data-ago]");
     last.dataset.ago = f.last_run || "";
     last.title = exact(f.last_run);
     tickAgo(last);
   }
 }
+
+const GUARD = "auto_block_credential";
+const guardNote = (f) => f.key !== GUARD ? "" : f.open_until ? `，暫時開放到 ${exact(f.open_until)}` : "（關掉或暫時開放要在 App 裡按，或輸入 /auto-block-credential）";
 
 function featureCard(f) {
   const input = el("input", {

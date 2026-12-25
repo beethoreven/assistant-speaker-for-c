@@ -84,7 +84,8 @@ def linked(tmp_path, monkeypatch):
 def test_skills_come_and_go_with_their_switch(linked):
     choose_a_place()
     everything = linked()
-    assert everything == {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")}
+    guard = {"auto-block-credential"}  # 預設關著
+    assert everything | guard == {p.parent.name for p in (ROOT / "skills").glob("*/SKILL.md")} and not everything & guard
     features.set_enabled("handoff", False)
     assert everything - linked() == {"handoff", "work-journal"}
     mine = Path.home() / ".claude" / "skills" / "handoff"
@@ -93,7 +94,7 @@ def test_skills_come_and_go_with_their_switch(linked):
     assert linked() == {"arthur", "speak", "handoff"} and mine.is_dir()
     mine.rmdir()
     features.set_all(True)
-    assert linked() == everything
+    assert linked() == everything | guard
 
 
 def test_another_copy_of_the_program_leaves_the_skills_alone(linked):

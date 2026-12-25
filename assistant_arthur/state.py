@@ -291,6 +291,17 @@ def isolated() -> bool:
     return bool(os.environ.get("XDG_STATE_HOME"))
 
 
+def real_home() -> bool:
+    """家目錄是不是這個帳號真正的那一個。"""
+    if IS_WINDOWS:
+        real = os.environ.get("HOMEDRIVE", "") + os.environ.get("HOMEPATH", "")
+    else:
+        import pwd
+
+        real = pwd.getpwuid(os.getuid()).pw_dir
+    return bool(real) and os.path.realpath(real) == os.path.realpath(Path.home())
+
+
 def private_folder(path: Path) -> Path:
     """只有自己進得去的資料夾，沒有就建立。裡面有使用者說過的話、記憶的備份，而 Mac 預設讓同一台電腦的其他帳號也進得去。
     已經在的也改：以前的版本照系統的預設。Windows 的使用者資料夾本來就只有自己能進去。App 的 store.rs 也會建立同一個資料夾，規則一樣。"""

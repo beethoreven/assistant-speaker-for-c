@@ -12,7 +12,10 @@ struct Feature: Decodable, Identifiable {
     let locked: String
     /// 跟著這個開關出現、消失的 skill。
     let skills: [String]
+    /// 金鑰檔防護暫時開放到什麼時候，沒有開放是 0。
+    let open_until: Double?
     var id: String { key }
+    var isGuard: Bool { key == "auto_block_credential" }
 }
 
 struct Voice: Decodable, Identifiable, Hashable {
@@ -335,6 +338,12 @@ struct Latest {
         } catch {
             say(error.localizedDescription)
         }
+        await refresh()
+    }
+
+    /// 金鑰檔防護的關掉和開放。由 App 直接執行後端的程式，背景服務不接受：那個服務 Claude 也連得到。
+    func credential(_ arguments: String...) async {
+        do { say(try await Setup.shared.credential(arguments)) } catch { say(error.localizedDescription) }
         await refresh()
     }
 

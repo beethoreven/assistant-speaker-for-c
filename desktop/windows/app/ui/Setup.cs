@@ -231,6 +231,14 @@ static class Setup
         return done.Code == 0 ? done.Out : throw new ServiceError(done.All);
     };
 
+    /// <summary>金鑰檔防護的開關。用這台正在用的那一份程式，跟 Claude Code 設定檔裡登記的是同一份。測試時換成假的。</summary>
+    internal static Func<string[], Task<string>> Credential { get; set; } = async arguments =>
+    {
+        var program = Record?.Program ?? Program;
+        var done = await Command.Run(Path.Combine(program, ".venv", "Scripts", "python.exe"), ["-m", "assistant_arthur.credentialctl", .. arguments], program, new Dictionary<string, string> { ["PYTHONUTF8"] = "1" });
+        return done.Code == 0 ? done.Out : throw new ServiceError(done.All);
+    };
+
     public static Task Install() => Install(false);
 
     internal static async Task Install(bool quietly)

@@ -8,8 +8,10 @@ public class SetupTests
 {
     private static readonly Func<string, Task<string>> Real = Setup.Run;
 
+    private static readonly Func<string[], Task<string>> RealSwitch = Setup.Credential;
+
     [TestCleanup]
-    public void End() => Setup.Run = Real;
+    public void End() => (Setup.Run, Setup.Credential) = (Real, RealSwitch);
 
     /// <summary>假裝執行安裝：安裝那一步一定失敗，fresh 是「是不是第一次」的回答。</summary>
     private static void Fail(string fresh) =>
@@ -25,6 +27,25 @@ public class SetupTests
         Setup.Again().Wait();
         Setup.Next();
         Assert.AreEqual(Setup.Stage.Features, Setup.Step);
+    }
+
+    /// <summary>金鑰檔防護的關掉和開放由 App 自己執行後端的程式：背景服務 Claude 也連得到，不能交給它。</summary>
+    [TestMethod]
+    public void The_key_file_guard_is_switched_without_the_service()
+    {
+        List<string> ran = [];
+        FakeService.Start(_ => Task.FromException<string>(new ServiceError("連不上")));
+        Setup.Credential = arguments =>
+        {
+            ran.Add(string.Join(" ", arguments));
+            return arguments[0] == "off" ? Task.FromResult("關掉了") : Task.FromException<string>(new ServiceError("時間寫錯了"));
+        };
+        Service.Credential("off").Wait();
+        Assert.AreEqual("關掉了", Service.Toast);
+        Service.Credential("open", "99h").Wait();
+        Assert.AreEqual("時間寫錯了", Service.Toast);
+        CollectionAssert.AreEqual(new[] { "off", "open 99h" }, ran);
+        Assert.IsEmpty(FakeService.Sent("/api/feature"));
     }
 
 #if DEBUG

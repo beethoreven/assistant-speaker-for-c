@@ -30,7 +30,7 @@ BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns", ".ttf", ".o
 CATEGORIES_FILE = "skill-categories.json"  # 狀態資料夾裡，使用者自己的分類；有這個檔就整份用它，不跟下面的混在一起
 DEFAULT_CATEGORIES: dict[str, dict[str, list[str]]] = {
     "助教阿蛇": {
-        "控制與說話": ["arthur", "speak"],
+        "控制與說話": ["arthur", "speak", "auto-block-credential"],
         "備份與交接": ["arthur-backup", "handoff", "work-journal"],
         "用量": ["start-record-token", "stop-record-token"],
     },

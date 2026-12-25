@@ -42,6 +42,7 @@
 | 人物與設定備份 | 控制台的「建模」頁；打開「全域備份」後，設定每天中午也會自動備份 | 把做好的角色、畫風規格和助教阿蛇的設定推到你自己 GitHub 上的私人 repo，換電腦時拿得回來。做到一半的角色放在 `records-<平台>` 分支，只留最新一份；交接與用量紀錄含有對話內容，打開「備份交接與用量紀錄」才會備份 |
 | 總開關 | `/arthur` | 列出所有功能（開關、用途、檔案、上次執行時間），開關單一功能或全部。全新安裝只開小助手（人物、朗讀、建模），備份、交接、用量、語言檢查自己選 |
 | 工作日誌 | `/work-journal` | 叫了才跑，讀某一天所有專案的交接紀錄，整理成工作日誌 |
+| 金鑰檔防護 | PreToolUse hook＋`/auto-block-credential` | 預設關。Claude 可以找 `.env`、簽章檔、SSH 私鑰這些檔案（檔名、在不在、哪裡提到），不能打開、複製或修改；真的需要時由你暫時開放一段時間 |
 | token 紀錄 | `/start-record-token`、`/stop-record-token` | 記錄一段工作花了多少 token，估計約占 5 小時上限與週上限多少，寫進 `token_record.md` |
 | 全域備份 | 排程＋`backupctl` | 每天中午 12:00 把全域設定整理進 `global_backup/<平台>/`（每台電腦一份：mac、windows，同一種系統的第二台是 mac-2、windows-2），有變更才提交並推送 |
 | 手動備份 | `/arthur-backup` | `global` 是全域備份；給專案名稱就把那些專案的 CLAUDE.md 和專案層級 skill 備份到 `project_backup/<平台>/`，可以一次帶多個 |
@@ -94,6 +95,24 @@ Claude 的回覆常夾著程式碼、表格和過程說明，整則念出來很�
 
 所有 hook 類功能的開關集中在一個開關檔。新功能一律預設關閉，使用者打開才生效；上線前就已經在跑的功能（語言檢查、交接紀錄、朗讀）預設維持開啟，避免更新後突然失效。朗讀有兩層：總開關打開以後，還要在各 session 用 `/speak on` 才會念。叫了才跑的 skill 沒有開關，`/arthur` 會另外列出。
 
+### 金鑰檔防護：找可以，打開不行
+
+Claude 做檢查時，常常會順手打開 `.env` 或私鑰看一眼，內容就進了對話紀錄。打開這個功能之後，每個動作執行前都會先看一次：
+
+- **找可以**：列檔名、看在不在、搜尋哪裡提到，直接放行。
+- **打開不行**：打開、複製、修改金鑰檔，或執行會把登入憑證印出來的指令，直接擋下，不跳視窗，工作不會停在那裡等你。Claude 會改用別的方法，真的做不了的那一步先跳過，最後告訴你。
+- **暫時開放**：在 App 的總覽頁填時間，或自己輸入 `/auto-block-credential open 90`（分鐘，也可以寫 `2h`，最長 24 小時），時間到自動恢復。開放期間每次打開還是會先問你；子代理一律不行。
+- **只有你能關掉或開放**：在 App 的總覽頁按，或自己輸入 `/auto-block-credential off`。Claude 不能執行這些開關，也不能改設定檔讓防護失效；其他設定照常可以改。
+
+hook 寫在 Claude Code 的全域設定檔裡就是開著，拿掉就是關著，所以沒打開的人不會多花任何時間。被擋的指令和檔名都不會寫進紀錄。
+
+它防的是順手去讀，或被擋之後換個寫法再試，**不保證金鑰絕對不會外流**：
+
+- 只認得常見的檔名和指令。改過名的檔案、程式自己去讀再印出來，看不到。
+- 用程式拼出路徑去改設定檔，擋不住。
+- 你准許 Claude 操控電腦時，它按得到 App 裡的開關，跟你自己按分不出來。
+- 「最後列出沒做的事」要靠 Claude 照做。
+
 ### 儀表板只在這台電腦上、而且外面的網站動不了它
 
 儀表板是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，讀寫的是跟 `/arthur`、`/speak` 同一份狀態檔，所以畫面上看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；會改東西的請求一定要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。權杖每次啟動都會換，網頁版也另外用一個每次啟動都不同的埠，所以網頁版要由 `/arthur dashboard web` 打開，重新開機或更新之後要再打開一次；直接輸入 `127.0.0.1:47321` 只會看到一頁說明。同一時間只有一個帳號的儀表板能用，另一個帳號的 App 會說明埠被占用了。版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
@@ -129,6 +148,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 | `hooks/stop_hook.py` | 語言檢查、交接紀錄、朗讀 |
 | `hooks/prompt_hook.py` | 朗讀開啟時提醒 Claude 用三個固定標題分段 |
 | `hooks/step_hook.py` | 念步驟名稱 |
+| `hooks/credential_hook.py`、`assistant_arthur/credential_*.py`、`credentialctl.py` | 金鑰檔防護：判斷、拆開 bash 和 PowerShell 的指令、開關 |
 | `assistant_arthur/langcheck.py` | 英文比例與簡體判斷 |
 | `assistant_arthur/speech.py`、`azure_tts.py` | 朗讀的播放控制與微軟語音 |
 | `assistant_arthur/voices.py` | 可以選的聲音、目前選的聲音、每個人物上次用的聲音 |
@@ -149,7 +169,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 | `desktop/` | 桌面人物、控制台與第一次設定的 App，說明見 [desktop/README.md](desktop/README.md) |
 | `scripts/` | 做 Mac 與 Windows 的安裝檔、集中第三方授權 |
 | `assistant_arthur/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
-| `skills/` | `speak`、`handoff`、`arthur`、`arthur-backup`、`work-journal`、`start-record-token`、`stop-record-token` 七個 skill。除了 `arthur` 和 `speak`，其他跟著總開關出現、消失 |
+| `skills/` | `speak`、`handoff`、`arthur`、`arthur-backup`、`work-journal`、`start-record-token`、`stop-record-token`、`auto-block-credential` 八個 skill。除了 `arthur` 和 `speak`，其他跟著總開關出現、消失 |
 
 ### 已知限制
 
@@ -440,6 +460,7 @@ assistant-arthur is not a separate agent wrapper. Every feature is a native Clau
 | Character and settings backup | 「建模」 page of the console; settings also daily at noon once 「全域備份」 (Global backup) is on | Pushes finished characters, the drawing style and the plugin's own settings to a private repo in your own GitHub account, so a new machine can get them back. Unfinished characters go to the `records-<platform>` branch, which only ever holds the latest copy; handoff notes and usage records contain conversation content and are only included when 「備份交接與用量紀錄」 is on |
 | Master switch | `/arthur` | Lists every feature (on/off, purpose, files, last run) and turns one or all of them on or off. A new installation starts with the assistant only (character, speech, character making); backup, handoff, usage and the language check are opt-in |
 | Work journal | `/work-journal` | On request, turns one day's handoff notes across all projects into a work journal |
+| Key file guard | PreToolUse hook + `/auto-block-credential` | Off by default. Claude may look for `.env` files, signing files and SSH private keys (names, whether they exist, where they are mentioned) but cannot open, copy or change them; you can allow it for a limited time when it is really needed |
 | Token record | `/start-record-token`, `/stop-record-token` | Records how many tokens a stretch of work used, estimates its share of the 5-hour and weekly limits, and appends it to `token_record.md` |
 | Global backup | scheduler + `backupctl` | At 12:00 every day, organizes the global configuration into `global_backup/<platform>/` (one per computer: mac, windows, and mac-2 or windows-2 for a second computer with the same system), committing and pushing only when something changed |
 | Manual backup | `/arthur-backup` | `global` runs the global backup; project names back up those projects' CLAUDE.md and project-level skills into `project_backup/<platform>/`; several can be given at once |
@@ -492,6 +513,24 @@ When the task list moves on, the tool call does not carry the step name: the des
 
 All hook-based features are switched from one file. New features always start off and take effect only when turned on; features that were already running before the switch existed (language check, handoff notes, read aloud) stay on by default so an update does not silently disable them. Read aloud has two levels: with the master switch on, each session still needs `/speak on`. On-demand skills have no switch; `/arthur` lists them separately.
 
+### The Key File Guard: Finding Is Fine, Opening Is Not
+
+While checking something, Claude often opens a `.env` file or a private key just to have a look, and the content ends up in the transcript. With this feature on, every action is checked before it runs:
+
+- **Finding is fine**: listing names, checking whether a file exists and searching for mentions go straight through.
+- **Opening is not**: opening, copying or changing a key file, or running a command that prints a login credential, is blocked without a prompt, so the work does not stop to wait for you. Claude looks for another way, skips a step it really cannot do, and tells you at the end.
+- **Allow it for a while**: enter a time on the overview page of the app, or type `/auto-block-credential open 90` yourself (minutes; `2h` also works, 24 hours at most). It ends by itself. Meanwhile you are still asked every time, and subagents are always refused.
+- **Only you can turn it off or allow access**: on the overview page of the app, or by typing `/auto-block-credential off`. Claude cannot run these switches or edit the settings file in a way that disables the guard; other settings can still be edited.
+
+The guard is on when its hook is in Claude Code's global settings file and off when it is not, so it costs nothing when unused. Blocked commands and file names are never written to a log.
+
+It is meant for casual reading, and for trying another way after being blocked. **It does not guarantee that a key can never leak**:
+
+- It only knows common file names and commands. A renamed file, or a program that reads the file itself and prints it, goes unseen.
+- A program that assembles the path of the settings file piece by piece is not caught.
+- If you let Claude control the computer, it can press the switch in the app, and that looks the same as you pressing it.
+- Listing the skipped steps at the end depends on Claude doing so.
+
 ### The Dashboard Stays on This Machine, and Other Websites Cannot Drive It
 
 The dashboard is a small server that listens only on the local machine (127.0.0.1), starts at login, and reads and writes the same state files as `/arthur` and `/speak`, so the page and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; every request that changes something must carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. The token is new every time the service starts, and the web page is served on a separate port that also changes each time, so the web page has to be opened with `/arthur dashboard web`, and again after a restart or an update; typing `127.0.0.1:47321` only shows a page explaining this. Only one account's dashboard can run at a time; the app in the other account says that the port is taken. The layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
@@ -527,6 +566,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 | `hooks/stop_hook.py` | Language check, handoff notes, read aloud |
 | `hooks/prompt_hook.py` | Reminds Claude to use the three fixed headings while read-aloud is on |
 | `hooks/step_hook.py` | Step announcements |
+| `hooks/credential_hook.py`, `assistant_arthur/credential_*.py`, `credentialctl.py` | Key file guard: the rules, taking bash and PowerShell commands apart, the switch |
 | `assistant_arthur/langcheck.py` | English share and Simplified Chinese detection |
 | `assistant_arthur/speech.py`, `azure_tts.py` | Playback control and Microsoft speech |
 | `assistant_arthur/voices.py` | Available voices, the chosen voice, and the last voice used by each character |
@@ -547,7 +587,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 | `desktop/` | The app: desktop character, control panel and first-time setup; see [desktop/README.md](desktop/README.md) |
 | `scripts/` | Builds the Mac and Windows installers and collects third-party licenses |
 | `assistant_arthur/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |
-| `skills/` | The seven skills: `speak`, `handoff`, `arthur`, `arthur-backup`, `work-journal`, `start-record-token`, `stop-record-token`. All but `arthur` and `speak` are linked or unlinked with their switch |
+| `skills/` | The eight skills: `speak`, `handoff`, `arthur`, `arthur-backup`, `work-journal`, `start-record-token`, `stop-record-token`, `auto-block-credential`. All but `arthur` and `speak` are linked or unlinked with their switch |
 
 ### Known Limitations
 

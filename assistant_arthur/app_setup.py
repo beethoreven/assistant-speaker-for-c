@@ -21,7 +21,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from assistant_arthur import avatar, backup, claude_code, dashboard, features, install, speech, state, tokenctl, winsched
+from assistant_arthur import avatar, backup, claude_code, credential_guard, dashboard, features, install, speech, state, tokenctl, winsched
 
 _SERVICES = ((dashboard, dashboard.windows_args()), (backup, backup.WINDOWS_ARGS))
 
@@ -148,7 +148,8 @@ def take_down() -> list[str]:
             problems.append(str(error) or repr(error))
 
     attempt(avatar.apply_chat, False)
-    attempt(install.change_settings, home, install.drop_hooks)
+    if attempt(install.change_settings, home, install.drop_hooks):
+        attempt(credential_guard.close)
     removed = attempt(install.unlink_skills, home)
     if state.IS_WINDOWS:
         attempt(speech.stop)

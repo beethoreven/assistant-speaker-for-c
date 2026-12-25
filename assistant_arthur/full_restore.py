@@ -15,7 +15,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from assistant_arthur import avatar, backup, features, github, install, settings_backup, state
+from assistant_arthur import avatar, backup, credential_guard, features, github, install, settings_backup, state
 from assistant_arthur.modeling import vault
 
 LABELS = {"claude-md": "全域 CLAUDE.md", "settings": "Claude Code 的全域設定", "hooks": "全域 hook", "scheduled-tasks": "排程任務",
@@ -76,7 +76,7 @@ def _without_ours(settings: dict) -> dict:
 
 def _ours(event: str, command: str) -> bool:
     spec = install.HOOKS.get(event)
-    return bool(spec and install.is_ours(command, spec["marker"])) or (event == avatar.ASK_HOOK and "assistant-arthur-desktop" in command)
+    return install.is_ours(command, credential_guard.MARKER) or bool(spec and install.is_ours(command, spec["marker"])) or (event == avatar.ASK_HOOK and "assistant-arthur-desktop" in command)
 
 
 def _own(text: str) -> dict | None:
@@ -85,6 +85,16 @@ def _own(text: str) -> dict | None:
         return _without_ours(json.loads(text.removeprefix("\ufeff")))
     except (ValueError, AttributeError):
         return None
+
+
+def _guarded(wanted: str) -> bool:
+    """備份的那一台，金鑰檔防護是不是開著。"""
+    folder, _ = _source(wanted)
+    path = folder / "claude" / "settings.json" if folder else None
+    try:
+        return bool(path) and install.guarded(install._parse(path.read_bytes()))
+    except (OSError, ValueError):
+        return False
 
 
 def _comparable(key: str, text: str) -> str:
@@ -274,6 +284,7 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
             if settings_too:
                 settings_backup.restore_codebase(vault.settings_source(wanted))
             found, refused = units(wanted)
+            guarded = settings_too and _guarded(wanted)
             for unit in found:
                 chosen = unit.missing + (unit.different if unit.key in replace else [])
                 done = 0
@@ -294,6 +305,11 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
     result = vault.restore(settings_too=settings_too, wanted=wanted)
     if "設定" in counts and not settings_too:  # 換過 settings.json，跟人物對話的 hook 要照目前的開關補回去
         avatar.apply_chat(features.switched_on("avatar_chat"))
+    if guarded and not features.switched_on(credential_guard.KEY):  # 這個開關不在助教阿蛇的設定檔裡，要自己拿回來
+        try:
+            features.set_enabled(credential_guard.KEY, True)
+        except ValueError as error:
+            result += f" 金鑰檔防護沒有打開：{error}"
     if notes:
         result += f" Claude Code 的也拿回來了：{'，'.join(notes)}。"
     return result + (f" 備份裡有 {len(refused)} 個沒有放回來：{'、'.join(refused[:3])}。" if refused else "")
@@ -305,5 +321,6 @@ def _put(key: str, source: Path, target: Path, home: Path, old: Path) -> None:
         settings = _own(text)
         if state.packaged() or install.hooked(home):  # 沒掛我們的 hook 的電腦，不要因為還原就掛上
             install.merge_hooks(settings)
+        install.keep_guard(settings, home)
         text = json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
     backup._put_back(target, text, backup._executable(source), old / target.relative_to(home))

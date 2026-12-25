@@ -16,7 +16,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from assistant_arthur import state
+from assistant_arthur import credential_guard, state
 
 REPO = state.REPO
 
@@ -95,6 +95,52 @@ def hook_events(settings: dict) -> dict:
     return hooks
 
 
+# ---- 金鑰檔防護的 hook：不在 HOOKS 裡，打開那個功能才掛上，掛著就是開著 ----
+
+DISABLED = "Claude Code 的設定檔寫了 disableAllHooks，所有 hook 都不會執行，防護也不會。拿掉那一行，再打開一次。"
+
+
+def _is_guard(command) -> bool:
+    return is_ours(command, credential_guard.MARKER) or _points_here(command, credential_guard.MARKER)
+
+
+def guard_hook(settings: dict, on: bool) -> bool:
+    """在 settings（就地修改）掛上或拿掉，回傳有沒有變更。已經掛著的換成這一份程式的位置。"""
+    hooks = hook_events(settings)
+    before = json.dumps(settings, sort_keys=True)
+    entries = strip_hooks(hooks.get("PreToolUse", []), _is_guard)
+    if on:
+        entries.append({"matcher": ".*", "hooks": [{"type": "command", "command": _command(credential_guard.MARKER), **hook_shell(), "timeout": 15}]})
+    if entries:
+        hooks["PreToolUse"] = entries
+    else:
+        hooks.pop("PreToolUse", None)
+    return json.dumps(settings, sort_keys=True) != before
+
+
+def guarded(settings: dict) -> bool:
+    """掛著，而且沒有把所有 hook 都停用。"""
+    return not settings.get("disableAllHooks") and any(
+        _is_guard(hook.get("command")) for entry in hook_events(settings).get("PreToolUse", []) for hook in _hooks_in(entry))
+
+
+def guard_state(home: Path) -> tuple[bool, str]:
+    """（防護有沒有開著, 現在不能打開的原因）。設定檔看不懂時 Claude Code 也讀不了，等於沒有開著。"""
+    try:
+        settings = _parse(state.read_text(home / ".claude" / "settings.json").encode("utf-8"))
+        return guarded(settings), DISABLED if settings.get("disableAllHooks") else ""
+    except (OSError, ValueError):
+        return False, ""
+
+
+def keep_guard(settings: dict, home: Path) -> dict:
+    """要拿去換掉這台設定檔的內容（就地修改）：這台的防護開著，換完也要開著。"""
+    if guard_state(home)[0]:
+        guard_hook(settings, True)
+        settings.pop("disableAllHooks", None)
+    return settings
+
+
 def _hooks_in(entry) -> list[dict]:
     hooks = entry.get("hooks") if isinstance(entry, dict) else None
     return [hook for hook in hooks if isinstance(hook, dict)] if isinstance(hooks, list) else []
@@ -143,6 +189,10 @@ def merge_hooks(settings: dict) -> list[str]:
                 entries.append({"matcher": spec["matcher"], "hooks": [hook]})
         if outdated:
             added.append(f"{event}（更新比對條件）")
+    guards = [hook for entry in hooks.get("PreToolUse", []) for hook in _hooks_in(entry) if is_ours(hook.get("command"), credential_guard.MARKER)]
+    if any(hook["command"] != _command(credential_guard.MARKER) or hook.get("shell") != hook_shell().get("shell") for hook in guards):
+        guard_hook(settings, True)
+        added.append("PreToolUse（更新路徑）")
     return added
 
 
@@ -155,6 +205,8 @@ def drop_hooks(settings: dict) -> bool:
             hooks[event] = strip_hooks(hooks[event], lambda command: _points_here(command, spec["marker"]))
             if not hooks[event]:
                 del hooks[event]
+    if any(_points_here(hook.get("command"), credential_guard.MARKER) for entry in hooks.get("PreToolUse", []) for hook in _hooks_in(entry)):
+        guard_hook(settings, False)
     return json.dumps(settings, sort_keys=True) != before
 
 
@@ -305,6 +357,11 @@ def link_skills(home: Path) -> list[str]:
             if link.resolve() == skill.resolve():
                 continue
             remove_link(link)
+        elif link.exists() and skill.name == credential_guard.SKILL:  # 以前自己裝的那一份管的是另一支 hook，留著會按了沒有作用
+            kept = home / ".claude" / "skills-backup" / f"{skill.name}-{datetime.now():%Y%m%d%H%M%S}"
+            kept.parent.mkdir(parents=True, exist_ok=True)
+            link.rename(kept)
+            messages.append(f"原本的 {skill.name} 移到 {kept}。")
         elif link.exists():
             messages.append(f"略過 {skill.name}：~/.claude/skills/{skill.name} 已經是一般資料夾，請確認後自行處理。")
             continue

@@ -63,11 +63,15 @@ def main(argv: list[str]) -> int:
         if command == "on" and (reason := features.blocked(key)):
             print(f"「{features.BY_KEY[key].name}」現在不能開：{reason}")
             return 1
-        features.set_enabled(key, command == "on")
+        try:
+            features.set_enabled(key, command == "on")
+        except ValueError as error:  # 只有使用者能關的，或 Claude Code 的設定檔改不了
+            print(error)
+            return 1
         print(f"{features.BY_KEY[key].name}已{'開啟' if command == 'on' else '關閉'}。")
     elif command in ("all-off", "all-on"):
         skipped = features.set_all(command == "all-on")
-        print("所有外掛功能都已" + ("關閉。" if command == "all-off" else "開啟，除了這些：" if skipped else "開啟。"))
+        print("所有外掛功能都已" + ("關閉" if command == "all-off" else "開啟") + ("，除了這些：" if skipped else "。"))
         for key, reason in skipped.items():
             print(f"- {features.BY_KEY[key].name}：{reason}")
     elif command == "dashboard":

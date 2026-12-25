@@ -151,10 +151,20 @@ import SwiftUI
     /// 執行 App 裡附的程式，回傳它說的話。
     private func run(_ command: String) async throws -> String {
         guard let program = Self.program else { return "" }
-        return try await Task.detached {
+        return try await Self.python(program, ["-m", "assistant_arthur.app_setup", command])
+    }
+
+    /// 金鑰檔防護的開關。用這台正在用的那一份程式，跟 Claude Code 設定檔裡登記的是同一份。
+    func credential(_ arguments: [String]) async throws -> String {
+        guard let program = installed.map({ URL(fileURLWithPath: $0.program) }) ?? Self.program else { throw ServiceError(errorDescription: "找不到助教阿蛇的程式，重新裝一次再試。") }
+        return try await Self.python(program, ["-m", "assistant_arthur.credentialctl"] + arguments)
+    }
+
+    private nonisolated static func python(_ program: URL, _ arguments: [String]) async throws -> String {
+        try await Task.detached {
             let process = Process(), pipe = Pipe()
             process.executableURL = program.appending(path: ".venv/bin/python")
-            process.arguments = ["-m", "assistant_arthur.app_setup", command]
+            process.arguments = arguments
             process.currentDirectoryURL = program
             process.standardOutput = pipe
             process.standardError = pipe

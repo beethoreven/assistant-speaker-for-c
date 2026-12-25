@@ -15,8 +15,11 @@ from __future__ import annotations
 import json
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
-from assistant_arthur import state
+from assistant_arthur import credential_guard, state
+
+GUARD = credential_guard.KEY
 
 
 @dataclass(frozen=True)
@@ -122,12 +125,21 @@ FEATURES: tuple[Feature, ...] = (
         False,
         parent="usage",
     ),
+    Feature(
+        GUARD,
+        "金鑰檔防護",
+        "Claude 可以找 .env、簽章檔、SSH 私鑰這些檔案，但不能打開、複製或修改；真的需要時由你暫時開放。"
+        "只認得常見的檔名和指令，不是每一種讀法都擋得到",
+        "hooks/credential_hook.py、assistant_arthur/credential_guard.py、~/.claude/settings.json 的 PreToolUse hook",
+        False,
+        skills=(credential_guard.SKILL,),
+    ),
 )
 
 BY_KEY = {f.key: f for f in FEATURES}
 FRESH_ON = ("speak", "avatar_chat")  # 全新安裝時打開的：小助手本身
 # 使用者用講的也要找得到：中文名稱對到 key
-ALIASES = {f.name: f.key for f in FEATURES} | {"用量": "usage", "步驟": "step_announce", "語言": "langcheck", "交接": "handoff", "每週總結": "token_weekly", "人物": "avatar", "小助手": "avatar"}
+ALIASES = {f.name: f.key for f in FEATURES} | {"用量": "usage", "步驟": "step_announce", "語言": "langcheck", "交接": "handoff", "每週總結": "token_weekly", "人物": "avatar", "小助手": "avatar", "金鑰": GUARD, "auto-block-credential": GUARD}
 
 
 def resolve(name: str) -> str | None:
@@ -154,6 +166,10 @@ def switched_on(key: str) -> bool:
         from assistant_arthur import avatar
 
         return avatar.running()
+    if key == GUARD:  # hook 在不在 Claude Code 的設定檔裡，就是開著或關著
+        from assistant_arthur import install
+
+        return install.guard_state(Path.home())[0]
     feature = BY_KEY[key]
     value = _read("features.json").get(key)
     return feature.default if not isinstance(value, bool) else value
@@ -183,6 +199,10 @@ def _missing(key: str) -> str:
         from assistant_arthur import backup, github
 
         return "" if github.place() else backup.NO_PLACE
+    if key == GUARD:
+        from assistant_arthur import install
+
+        return install.guard_state(Path.home())[1]
     return ""
 
 
@@ -194,7 +214,7 @@ def hidden_skills() -> set[str]:
 def start_fresh() -> None:
     """全新安裝：只開小助手，其他由使用者自己選。要在連結 skill 之前呼叫。"""
     with _lock(5):
-        _write("features.json", {f.key: f.key in FRESH_ON for f in FEATURES if f.key != "avatar"})
+        _write("features.json", {f.key: f.key in FRESH_ON for f in FEATURES if f.key not in ("avatar", GUARD)})
 
 
 def _lock(wait: float) -> state.FileLock:
@@ -203,6 +223,10 @@ def _lock(wait: float) -> state.FileLock:
 
 
 def set_enabled(key: str, on: bool) -> None:
+    if key == GUARD:
+        if not on:
+            raise ValueError(credential_guard.BY_USER)
+        return switch_guard(True)
     with _lock(5):
         data = _read("features.json")
         data[key] = on
@@ -213,16 +237,34 @@ def set_enabled(key: str, on: bool) -> None:
         _apply_skills()
 
 
+def switch_guard(on: bool) -> None:
+    """金鑰檔防護掛上或拿掉。關掉只能由使用者執行的 credentialctl 呼叫。改不了 Claude Code 的設定檔就拋 ValueError，說明寫在裡面。"""
+    from assistant_arthur import install
+
+    if state.isolated() and state.real_home():
+        raise ValueError("開發或測試用的狀態資料夾，不改這台真正的設定檔。")
+    if on and (reason := _missing(GUARD)):
+        raise ValueError(reason)
+    credential_guard.close()
+    install.change_settings(Path.home(), lambda settings: install.guard_hook(settings, on))
+    _apply_skills()
+
+
 def set_all(on: bool) -> dict[str, str]:
     """全部打開或關掉。還不能開的，連同它底下的，維持原本的設定；回傳這些的 key 和原因。"""
     skipped: dict[str, str] = {}
+    if on != switched_on(GUARD):
+        try:
+            set_enabled(GUARD, on)
+        except ValueError as error:
+            skipped[GUARD] = str(error)
     for f in FEATURES if on else ():  # 上一層都排在前面
         if f.parent in skipped:
             skipped[f.key] = f"要先打開「{BY_KEY[f.parent].name}」。"
         elif reason := _missing(f.key):
             skipped[f.key] = reason
     with _lock(5):
-        _write("features.json", {**_read("features.json"), **{f.key: on for f in FEATURES if f.key not in skipped}})
+        _write("features.json", {**_read("features.json"), **{f.key: on for f in FEATURES if f.key not in skipped and f.key != GUARD}})
     _apply("avatar", on)
     _apply("avatar_chat", on)
     _apply_skills()
