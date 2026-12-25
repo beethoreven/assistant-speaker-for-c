@@ -118,6 +118,31 @@ def test_a_character_that_was_cut_well_is_left_alone(hair):
             assert (np.abs(before - after) > 60).sum() < 30, name
 
 
+@pytest.mark.parametrize("hair, front", [
+    ("long", None), ("long", 255),  # 頭髮全部往後梳
+    ("bald", 255), ("bald", 90),
+    ("hat", 255), ("hat", 90),
+])
+def test_a_character_with_little_or_no_hair_in_front_still_works(hair, front):
+    """前面沒有頭髮，或只切出一點雜點，不能當成兩張圖對不起來。front 是雜點有多不透明。"""
+    parts = person(hair)
+    parts.pop("front hair", None)
+    cut = layers(parts)
+    if front:
+        speck = Image.new("RGBA", (SIZE, SIZE))
+        paint(speck, [("rectangle", (254, 60, 257, 63), (*HAIR, front))])
+        cut.append(("front hair", speck))
+    names, made, away = fixed(picture(parts), cut)
+    assert wrong(away) < 60, "看得見的地方跟原圖不一樣"
+    assert not any(name.startswith("front hair side") for name in names)
+
+
+def test_a_picture_of_something_else_is_refused():
+    parts = person()
+    with pytest.raises(ValueError, match="對不起來"):
+        repair.Repair(Image.new("RGB", (SIZE, SIZE), GRAY), layers(parts), True)
+
+
 def test_background_between_loose_strands_is_not_a_hole():
     """細髮絲圍住的背景還是背景，不能補成一塊；生圖的背景不會完全同色。"""
     parts = person("long")

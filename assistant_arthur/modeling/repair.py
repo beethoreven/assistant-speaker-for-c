@@ -25,6 +25,7 @@ from assistant_arthur.modeling import closed, mouth as mouths
 NEEDED = {"face": "臉", "mouth": "嘴巴"}  # 沒有這兩個就沒辦法說話和做表情；其他的少了都補得回來
 EYES = ("eyewhite", "irides", "eyelash")
 BODY = ("topwear", "neck", "bottomwear", "legwear", "footwear", "handwear")
+FEW = 20  # 顏色少於這麼多點就不能拿來比
 
 
 class Missing(ValueError):
@@ -150,14 +151,19 @@ class Repair:
 
         def tree(mask: np.ndarray) -> cKDTree:
             colors = self.original[mask]
-            if len(colors) < 20:
-                raise ValueError("切好的圖跟原圖對不起來，請確認兩張是同一張圖。")
             return cKDTree(colors[random.choice(len(colors), min(4000, len(colors)), replace=False)])
 
-        hair, face = self.layer("front hair" if self.find("front hair") is not None else "back hair"), self.layer("face")
-        seen = (hair.alpha > .97) & (self.off(hair.pixels[..., :3]) < 30)
-        self.hair_colors = tree(seen) if hair.alpha.any() else None  # 光頭、整個包在帽子裡的角色沒有頭髮
-        self.skin_colors = tree((face.alpha > .97) & (hair.alpha < .03) & (self.off(face.pixels[..., :3]) < 25))
+        def seen(layer: Layer, near: float) -> np.ndarray:
+            return (layer.alpha > .97) & (self.off(layer.pixels[..., :3]) < near)
+
+        front, back, face = self.layer("front hair"), self.layer("back hair"), self.layer("face")
+        # 頭髮往後梳的，前面沒有頭髮或只有一點雜點，改看後面的；都沒有就是光頭，或整個包在帽子裡
+        hair = [seen(front, 30), seen(back, 30) & (face.alpha < .03)]
+        self.hair_colors = next((tree(mask) for mask in hair if mask.sum() >= FEW), None)
+        skin = seen(face, 25) & (front.alpha < .03)
+        if skin.sum() < FEW:
+            raise ValueError("切好的圖跟原圖對不起來，請確認兩張是同一張圖。")
+        self.skin_colors = tree(skin)
 
     def _measure(self) -> None:
         """臉的位置與大小、膚色，還有哪裡是背景。"""
@@ -276,7 +282,7 @@ class Repair:
     def _neck(self, chin: int, middle: int, width: int, skin: np.ndarray) -> None:
         size, original = self.size, self.original
         clothes, face = self.layer("topwear"), self.layer("face")
-        left, right = int(middle - width * .36), int(middle + width * .36)
+        left, right = max(0, int(middle - width * .36)), int(middle + width * .36)
         rows = np.where(clothes.alpha[:, middle] > .5)[0]
         if not len(rows):
             return
@@ -313,7 +319,7 @@ class Repair:
         """衣服圖層常把領口裡面也塗滿，蓋住原圖上看得見的脖子。"""
         neck, clothes, face = self.layer("neck"), self.layer("topwear"), self.layer("face")
         zone = np.zeros((self.size, self.size), bool)
-        zone[max(0, self.chin - int(self.width * .4)):self.chin + int(self.width * 1.2), self.middle - int(self.width * .5):self.middle + int(self.width * .5)] = True
+        zone[max(0, self.chin - int(self.width * .4)):self.chin + int(self.width * 1.2), max(0, self.middle - int(self.width * .5)):self.middle + int(self.width * .5)] = True
         zone &= (neck.alpha > .9) & (clothes.alpha > .05)
         skinny = self.off(neck.pixels[..., :3]) + 12 < self.off(clothes.pixels[..., :3])
         wrong = large(zone & skinny & (face.alpha < .5) & (self.off(clothes.pixels[..., :3]) > 30), 60, 1)
