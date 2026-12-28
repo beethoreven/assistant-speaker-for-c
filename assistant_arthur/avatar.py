@@ -218,6 +218,23 @@ def opens_at_login() -> bool:
         return False
 
 
+def follow_login() -> None:
+    """登入時要打開的是現在這一個 App。Mac 的 App 換過名稱或位置時，設定檔還寫著舊的，登入時會打開舊版，舊版刪掉的話就什麼都沒有。
+    Windows 每一版都裝在同一個位置，不用改。"""
+    import plistlib
+    from xml.parsers.expat import ExpatError
+
+    program = app_path() / "Contents" / "MacOS" / NAME
+    if state.IS_WINDOWS or not program.is_file():
+        return
+    try:
+        settings = plistlib.loads(_login_item().read_bytes())
+    except (OSError, ValueError, ExpatError):
+        return  # 沒有打開，或看不懂
+    if settings.get("ProgramArguments") != [str(program)]:
+        state.write_atomic(_login_item(), plistlib.dumps(settings | {"ProgramArguments": [str(program)]}).decode())
+
+
 def forget_login() -> None:
     """取消「登入時自動打開」。只刪設定：從登入項目啟動的 App 正在執行，在 Mac 停掉服務會連它一起結束。"""
     if not state.IS_WINDOWS:

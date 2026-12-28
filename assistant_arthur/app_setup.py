@@ -118,6 +118,7 @@ def set_up() -> list[str]:
         messages.append(result)
     if features.switched_on("avatar_chat"):  # 每次都做：上次可能沒做到這裡，更新時外掛的連結也要跟著換
         messages.append(avatar.apply_chat(True))
+    avatar.follow_login()
     remember()
     return messages
 
