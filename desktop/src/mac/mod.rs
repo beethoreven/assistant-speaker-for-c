@@ -19,8 +19,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSApplicationWillTerminateNotification,
-    NSBackingStoreType, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSApplicationDidFinishLaunchingNotification,
+    NSApplicationWillTerminateNotification, NSBackingStoreType, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu,
+    NSMenuDelegate, NSMenuItem,
     NSNormalWindowLevel, NSPanel, NSPasteboard, NSPasteboardTypeString, NSScreen, NSStatusBar, NSStatusItem,
     NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDidChangeOcclusionStateNotification, NSWindowDidMoveNotification,
     NSWindowOcclusionState, NSWindowStyleMask,
@@ -776,6 +777,20 @@ fn watch_ending() {
     }
 }
 
+/// 啟動完成之後，換成可以點、可以打字的小工具。AppKit 啟動時會把自己設成前景一次，要等它做完：
+/// 那時候還不能成為前景，就不會搶走正在打字的視窗。
+fn watch_launch() {
+    let launched = RcBlock::new(|_: std::ptr::NonNull<NSNotification>| {
+        on_main(|controller| {
+            NSApplication::sharedApplication(controller.mtm()).setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+        });
+    });
+    let center = NSNotificationCenter::defaultCenter();
+    unsafe {
+        center.addObserverForName_object_queue_usingBlock(Some(NSApplicationDidFinishLaunchingNotification), None, None, &launched);
+    }
+}
+
 pub fn run() {
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -787,7 +802,7 @@ pub fn run() {
     let mtm = MainThreadMarker::new().expect("要從主執行緒啟動");
     let folder = store::state_dir();
     let app = NSApplication::sharedApplication(mtm);
-    // 啟動時不能成為前景：直接用 Accessory 啟動會搶走正在打字的視窗，所以等啟動完成再換過去
+    // 啟動時不能成為前景，會搶走正在打字的視窗。啟動完成才換過去，見 watch_launch
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
 
     let unheard = control::listen(&folder, |command| on_main(move |controller| controller.handle(command))).err();
@@ -882,10 +897,7 @@ pub fn run() {
         panel.orderFrontRegardless();
     }
     controller.update_drawing();
-    on_main(|controller| {
-        let app = NSApplication::sharedApplication(controller.mtm());
-        app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    });
+    watch_launch();
     app.run();
 }
 

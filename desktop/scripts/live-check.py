@@ -19,9 +19,10 @@ address = str(state_home / "assistant-speaker-for-c" / "desktop.sock")
 failures = []
 
 
-def front() -> str:
+def front() -> int:
+    """最前面的程式的編號。不比名稱：App 顯示的是中文名稱，不是執行檔的名稱。"""
     asn = subprocess.run(["lsappinfo", "front"], capture_output=True, text=True).stdout.strip()
-    return subprocess.run(["lsappinfo", "info", "-only", "name", asn], capture_output=True, text=True).stdout.strip().split("=")[-1].strip('"')
+    return int(subprocess.run(["lsappinfo", "info", "-only", "pid", asn], capture_output=True, text=True).stdout.strip().split("=")[-1] or 0)
 
 
 def ask(**request) -> dict:
@@ -49,7 +50,7 @@ try:
     for _ in range(16):
         time.sleep(0.25)
         seen.add(front())
-    check("啟動時沒有搶走前景", "assistant-speaker-for-c-desktop" not in seen, f"{before} → {sorted(seen)}")
+    check("啟動時沒有搶走前景", app.pid not in seen, f"{before} → {sorted(seen)}")
     time.sleep(4)  # 張數每 2 秒算一次，第一次包含載入角色的時間，不準
     now = status()
     check("載入角色", bool(now["avatar"]), now["avatar"])
@@ -80,7 +81,7 @@ try:
     question = {"session_id": "s1", "cwd": "/tmp", "tool_name": "Bash", "tool_input": {"command": "ls"}}
     asking = subprocess.Popen([binary, "--ask"], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
     asking.stdin.write(json.dumps(question)); asking.stdin.close(); time.sleep(1.2)
-    check("提問時等使用者，不搶前景", status()["asks"] == 1 and asking.poll() is None and "assistant-speaker-for-c-desktop" not in front(), front())
+    check("提問時等使用者，不搶前景", status()["asks"] == 1 and asking.poll() is None and front() != app.pid, front())
     asking.kill(); time.sleep(0.4); check("不用問了就收起來，沒有送出回答", status()["asks"] == 0 and asking.stdout.read() == "")
     bridge.stdin.close(); time.sleep(0.4); check("對話結束就離開清單", status()["sessions"] == 0 and bridge.wait(timeout=3) == 0)
     ask(cmd="show", visible=False); time.sleep(0.5); a = cpu(); time.sleep(3); b = cpu()
