@@ -117,7 +117,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "AssistantArthurDesktopController"]
+    #[name = "AssistantSpeakerForCDesktopController"]
     #[ivars = Ivars]
     struct Controller;
 
@@ -686,7 +686,7 @@ fn copy(text: &str) {
 
 /// 「跟人物對話」打開了沒：Claude Code 靠這個連結載入外掛。
 fn plugin_installed() -> bool {
-    library::home().join(".claude/skills/assistant-arthur-desktop").exists()
+    library::home().join(".claude/skills/assistant-speaker-for-c-desktop").exists()
 }
 
 fn describe(avatar: &Avatar) -> AvatarInfo {

@@ -4,7 +4,7 @@ using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>跟著人物走的透明小視窗：不出現在工作列，自己跳出來時不搶焦點。</summary>
 class Floating : Window

@@ -5,7 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using Microsoft.VisualBasic.FileIO;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class Setup
 {
@@ -197,7 +197,7 @@ static class Setup
     {
         (Lock, Found) = (locked, found);
         Raise();
-        Other = @"D:\code\assistant-arthur";
+        Other = @"D:\code\assistant-speaker-for-c";
         Turn(stage, said);
         return window!;
     }
@@ -219,7 +219,7 @@ static class Setup
             // 直接問工作排程器。schtasks.exe 的輸出用主控台的字碼頁，路徑有中文會變成亂碼
             dynamic scheduler = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service", true)!)!;
             scheduler.Connect();
-            string? place = scheduler.GetFolder(@"\assistant-arthur").GetTask("dashboard").Definition.Actions[1].WorkingDirectory;
+            string? place = scheduler.GetFolder(@"\assistant-speaker-for-c").GetTask("dashboard").Definition.Actions[1].WorkingDirectory;
             return string.IsNullOrEmpty(place) || Same(place, Program) ? "" : place;
         }
         catch (Exception error) when (error is COMException or IOException or UnauthorizedAccessException) // 沒有這個工作是 FileNotFoundException
@@ -231,7 +231,7 @@ static class Setup
     /// <summary>執行一起裝的程式，回傳它說的話。測試時換成假的。</summary>
     internal static Func<string, Task<string>> Run { get; set; } = async command =>
     {
-        var done = await Command.Run(Python, ["-m", "assistant_arthur.app_setup", command], Program, new Dictionary<string, string> { ["PYTHONUTF8"] = "1" });
+        var done = await Command.Run(Python, ["-m", "assistant_speaker_for_c.app_setup", command], Program, new Dictionary<string, string> { ["PYTHONUTF8"] = "1" });
         return done.Code == 0 ? done.Out : throw new ServiceError(done.All);
     };
 
@@ -239,7 +239,7 @@ static class Setup
     internal static Func<string[], Task<string>> Credential { get; set; } = async arguments =>
     {
         var program = Record?.Program ?? Program;
-        var done = await Command.Run(Path.Combine(program, ".venv", "Scripts", "python.exe"), ["-m", "assistant_arthur.credentialctl", .. arguments], program, new Dictionary<string, string> { ["PYTHONUTF8"] = "1" });
+        var done = await Command.Run(Path.Combine(program, ".venv", "Scripts", "python.exe"), ["-m", "assistant_speaker_for_c.credentialctl", .. arguments], program, new Dictionary<string, string> { ["PYTHONUTF8"] = "1" });
         return done.Code == 0 ? done.Out : throw new ServiceError(done.All);
     };
 

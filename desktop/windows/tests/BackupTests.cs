@@ -1,5 +1,5 @@
 // 備份位置和還原清單：背景服務送來的樣子要讀得懂，按鈕能不能按靠的是這裡的判斷。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class BackupTests
@@ -8,12 +8,12 @@ public class BackupTests
     public void A_place_that_was_never_chosen_is_empty_not_an_error()
     {
         var state = Service.Read<PlaceState>("""
-            {"git": true, "login": "tester", "found": ["assistant-arthur-backup"], "create": true, "problem": "",
+            {"git": true, "login": "tester", "found": ["assistant-speaker-for-c-backup"], "create": true, "problem": "",
              "job": {"running": false, "code": "", "error": "", "page": "https://github.com/login/device"}, "place": null}
             """u8.ToArray());
         Assert.IsNull(state.Place);
         Assert.IsTrue(state.Create);
-        CollectionAssert.AreEqual(new[] { "assistant-arthur-backup" }, state.Found);
+        CollectionAssert.AreEqual(new[] { "assistant-speaker-for-c-backup" }, state.Found);
     }
 
     [TestMethod]

@@ -2,7 +2,7 @@
 // Claude 說的話不放在這裡，走字幕和聲音。
 using System.Windows.Input;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 sealed class Bubble : Floating
 {

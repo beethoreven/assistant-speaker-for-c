@@ -8,7 +8,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>Unsure：不知道有沒有送到，或不知道還要不要送。不會自己送，也不擋後面的話，等使用者決定。</summary>
 enum Delivery { Waiting, Sending, Delivered, Unsure }
@@ -251,7 +251,7 @@ sealed class Chat(Func<double> now)
     /// <summary>對話開始或結束一輪；回傳這一輪是不是從 App 問的。</summary>
     public bool Work(string id, Work state, string? prompt)
     {
-        if (state != AssistantArthurDesktop.Work.Thinking)
+        if (state != AssistantSpeakerForCDesktop.Work.Thinking)
         {
             Forget(a => a.Info.Session == id);
             return mine.Remove(id);

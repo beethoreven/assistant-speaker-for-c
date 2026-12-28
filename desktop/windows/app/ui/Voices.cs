@@ -1,5 +1,5 @@
 // 管理聲音：選單上留哪些聲音，由使用者自己加、自己刪。對應 ui/Voices.swift。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>選單上的和可以加的聲音。有聲音正在下載的話，一直看到它做完。</summary>
 sealed class VoiceList

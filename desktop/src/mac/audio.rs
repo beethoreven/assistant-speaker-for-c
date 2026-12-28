@@ -18,7 +18,7 @@ impl Playback {
         let (samples, rate) = decode(&url)?;
         let player = unsafe { AVAudioPlayer::initWithContentsOfURL_error(AVAudioPlayer::alloc(), &url) }
             .map_err(|error| error.localizedDescription().to_string())?;
-        if std::env::var_os("ASSISTANT_ARTHUR_DESKTOP_MUTED").is_some() {
+        if std::env::var_os("ASSISTANT_SPEAKER_FOR_C_DESKTOP_MUTED").is_some() {
             unsafe { player.setVolume(0.0) }; // 自動測試用：照樣播放和對嘴，只是沒有聲音
         }
         if !unsafe { player.play() } {

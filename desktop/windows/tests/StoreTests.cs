@@ -1,7 +1,7 @@
 // 狀態資料夾、對話清單和對話標題，跟 src/store.rs、src/library.rs、src/link.rs 的測試一一對應。
 using System.Text.Json.Nodes;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class StoreTests

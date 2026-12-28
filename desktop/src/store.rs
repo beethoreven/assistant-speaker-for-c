@@ -7,7 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-/// 跟 assistant-arthur 其他程式共用的狀態資料夾。
+/// 跟 assistant-speaker-for-c 其他程式共用的狀態資料夾。
 pub fn state_dir() -> PathBuf {
     let base = std::env::var_os("XDG_STATE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from);
     base.unwrap_or_else(|| {
@@ -15,11 +15,11 @@ pub fn state_dir() -> PathBuf {
         let home = std::env::home_dir().unwrap_or_else(|| PathBuf::from("."));
         home.join(".local").join("state")
     })
-    .join("assistant-arthur")
+    .join("assistant-speaker-for-c")
 }
 
 /// 準備好狀態資料夾：只有自己進得去，裡面有使用者說過的話。已經在的也改，以前的版本照系統的預設。
-/// 背景服務也會建立同一個資料夾，規則一樣（assistant_arthur/state.py 的 private_folder）。
+/// 背景服務也會建立同一個資料夾，規則一樣（assistant_speaker_for_c/state.py 的 private_folder）。
 pub fn prepare(state: &Path) -> io::Result<()> {
     fs::create_dir_all(state)?;
     #[cfg(unix)]

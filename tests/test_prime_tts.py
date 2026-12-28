@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import prime_text, prime_tts
+from assistant_speaker_for_c import prime_text, prime_tts
 
 
 @pytest.fixture

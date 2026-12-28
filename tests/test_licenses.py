@@ -11,8 +11,8 @@ from pathlib import Path
 import pytest
 from conftest import posix_shell
 
-from assistant_arthur import avatar
-from assistant_arthur.modeling import rig
+from assistant_speaker_for_c import avatar
+from assistant_speaker_for_c.modeling import rig
 
 REPO = Path(__file__).resolve().parent.parent
 SCRIPTS = REPO / "scripts"

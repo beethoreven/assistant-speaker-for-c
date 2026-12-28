@@ -5,7 +5,7 @@ using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Shell;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 enum Page { Overview, Skills, Usage, Interaction, Modeling, Settings }
 
@@ -99,7 +99,7 @@ sealed class Dashboard : Window
         TextOptions.SetTextFormattingMode(window, TextFormattingMode.Display);
         window.SetResourceReference(ForegroundProperty, "Text");
         window.SetResourceReference(BackgroundProperty, "Page");
-        window.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/assistant-arthur-desktop;component/icon.ico"));
+        window.Icon = System.Windows.Media.Imaging.BitmapFrame.Create(new Uri("pack://application:,,,/assistant-speaker-for-c-desktop;component/icon.ico"));
         WindowChrome.SetWindowChrome(window, new() { CaptionHeight = bar, ResizeBorderThickness = new(6), GlassFrameThickness = new(0, 0, 0, 1), UseAeroCaptionButtons = false });
     }
 

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import app_setup, claude_code, dashboard, features, install, speech, state, updates, winsched
+from assistant_speaker_for_c import app_setup, claude_code, dashboard, features, install, speech, state, updates, winsched
 
 
 @pytest.fixture
@@ -154,7 +154,7 @@ def test_running_from_the_repo_never_asks(release, monkeypatch):
 ])
 def test_a_file_being_replaced_is_read_again(mac, monkeypatch, read, expected):
     """Windows 上，別的程式正在換掉這個檔案的那一瞬間，讀它會 PermissionError。"""
-    monkeypatch.delenv("ASSISTANT_ARTHUR_CODEBASE", raising=False)
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", raising=False)
     for name, text in {"features.json": '{"langcheck": false}', "runs.json": '{"handoff": 5}', updates.FILE: '{"version": "9"}',
                        "installed.json": json.dumps({"program": str(state.REPO)}), "codebase.txt": f"{Path(__file__).parent}\n", "rate": "+15%", "pause": "300"}.items():
         (state.state_dir() / name).write_text(text, encoding="utf-8")

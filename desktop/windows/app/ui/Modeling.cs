@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 using ComTypes = System.Runtime.InteropServices.ComTypes;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 record ModelingState(bool Supported, bool Installed, bool Installing, string InstallError, bool Key, bool Token, string Page, ModelingState.Drawing Style,
     ModelingState.Project[] Projects, Persona[] Characters, ModelingState.Copy Backup)

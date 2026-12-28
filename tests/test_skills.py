@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from assistant_arthur import skills
+from assistant_speaker_for_c import skills
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def home(tmp_path, monkeypatch):
     (root / "a-plugin" / ".claude-plugin").mkdir(parents=True)
     for skip in ("synced", ".trash"):
         (root / skip / "x").mkdir(parents=True)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(h))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(h))
     return h
 
 
@@ -111,7 +111,7 @@ def test_categories_can_be_edited(home, tmp_path, monkeypatch):
 
 
 def test_package_refuses_what_it_cannot_check(home, tmp_path):
-    from assistant_arthur import backup
+    from assistant_speaker_for_c import backup
     from conftest import make_link
 
     folder = home / ".claude" / "skills" / "mine"
@@ -141,7 +141,7 @@ def test_package_points_out_personal_details(home):
 
 
 def test_reinstall_keeps_the_old_copy_outside_the_skills_folder(home, tmp_path):
-    from assistant_arthur import backup
+    from assistant_speaker_for_c import backup
     from conftest import posix_shell
 
     (home / ".claude" / "skills" / "mine" / "path.md").write_text(f"{backup._encode(home)}-demo\n", encoding="utf-8")

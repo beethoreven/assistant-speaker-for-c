@@ -9,7 +9,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Win32.SafeHandles;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>連進來的程式要 App 做的事。都在別的執行緒呼叫，App 自己轉到主執行緒。</summary>
 interface IControl
@@ -36,9 +36,9 @@ static class Pipe
     private const int Waiting = 4;
     private static long next;
 
-    /// <summary>名稱跟著狀態資料夾走：隔離的環境（例如測試）不會連到真正的 App。assistant_arthur/avatar.py 用同一個算法。</summary>
+    /// <summary>名稱跟著狀態資料夾走：隔離的環境（例如測試）不會連到真正的 App。assistant_speaker_for_c/avatar.py 用同一個算法。</summary>
     public static string Name(string state) =>
-        "assistant-arthur-desktop-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(state).ToLowerInvariant())))[..16];
+        "assistant-speaker-for-c-desktop-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(Path.GetFullPath(state).ToLowerInvariant())))[..16];
 
     /// <summary>開始接受連線。已經有一個 App 在執行時回傳 false。</summary>
     public static bool Listen(string state, IControl app)

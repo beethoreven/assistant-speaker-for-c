@@ -4,7 +4,7 @@
 using System.Windows.Documents;
 using System.Windows.Media.Animation;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 sealed class Caption : Floating
 {

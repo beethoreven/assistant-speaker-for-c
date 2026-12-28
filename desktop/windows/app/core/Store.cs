@@ -1,7 +1,7 @@
 // 狀態資料夾裡的東西：角色列表與這個 App 的設定。對應 src/store.rs。
 using System.Text.Json;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>一個角色：avatars/〈代號〉/ 裡有 character.p2lrt，個性寫在 profile.json（可省略）。Stamp 是角色檔的修改時間，沒變就不用重新載入。Problem 是個性檔讀不懂的原因。</summary>
 record Avatar(string Id, string Name, string Model, Profile Profile, DateTime Stamp, string? Problem = null);
@@ -28,8 +28,8 @@ static class Store
     /// <summary>指定了別的狀態資料夾（測試、開發）：不動登錄檔、不做第一次設定，免得改到真正在用的那一份。avatar.py 也是同一個規則。</summary>
     public static bool Isolated => Elsewhere is not null;
 
-    /// <summary>跟 assistant-arthur 其他程式共用的狀態資料夾。</summary>
-    public static string Folder { get; } = Path.GetFullPath(Path.Combine(Elsewhere ?? Path.Combine(Home, ".local", "state"), "assistant-arthur"));
+    /// <summary>跟 assistant-speaker-for-c 其他程式共用的狀態資料夾。</summary>
+    public static string Folder { get; } = Path.GetFullPath(Path.Combine(Elsewhere ?? Path.Combine(Home, ".local", "state"), "assistant-speaker-for-c"));
 
     public static string Avatars => Path.Combine(Folder, "avatars");
 

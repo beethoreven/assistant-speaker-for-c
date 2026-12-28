@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import features, state, steps
+from assistant_speaker_for_c import features, state, steps
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAN = "mcp__ccd_turn__update_plan"
@@ -45,8 +45,8 @@ def test_other_tools_ignored():
 
 
 def run_hook(tmp_path, payload):
-    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"), ASSISTANT_ARTHUR_TTS="say")
-    return subprocess.run([sys.executable, str(ROOT / "hooks" / "step_hook.py")],
+    env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"), ASSISTANT_SPEAKER_FOR_C_TTS="say")
+    return subprocess.run([sys.executable, str(ROOT / "hook-scripts" / "step_hook.py")],
                           input=json.dumps(payload), capture_output=True, text=True, env=env)
 
 
@@ -74,7 +74,7 @@ def test_hook_tracks_while_speak_is_switched_off(tmp_path):
 
 def test_hook_bad_input_exits_zero(tmp_path):
     env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
-    res = subprocess.run([sys.executable, str(ROOT / "hooks" / "step_hook.py")],
+    res = subprocess.run([sys.executable, str(ROOT / "hook-scripts" / "step_hook.py")],
                          input="不是 JSON", capture_output=True, text=True, env=env)
     assert res.returncode == 0 and res.stdout == ""
 
@@ -106,7 +106,7 @@ def test_tasks_created_at_the_same_time_are_all_remembered(tmp_path):
     for number in range(8):
         name, tool_input, response = create(number, f"第{number}項")
         payload = {"session_id": "s", "tool_name": name, "tool_input": tool_input, "tool_response": response}
-        hook = subprocess.Popen([sys.executable, str(ROOT / "hooks" / "step_hook.py")], stdin=subprocess.PIPE, text=True, env=env)
+        hook = subprocess.Popen([sys.executable, str(ROOT / "hook-scripts" / "step_hook.py")], stdin=subprocess.PIPE, text=True, env=env)
         hook.stdin.write(json.dumps(payload))
         hooks.append(hook)
     for hook in hooks:

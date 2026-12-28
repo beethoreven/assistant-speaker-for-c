@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from conftest import posix_shell
 
-from assistant_arthur import full_restore, install, state
+from assistant_speaker_for_c import full_restore, install, state
 
-ELSEWHERE = '"/old/place/.venv/bin/python" "/old/place/hooks/stop_hook.py" || true'
+ELSEWHERE = '"/old/place/.venv/bin/python" "/old/place/hook-scripts/stop_hook.py" || true'
 
 
 def without_git_bash(monkeypatch):
@@ -109,36 +109,36 @@ def test_link_skills_removes_stale_links(tmp_path):
 
 @pytest.mark.parametrize("command", [
     ELSEWHERE,
-    '"C:/Users/某 人/repo/.venv/Scripts/python.exe" "C:/Users/某 人/repo/hooks/stop_hook.py" || true',
-    '"$HOME/Codebase/assistant-arthur/.venv/bin/python" "$HOME/Codebase/assistant-arthur/hooks/stop_hook.py" || true',
-    '"{{HOME}}/repo/.venv/bin/python" "{{HOME}}/repo/hooks/stop_hook.py" || true',
-    "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; . 'C:/O''Brien/.venv/Scripts/python.exe' 'C:/O''Brien/hooks/stop_hook.py' | Out-Default; exit 0",
+    '"C:/Users/某 人/repo/.venv/Scripts/python.exe" "C:/Users/某 人/repo/hook-scripts/stop_hook.py" || true',
+    '"$HOME/Codebase/assistant-speaker-for-c/.venv/bin/python" "$HOME/Codebase/assistant-speaker-for-c/hook-scripts/stop_hook.py" || true',
+    '"{{HOME}}/repo/.venv/bin/python" "{{HOME}}/repo/hook-scripts/stop_hook.py" || true',
+    "[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false; . 'C:/O''Brien/.venv/Scripts/python.exe' 'C:/O''Brien/hook-scripts/stop_hook.py' | Out-Default; exit 0",
 ])
 def test_every_way_we_ever_wrote_the_hook_is_recognised(tmp_path, settings_file, command):
     settings = stop_hook(command)
     settings_file.write_text(json.dumps(settings), encoding="utf-8")
     assert install.hooked(tmp_path)
     install.merge_hooks(settings)
-    assert commands(settings) == [install._command("hooks/stop_hook.py")]
+    assert commands(settings) == [install._command("hook-scripts/stop_hook.py")]
 
 
 @pytest.mark.parametrize("command", [
-    "python3 ~/.claude/hooks/stop_hook.py --block-secrets",
-    '"/mine/.venv/bin/python" "/other/hooks/stop_hook.py" || true',
-    '"/mine/.venv/bin/python" "/mine/hooks/stop_hook.py" --block-secrets',
+    "python3 ~/.claude/hook-scripts/stop_hook.py --block-secrets",
+    '"/mine/.venv/bin/python" "/other/hook-scripts/stop_hook.py" || true',
+    '"/mine/.venv/bin/python" "/mine/hook-scripts/stop_hook.py" --block-secrets',
 ])
 def test_a_hook_of_the_user_with_the_same_file_name_is_not_ours(tmp_path, settings_file, command):
     mine = stop_hook(command, timeout=5)
     settings_file.write_text(json.dumps(mine), encoding="utf-8")
     assert not install.hooked(tmp_path)
     assert "Stop、" in install.install_settings(tmp_path)
-    assert commands(json.loads(settings_file.read_text(encoding="utf-8"))) == [command, install._command("hooks/stop_hook.py")]
+    assert commands(json.loads(settings_file.read_text(encoding="utf-8"))) == [command, install._command("hook-scripts/stop_hook.py")]
     install.change_settings(tmp_path, install.drop_hooks)
     assert json.loads(settings_file.read_text(encoding="utf-8")) == mine
 
 
 def test_restoring_treats_a_hook_with_the_same_file_name_as_the_users(tmp_path, settings_file):
-    mine = stop_hook("python3 ~/.claude/hooks/stop_hook.py --block-secrets")
+    mine = stop_hook("python3 ~/.claude/hook-scripts/stop_hook.py --block-secrets")
     backed_up = json.loads(json.dumps(mine))
     install.merge_hooks(backed_up)
     assert full_restore._without_ours(backed_up) == mine
@@ -150,7 +150,7 @@ def test_restoring_treats_a_hook_with_the_same_file_name_as_the_users(tmp_path, 
 
 
 def test_our_hook_rewritten_by_the_user_stays_and_is_not_added_twice():
-    mine = "ASSISTANT_ARTHUR_LANGCHECK=off " + install._command("hooks/stop_hook.py")
+    mine = "ASSISTANT_SPEAKER_FOR_C_LANGCHECK=off " + install._command("hook-scripts/stop_hook.py")
     settings = stop_hook(mine)
     assert "Stop" not in install.merge_hooks(settings) and commands(settings) == [mine]
     assert install.drop_hooks(settings) and "Stop" not in settings["hooks"]  # 移除之後它也執行不了了
@@ -295,7 +295,7 @@ def test_settings_saved_by_a_windows_editor_can_be_read(tmp_path, settings_file)
     settings_file.write_text('{"theme": "深色", "hooks": null}', encoding="utf-8-sig")
     install.install_settings(tmp_path)
     settings = json.loads(settings_file.read_text(encoding="utf-8"))
-    assert settings["theme"] == "深色" and commands(settings) == [install._command("hooks/stop_hook.py")]
+    assert settings["theme"] == "深色" and commands(settings) == [install._command("hook-scripts/stop_hook.py")]
     settings_file.write_text('{"hooks": {"Stop": null}}', encoding="utf-8")
     install.install_settings(tmp_path)
     assert install.hooked(tmp_path)
@@ -391,7 +391,7 @@ def test_every_change_keeps_its_own_copy_and_only_the_last_few_stay(tmp_path, se
         install.change_settings(tmp_path, install.drop_hooks)
     ours = [path for path in kept_copies(settings_file) if path not in others]
     assert len(ours) == install.BACKUPS and all(path.exists() for path in others)
-    assert install._command("hooks/stop_hook.py").replace('"', '\\"') in ours[-1].read_text(encoding="utf-8")  # 留下的是最近的
+    assert install._command("hook-scripts/stop_hook.py").replace('"', '\\"') in ours[-1].read_text(encoding="utf-8")  # 留下的是最近的
 
 
 def test_a_linked_settings_file_stays_a_link_with_its_own_permissions(tmp_path, settings_file):
@@ -411,5 +411,5 @@ def test_a_linked_settings_file_stays_a_link_with_its_own_permissions(tmp_path, 
 def test_the_install_scripts_say_every_step_to_turn_on_the_backup(script):
     content = (install.REPO / script).read_bytes()
     assert content.startswith(b"\xef\xbb\xbf") == (script == "install.ps1")  # 沒有 BOM 的話，Windows PowerShell 5.1 會把中文讀壞
-    steps = [content.decode("utf-8").find(step) for step in ("gh auth login", " place'" if script == "install.ps1" else 'backupctl place"', "/arthur on 備份", "/arthur on 全域備份")]
+    steps = [content.decode("utf-8").find(step) for step in ("gh auth login", " place'" if script == "install.ps1" else 'backupctl place"', "/assistant-speaker-for-c on 備份", "/assistant-speaker-for-c on 全域備份")]
     assert -1 not in steps and steps == sorted(steps)

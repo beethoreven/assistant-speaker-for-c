@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using System.Windows.Threading;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>給介面看的狀態。</summary>
 record AppState
@@ -181,7 +181,7 @@ static class App
             Avatar = preferences.Avatar == loading.Stuck ? "" : preferences.Avatar, // 沒有載入的不算使用中，才有得選
             Visible = preferences.Visible, OnTop = preferences.OnTop,
             Login = Login.Enabled, Error = error, Sessions = chat.Sessions(), Asks = chat.Asks(), Queue = [.. chat.Queue],
-            Connected = File.Exists(Path.Combine(Store.Home, ".claude", "skills", "assistant-arthur-desktop", "hooks", "register.ts")), // Claude Code 靠這個連結載入外掛
+            Connected = File.Exists(Path.Combine(Store.Home, ".claude", "skills", "assistant-speaker-for-c-desktop", "hooks", "register.ts")), // Claude Code 靠這個連結載入外掛
         };
         Stage.Changed();
     }

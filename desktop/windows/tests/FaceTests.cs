@@ -1,7 +1,7 @@
 // 表情和心情的規則，跟 src/face.rs、src/mood.rs 的測試一一對應：改了一邊，兩邊都要改。
 using System.Text.Json;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class FaceTests

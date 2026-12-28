@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-const LABEL: &str = "com.assistant-arthur.desktop";
+const LABEL: &str = "com.assistant-speaker-for-c.desktop";
 
 fn path() -> Option<PathBuf> {
     env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/LaunchAgents").join(format!("{LABEL}.plist")))

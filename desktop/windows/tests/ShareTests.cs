@@ -1,5 +1,5 @@
 // 角色存成的檔案：檔名，和點兩下時交給 App 的路徑。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class ShareTests
@@ -28,7 +28,7 @@ public class ShareTests
             Environment.CurrentDirectory = folder;
             Program.Leave();
             Directory.Delete(folder); // 還留在裡面的話刪不掉
-            Assert.IsTrue(File.Exists("assistant-arthur-desktop.dll")); // 找東西時先找到的是自己的資料夾
+            Assert.IsTrue(File.Exists("assistant-speaker-for-c-desktop.dll")); // 找東西時先找到的是自己的資料夾
         }
         finally
         {

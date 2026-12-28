@@ -1,14 +1,14 @@
 #!/bin/bash
-# 編譯並打包成 Mac App：dist/assistant-arthur-desktop-<版本>.app
+# 編譯並打包成 Mac App：dist/assistant-speaker-for-c-desktop-<版本>.app
 set -euo pipefail
 cd "$(dirname "$0")/.."
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 # 執行檔裡不留下這台電腦的家目錄路徑
 RUSTFLAGS="${RUSTFLAGS:-} --remap-path-prefix=$HOME=/build" cargo build --release
-APP="dist/assistant-arthur-desktop-$VERSION.app"
+APP="dist/assistant-speaker-for-c-desktop-$VERSION.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp target/release/assistant-arthur-desktop "$APP/Contents/MacOS/"
+cp target/release/assistant-speaker-for-c-desktop "$APP/Contents/MacOS/"
 sed "s/@VERSION@/$VERSION/g" scripts/Info.plist > "$APP/Contents/Info.plist"
 
 # 讓 Claude Code 載入的外掛，跟 App 放在一起，版本才會一致

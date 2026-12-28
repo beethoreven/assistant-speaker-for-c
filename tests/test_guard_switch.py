@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import app_setup, arthurctl, avatar, backup, credential_guard, credentialctl, dashboard, features, full_restore, install, state
+from assistant_speaker_for_c import app_setup, consolectl, avatar, backup, credential_guard, credentialctl, dashboard, features, full_restore, install, state
 
 GUARD = features.GUARD
 
@@ -47,7 +47,7 @@ def test_it_starts_off_and_the_hook_comes_and_goes(capsys):
     write({"theme": "dark", "hooks": {"PreToolUse": [mine]}})
     install.link_skills(Path.home())
     assert not features.enabled(GUARD) and not skill().exists() and not hooks()
-    assert arthurctl.main(["on", "金鑰檔防護"]) == 0
+    assert consolectl.main(["on", "金鑰檔防護"]) == 0
     assert features.enabled(GUARD) and (skill() / "SKILL.md").is_file()
     assert len(hooks()) == 1 and hooks()[0]["matcher"] == ".*" and hooks()[0]["hooks"][0]["command"].endswith(("|| true", "exit 0"))
     assert GUARD not in features._read("features.json")  # 只有一個地方記著，不會兩邊不一樣
@@ -57,8 +57,8 @@ def test_it_starts_off_and_the_hook_comes_and_goes(capsys):
 
 def test_only_the_user_can_switch_it_off(capsys):
     features.set_enabled(GUARD, True)
-    assert arthurctl.main(["off", "金鑰檔防護"]) == 1 and "只有你能關" in capsys.readouterr().out
-    assert arthurctl.main(["all-off"]) == 0
+    assert consolectl.main(["off", "金鑰檔防護"]) == 1 and "只有你能關" in capsys.readouterr().out
+    assert consolectl.main(["all-off"]) == 0
     said = capsys.readouterr().out
     assert "金鑰檔防護：" in said and "只有你能關" in said
     assert features.enabled(GUARD) and not features.enabled("langcheck")
@@ -139,7 +139,7 @@ def test_another_state_folder_never_touches_the_real_settings(monkeypatch):
 # ---- 還原 ----
 
 @pytest.mark.parametrize("saved", [{"language": "zh"}, {"disableAllHooks": True, "language": "zh"},
-                                   {"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": '"/old/.venv/bin/python" "/old/hooks/credential_hook.py" || true'}]}]}, "language": "zh"}])
+                                   {"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": '"/old/.venv/bin/python" "/old/hook-scripts/credential_hook.py" || true'}]}]}, "language": "zh"}])
 def test_restoring_the_settings_keeps_it_on(tmp_path, saved):
     source, target = tmp_path / "saved.json", Path.home() / ".claude" / "settings.json"
     source.write_text(json.dumps(saved), encoding="utf-8")

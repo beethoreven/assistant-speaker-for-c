@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-HOOK = ROOT / "hooks" / "stop_hook.py"
+HOOK = ROOT / "hook-scripts" / "stop_hook.py"
 
 ENGLISH = (
     "I found the Stop hook documentation. The hook receives last_assistant_message "
@@ -24,7 +24,7 @@ def env(tmp_path, monkeypatch):
 
     e = dict(os.environ)
     e["XDG_STATE_HOME"] = str(tmp_path / "state")
-    e.pop("ASSISTANT_ARTHUR_LANGCHECK", None)
+    e.pop("ASSISTANT_SPEAKER_FOR_C_LANGCHECK", None)
     e.pop("CLAUDE_CODE_SESSION_ATTENDED", None)
     return e
 
@@ -84,7 +84,7 @@ def test_passes_traditional_reply(tmp_path, env):
 
 
 def test_project_can_turn_check_off(tmp_path, env):
-    env["ASSISTANT_ARTHUR_LANGCHECK"] = "off"
+    env["ASSISTANT_SPEAKER_FOR_C_LANGCHECK"] = "off"
     res = run({"session_id": "s1", "last_assistant_message": ENGLISH}, env)
     assert res.returncode == 0 and res.stdout.strip() == ""
 
@@ -97,7 +97,7 @@ def test_bad_input_always_lets_claude_stop(env, raw):
 
 def test_settings_command_survives_missing_project(env):
     """settings.json 裡的指令：專案被搬走時也必須回 0，不能變成 exit 2 擋住每個 session。"""
-    command = '"/nonexistent/.venv/bin/python" "/nonexistent/hooks/stop_hook.py" || true'
+    command = '"/nonexistent/.venv/bin/python" "/nonexistent/hook-scripts/stop_hook.py" || true'
     from conftest import posix_shell
 
     res = subprocess.run([posix_shell("sh"), "-c", command], input="{}", capture_output=True, text=True)
@@ -133,12 +133,12 @@ def test_speak_next_skips_its_own_turn(tmp_path, env, monkeypatch):
     import os
 
     monkeypatch.setenv("XDG_STATE_HOME", env["XDG_STATE_HOME"])
-    from assistant_arthur import state
+    from assistant_speaker_for_c import state
 
     state.set_speak_mode("s2", "next-pending")
     reply = "好的，已經設定好了，下一則回覆會念出來給你聽。" * 2
     payload = {"session_id": "s2", "last_assistant_message": reply}
-    env["ASSISTANT_ARTHUR_VOICE"] = "Meijia"
+    env["ASSISTANT_SPEAKER_FOR_C_VOICE"] = "Meijia"
     env["PATH"] = str(tmp_path) + os.pathsep + env["PATH"]  # 用假的 say，測試時不出聲
     fake_say = tmp_path / "say"
     fake_say.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")

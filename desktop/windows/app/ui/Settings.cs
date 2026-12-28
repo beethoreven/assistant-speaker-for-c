@@ -5,7 +5,7 @@ using System.Windows.Input;
 using Microsoft.Win32;
 using Rectangle = System.Windows.Shapes.Rectangle;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class SettingsPage
 {

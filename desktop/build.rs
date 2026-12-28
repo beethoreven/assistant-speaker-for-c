@@ -17,8 +17,8 @@ fn main() {
     files.sort();
     let done = Command::new("xcrun")
         .args(["swiftc", "-emit-library", "-static", "-parse-as-library", "-whole-module-optimization", optimise])
-        .args(["-swift-version", "6", "-module-name", "ArthurUI", "-target", &format!("{arch}-apple-macosx14.0")])
-        .args(["-o", &format!("{out}/libarthur_ui.a")])
+        .args(["-swift-version", "6", "-module-name", "AssistantSpeakerForCUI", "-target", &format!("{arch}-apple-macosx14.0")])
+        .args(["-o", &format!("{out}/libassistant_speaker_for_c_ui.a")])
         .args(&files)
         .status()
         .expect("需要 Xcode 或 Command Line Tools");
@@ -32,6 +32,6 @@ fn main() {
     println!("cargo:rustc-link-search=native={out}");
     println!("cargo:rustc-link-search=native={}", library.display());
     println!("cargo:rustc-link-search=native=/usr/lib/swift");
-    println!("cargo:rustc-link-lib=static=arthur_ui");
+    println!("cargo:rustc-link-lib=static=assistant_speaker_for_c_ui");
     println!("cargo:rustc-link-arg=-Wl,-rpath,/usr/lib/swift"); // Swift 執行環境用系統內建的
 }

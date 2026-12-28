@@ -117,8 +117,8 @@ typealias Act = @Sendable @convention(c) (UnsafePointer<CChar>) -> Void
     }
 }
 
-@_cdecl("arthur_ui_start")
-public func arthurStart(_ stage: UnsafeRawPointer, _ act: @escaping @Sendable @convention(c) (UnsafePointer<CChar>) -> Void) {
+@_cdecl("assistant_speaker_for_c_ui_start")
+public func assistantSpeakerForCStart(_ stage: UnsafeRawPointer, _ act: @escaping @Sendable @convention(c) (UnsafePointer<CChar>) -> Void) {
     let address = Int(bitPattern: stage)
     MainActor.assumeIsolated {
         guard let pointer = UnsafeRawPointer(bitPattern: address) else { return }
@@ -130,8 +130,8 @@ public func arthurStart(_ stage: UnsafeRawPointer, _ act: @escaping @Sendable @c
     }
 }
 
-@_cdecl("arthur_ui_update")
-public func arthurUpdate(_ json: UnsafePointer<CChar>) {
+@_cdecl("assistant_speaker_for_c_ui_update")
+public func assistantSpeakerForCUpdate(_ json: UnsafePointer<CChar>) {
     let data = Data(String(cString: json).utf8)
     MainActor.assumeIsolated {
         do {

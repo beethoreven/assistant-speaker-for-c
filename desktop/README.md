@@ -42,11 +42,11 @@
 
 其他選項在選單列（Windows 是通知區）的圖示裡：永遠在最上面、顯示人物、角色、登入時自動打開、結束。
 
-控制台的資料來自背景服務（`127.0.0.1:47321`），「設定」頁可以換風格：四個範本，加上主色、副色、背景、卡片、文字五個可以自己調的顏色，其餘的顏色都從這五個算出來。配色與版面參考 [Horizon UI](https://github.com/horizon-ui/horizon-tailwind-react) 與 [shadcn-admin](https://github.com/satnaing/shadcn-admin)（都是 MIT 授權）。
+控制台的資料來自背景服務（`127.0.0.1:47331`），「設定」頁可以換風格：四個範本，加上主色、副色、背景、卡片、文字五個可以自己調的顏色，其餘的顏色都從這五個算出來。配色與版面參考 [Horizon UI](https://github.com/horizon-ui/horizon-tailwind-react) 與 [shadcn-admin](https://github.com/satnaing/shadcn-admin)（都是 MIT 授權）。
 
 ## 角色
 
-角色放在狀態資料夾（`$XDG_STATE_HOME/assistant-arthur`，預設 `~/.local/state/assistant-arthur`）的 `avatars/<代號>/`：
+角色放在狀態資料夾（`$XDG_STATE_HOME/assistant-speaker-for-c`，預設 `~/.local/state/assistant-speaker-for-c`）的 `avatars/<代號>/`：
 
 - `character.p2lrt`：角色檔，用 [PSD2Live](https://github.com/tsunehimatoi/psd2live) 從分層 PSD 產生。
 - `profile.json`：角色個性，可以省略。
@@ -66,7 +66,7 @@
 
 ## 指令格式
 
-Mac 連到狀態資料夾裡的 `desktop.sock`，一行一個 JSON，每個指令回覆一行。Windows 用 named pipe（message 模式，一則一個 JSON），名稱是 `assistant-arthur-desktop-` 加上狀態資料夾完整路徑（轉小寫）的 SHA-256 前 16 個字。
+Mac 連到狀態資料夾裡的 `desktop.sock`，一行一個 JSON，每個指令回覆一行。Windows 用 named pipe（message 模式，一則一個 JSON），名稱是 `assistant-speaker-for-c-desktop-` 加上狀態資料夾完整路徑（轉小寫）的 SHA-256 前 16 個字。
 
 | 指令 | 作用 |
 |---|---|
@@ -87,8 +87,8 @@ Mac 連到狀態資料夾裡的 `desktop.sock`，一行一個 JSON，每個指�
 
 ## 接上 Claude Code
 
-- 把 App 裡的 `Contents/Resources/mod`（Windows 是安裝資料夾的 `mod`）連結到 `~/.claude/skills/assistant-arthur-desktop`，新開的對話就會自動接上。
-- 在 `~/.claude/settings.json` 的 `PermissionRequest` hook 執行 `assistant-arthur-desktop --ask`，Claude 的問題和權限詢問就會同時出現在人物旁邊。內容放不下時，要捲到最底才能按「允許這一次」；一大段空白會寫成「〔這裡空了 N 行〕」，不會把後面的內容擠到看不見的地方。App 沒開、人物隱藏、按了「收起來」或沒有回答時，照舊由 Claude 自己的視窗詢問。沒有人在看的自動執行（`CLAUDE_CODE_SESSION_ATTENDED` 是 0）不問。
+- 把 App 裡的 `Contents/Resources/mod`（Windows 是安裝資料夾的 `mod`）連結到 `~/.claude/skills/assistant-speaker-for-c-desktop`，新開的對話就會自動接上。
+- 在 `~/.claude/settings.json` 的 `PermissionRequest` hook 執行 `assistant-speaker-for-c-desktop --ask`，Claude 的問題和權限詢問就會同時出現在人物旁邊。內容放不下時，要捲到最底才能按「允許這一次」；一大段空白會寫成「〔這裡空了 N 行〕」，不會把後面的內容擠到看不見的地方。App 沒開、人物隱藏、按了「收起來」或沒有回答時，照舊由 Claude 自己的視窗詢問。沒有人在看的自動執行（`CLAUDE_CODE_SESSION_ATTENDED` 是 0）不問。
 
 在 Claude Code 2.1.353 測試過。
 
@@ -113,7 +113,7 @@ claude plugin test mod
 實際啟動檢查一輪（靜音，用獨立的狀態資料夾，裡面要先放好至少一個角色）：
 
 ```bash
-python3 scripts/live-check.py target/release/assistant-arthur-desktop <狀態資料夾的上層> <聲音檔>
+python3 scripts/live-check.py target/release/assistant-speaker-for-c-desktop <狀態資料夾的上層> <聲音檔>
 ```
 
 ### Windows

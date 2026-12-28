@@ -2,13 +2,13 @@
 ; 只裝給目前的使用者，不需要系統管理員。設定、紀錄和金鑰都不在安裝資料夾裡，更新和移除都不會動到。
 
 #define Name "語音助教"
-#define Id "assistant-arthur-desktop"
+#define Id "assistant-speaker-for-c-desktop"
 #define Exe Id + ".exe"
 ; 角色存成的檔案（.asfcm）在系統裡的代號
-#define Model "AssistantArthur.Model"
+#define Model "AssistantSpeakerForC.Model"
 
 [Setup]
-; assistant_arthur/avatar.py 靠 AppId 找到裝在哪裡
+; assistant_speaker_for_c/avatar.py 靠 AppId 找到裝在哪裡
 AppId={#Id}
 AppName={#Name}
 AppVersion={#Version}
@@ -20,7 +20,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 ; 放在家目錄底下、不放 AppData：hook 由 Claude 執行裡面的 Python，有些防毒會攔下從 AppData 執行的程式
-DefaultDirName={%USERPROFILE}\.local\share\assistant-arthur
+DefaultDirName={%USERPROFILE}\.local\share\assistant-speaker-for-c
 DisableDirPage=auto
 DirExistsWarning=no
 DisableProgramGroupPage=yes
@@ -64,7 +64,7 @@ zh.ExitSetupMessage=還沒裝好，現在要離開嗎？
 zh.WizardUninstalling=正在移除
 zh.UninstallStatusLabel=大約要半分鐘。
 zh.UninstalledAll=%1移除好了。
-zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定、紀錄和你填的金鑰會留在這台電腦上，之後重裝可以接著用。不要金鑰的話，刪掉使用者資料夾裡的 .config\assistant-arthur。%n%n用 GitHub 登入過的話，登入也會留著。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
+zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定、紀錄和你填的金鑰會留在這台電腦上，之後重裝可以接著用。不要金鑰的話，刪掉使用者資料夾裡的 .config\assistant-speaker-for-c。%n%n用 GitHub 登入過的話，登入也會留著。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
 
 [InstallDelete]
 ; 整個換新，新版已經不用的檔案才不會留著。backend 要最後刪：Upgrading 每一行都重新判斷，要看 backend 裡的檔案
@@ -91,7 +91,7 @@ Root: HKCU; Subkey: "Software\Classes\.asfcm\OpenWithProgids"; ValueType: string
 Filename: "{app}\{#Exe}"; Description: "打開{#Name}"; Flags: nowait postinstall skipifsilent
 
 [UninstallRun]
-Filename: "{app}\backend\.venv\Scripts\python.exe"; Parameters: "-m assistant_arthur.app_setup uninstall"; WorkingDir: "{app}\backend"; Flags: runhidden; RunOnceId: "take-down"
+Filename: "{app}\backend\.venv\Scripts\python.exe"; Parameters: "-m assistant_speaker_for_c.app_setup uninstall"; WorkingDir: "{app}\backend"; Flags: runhidden; RunOnceId: "take-down"
 Filename: "{app}\{#Exe}"; Parameters: "--exit"; Flags: runhidden; RunOnceId: "exit"
 
 [UninstallDelete]
@@ -122,7 +122,7 @@ var
   Known: String;
 begin
   Folder := AddBackslash(Folder);
-  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\assistant_arthur\__init__.py') or
+  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\assistant_speaker_for_c\__init__.py') or
     (DirExists(Folder) and RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1', 'InstallLocation', Known) and
      (CompareText(AddBackslash(Known), Folder) = 0));
 end;
@@ -221,7 +221,7 @@ begin
   end;
   if not Replacing then Exit;
   // 執行中的檔案換不掉：先停背景服務，再請 App 和每個對話連著的那支結束
-  Exec(Folder + '\backend\.venv\Scripts\python.exe', '-m assistant_arthur.app_setup stop', Folder + '\backend', SW_HIDE, ewWaitUntilTerminated, Code);
+  Exec(Folder + '\backend\.venv\Scripts\python.exe', '-m assistant_speaker_for_c.app_setup stop', Folder + '\backend', SW_HIDE, ewWaitUntilTerminated, Code);
   // 1 才是還在執行（Link.Exit）。別的代碼是檔案壞了、跑不起來，照樣要裝，不然就沒辦法靠重裝修好
   SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1');
   if not Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Code := 0;

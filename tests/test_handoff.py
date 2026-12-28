@@ -3,7 +3,7 @@ import os
 import time
 from datetime import datetime, timedelta
 
-from assistant_arthur import handoff, state
+from assistant_speaker_for_c import handoff, state
 
 
 def _transcript(tmp_path, cwd, n_turns=40):
@@ -53,7 +53,7 @@ def test_save_and_latest_exclude_current_session(tmp_path, monkeypatch):
 
 
 def test_slash_command_shown_as_typed(tmp_path):
-    from assistant_arthur import transcript
+    from assistant_speaker_for_c import transcript
 
     path = tmp_path / "t.jsonl"
     path.write_text(json.dumps({"type": "user", "message": {"content": "<command-message>speak</command-message>\n<command-name>/speak</command-name>\n<command-args>stop</command-args>"}}), encoding="utf-8")
@@ -92,7 +92,7 @@ def test_todo_add_done_and_shown_in_latest(tmp_path, monkeypatch, capsys):
 def test_journal_across_projects_and_limit(tmp_path, monkeypatch):
     import time as _t
 
-    from assistant_arthur import handoff as h
+    from assistant_speaker_for_c import handoff as h
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     root = h.state.state_dir() / "handoffs"
@@ -150,7 +150,7 @@ def _added(prompt, kind="human"):
 
 
 def test_what_the_user_adds_while_claude_is_working_is_kept(tmp_path):
-    from assistant_arthur import transcript
+    from assistant_speaker_for_c import transcript
 
     path = tmp_path / "t.jsonl"
     entries = [

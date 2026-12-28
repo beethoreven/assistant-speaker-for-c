@@ -215,7 +215,7 @@ struct Latest {
 @MainActor @Observable final class Service {
     static let shared = Service()
     /// 測試時可以換成另外開的服務。
-    private static let base = URL(string: "http://127.0.0.1:\(ProcessInfo.processInfo.environment["ASSISTANT_ARTHUR_DASHBOARD_PORT"] ?? "47321")")!
+    private static let base = URL(string: "http://127.0.0.1:\(ProcessInfo.processInfo.environment["ASSISTANT_SPEAKER_FOR_C_DASHBOARD_PORT"] ?? "47331")")!
 
     var state: ServerState?
     var offline: String?
@@ -249,18 +249,18 @@ struct Latest {
         var request = URLRequest(url: URL(string: path, relativeTo: Self.base)!, timeoutInterval: 90)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("1", forHTTPHeaderField: "X-Arthur")
+        request.setValue("1", forHTTPHeaderField: "X-Assistant-Speaker-For-C")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         return try await load(request)
     }
 
     /// 送任何東西之前，先確認占著這個埠的是自己的背景服務：這台電腦的其他帳號也用得到同一個埠。送一串亂數過去，
-    /// 對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_arthur/dashboard.py 的 proof 一樣。
+    /// 對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_speaker_for_c/dashboard.py 的 proof 一樣。
     private func token(fresh: Bool) async throws -> String {
         if !fresh, let met, met.until > Date.now { return met.token }
         let challenge = UUID().uuidString + UUID().uuidString
         var request = URLRequest(url: URL(string: "/hello", relativeTo: Self.base)!, timeoutInterval: 90)
-        request.setValue(challenge, forHTTPHeaderField: "X-Arthur-Challenge")
+        request.setValue(challenge, forHTTPHeaderField: "X-Assistant-Speaker-For-C-Challenge")
         let (data, response) = try await URLSession.shared.data(for: request)
         let port = Self.base.port ?? 0
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
@@ -294,7 +294,7 @@ struct Latest {
         var request = request
         do {
             let mine = try await token(fresh: fresh)
-            request.setValue(mine, forHTTPHeaderField: "X-Arthur-Token")
+            request.setValue(mine, forHTTPHeaderField: "X-Assistant-Speaker-For-C-Token")
             let (data, response) = try await URLSession.shared.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         } catch let error as URLError where error.code == .cancelled {
@@ -369,7 +369,7 @@ struct Latest {
         let result = await Task.detached { () -> Int32 in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            process.arguments = ["kickstart", "-k", "gui/\(getuid())/com.assistant-arthur.dashboard"]
+            process.arguments = ["kickstart", "-k", "gui/\(getuid())/com.assistant-speaker-for-c.dashboard"]
             guard (try? process.run()) != nil else { return -1 }
             process.waitUntilExit()
             return process.terminationStatus

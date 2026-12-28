@@ -3,7 +3,7 @@ from xml.etree import ElementTree
 
 import pytest
 
-from assistant_arthur import azure_tts, speech, state, voices
+from assistant_speaker_for_c import azure_tts, speech, state, voices
 
 
 def test_split_chunks_keeps_all_text_and_starts_short():
@@ -40,7 +40,7 @@ def test_key_with_stray_characters_never_reaches_the_error_log(tmp_path, monkeyp
 
 def test_load_config_requires_both_fields(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    folder = tmp_path / "assistant-arthur"
+    folder = tmp_path / "assistant-speaker-for-c"
     folder.mkdir()
     assert azure_tts.load_config() is None
     (folder / "azure.env").write_text("AZURE_SPEECH_KEY=abc\n", encoding="utf-8")
@@ -75,11 +75,11 @@ def test_failure_falls_back_to_builtin_voice_for_the_rest(tmp_path, monkeypatch)
     assert speech._play_voice(text, voices.VOICES[0], {"AZURE_SPEECH_KEY": "k", "AZURE_SPEECH_REGION": "r"}) == 0
     assert calls["played"] == 1  # 第一段用選的聲音播了
     assert calls["said"] and calls["said"].endswith("第二段。")  # 剩下的交給內建聲音
-    assert not list(tmp_path.glob(f"assistant-arthur/speak-*{azure_tts.file_suffix()}"))  # 暫存音檔都清掉了
+    assert not list(tmp_path.glob(f"assistant-speaker-for-c/speak-*{azure_tts.file_suffix()}"))  # 暫存音檔都清掉了
 
 
 def test_rate_normalization():
-    from assistant_arthur.state import normalize_rate
+    from assistant_speaker_for_c.state import normalize_rate
 
     assert normalize_rate("15") == "+15%"
     assert normalize_rate("+20%") == "+20%"
@@ -89,7 +89,7 @@ def test_rate_normalization():
 
 
 def test_pause_normalization():
-    from assistant_arthur.state import normalize_pause
+    from assistant_speaker_for_c.state import normalize_pause
 
     assert normalize_pause("150") == 150
     assert normalize_pause("150ms") == 150

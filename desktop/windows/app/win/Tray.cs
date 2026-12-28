@@ -4,7 +4,7 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using Forms = System.Windows.Forms;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 sealed class Tray : IDisposable
 {
@@ -13,7 +13,7 @@ sealed class Tray : IDisposable
 
     public Tray()
     {
-        using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/assistant-arthur-desktop;component/icon.ico")).Stream;
+        using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/assistant-speaker-for-c-desktop;component/icon.ico")).Stream;
         icon = new() { Icon = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize), Text = "語音助教", Visible = true };
         icon.MouseUp += (_, e) =>
         {

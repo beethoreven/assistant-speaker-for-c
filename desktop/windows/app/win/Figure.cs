@@ -3,7 +3,7 @@
 // 不用 WPF 的視窗畫人物：引擎畫好的像素可以直接交給系統，少繞顯示晶片兩趟。
 using System.Runtime.InteropServices;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [StructLayout(LayoutKind.Sequential)]
 record struct Box(int Left, int Top, int Right, int Bottom)
@@ -35,7 +35,7 @@ sealed class Figure
     [StructLayout(LayoutKind.Sequential)] private struct Bitmap { public int Size, Width, Height; public short Planes, Depth; public int Compression, Bytes, X, Y, Used, Important; }
     [StructLayout(LayoutKind.Sequential)] private struct Screen { public int Size; public Box All, Work; public int Flags; }
 
-    private const string Name = "assistant-arthur-desktop-figure";
+    private const string Name = "assistant-speaker-for-c-desktop-figure";
     private const int Topmost = 0x8, ToolWindow = 0x80, NoActivate = 0x8000000, Layered = 0x80000, Popup = unchecked((int)0x80000000);
     private static readonly Guid DisplayState = new("6fe69556-704a-47a0-8f24-c28d936fda47");
 

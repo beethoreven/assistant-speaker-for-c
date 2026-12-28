@@ -3,7 +3,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 sealed class Playback : IDisposable
 {
@@ -35,7 +35,7 @@ sealed class Playback : IDisposable
         lips = new(samples, format.Rate);
         Seconds = samples.Length / (double)format.Rate;
         // 自動測試用：照樣播放和對嘴，只是沒有聲音
-        if (Environment.GetEnvironmentVariable("ASSISTANT_ARTHUR_DESKTOP_MUTED") is { Length: > 0 }) Array.Clear(sound, from, length);
+        if (Environment.GetEnvironmentVariable("ASSISTANT_SPEAKER_FOR_C_DESKTOP_MUTED") is { Length: > 0 }) Array.Clear(sound, from, length);
 
         if (waveOutOpen(out device, Default, format, 0, 0, 0) != 0) throw new IOException("這台電腦現在沒有可以用的喇叭");
         header = Marshal.AllocHGlobal(Marshal.SizeOf<Header>() + length);

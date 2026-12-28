@@ -1,5 +1,5 @@
 // 對嘴：把聲音樣本變成每一刻嘴巴該張開多少。對應 src/lips.rs。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 sealed class Lips
 {

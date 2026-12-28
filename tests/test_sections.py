@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur.sections import FACE, extract, instruction, needs_user
-from assistant_arthur.speech import to_speech_text
+from assistant_speaker_for_c.sections import FACE, extract, instruction, needs_user
+from assistant_speaker_for_c.speech import to_speech_text
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -74,11 +74,11 @@ def _run_prompt_hook(tmp_path, session_id, mode):
 
     env = dict(os.environ, XDG_STATE_HOME=str(tmp_path))
     if mode:
-        folder = tmp_path / "assistant-arthur" / "speak"
+        folder = tmp_path / "assistant-speaker-for-c" / "speak"
         folder.mkdir(parents=True)
         (folder / session_id).write_text(mode, encoding="utf-8")
     return subprocess.run(
-        [sys.executable, str(ROOT / "hooks" / "prompt_hook.py")],
+        [sys.executable, str(ROOT / "hook-scripts" / "prompt_hook.py")],
         input=json.dumps({"session_id": session_id, "prompt": "hi"}),
         capture_output=True, text=True, env=env,
     )
@@ -98,7 +98,7 @@ def test_prompt_hook_never_blocks_on_bad_input(tmp_path):
     import os
 
     res = subprocess.run(
-        [sys.executable, str(ROOT / "hooks" / "prompt_hook.py")],
+        [sys.executable, str(ROOT / "hook-scripts" / "prompt_hook.py")],
         input="not json", capture_output=True, text=True,
         env=dict(os.environ, XDG_STATE_HOME=str(tmp_path)),
     )

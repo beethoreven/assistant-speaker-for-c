@@ -1,5 +1,5 @@
 #!/bin/bash
-# 做出 Mac 安裝檔：dist/assistant-arthur-<版本>-mac-<晶片>.dmg
+# 做出 Mac 安裝檔：dist/assistant-speaker-for-c-<版本>-mac-<晶片>.dmg
 # 裡面只有一個 App，背景程式、Python、套件和 uv 都放在 App 的 Contents/Resources/backend，不用另外安裝，也不用 clone repo。
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -16,12 +16,12 @@ APP=desktop
 APP_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$APP/Cargo.toml" | head -1)
 mkdir "$WORK/dmg"
 BUNDLE="$WORK/dmg/語音助教.app" # 裝好之後看到的名稱；App 裡和背景程式都照這個路徑找
-cp -R "$APP/dist/assistant-arthur-desktop-$APP_VERSION.app" "$BUNDLE"
+cp -R "$APP/dist/assistant-speaker-for-c-desktop-$APP_VERSION.app" "$BUNDLE"
 
 # 程式本體。放成跟 repo 一樣的樣子，裡面的路徑就不用另外處理
 BACKEND="$BUNDLE/Contents/Resources/backend"
 mkdir "$BACKEND"
-cp -R assistant_arthur hooks skills pyproject.toml "$BACKEND/"
+cp -R assistant_speaker_for_c hook-scripts skills pyproject.toml "$BACKEND/"
 printf '{"version": "%s", "build": "%s"}\n' "$VERSION" "$BUILD" > "$BACKEND/build.json"
 
 # Python：uv 提供的版本可以整個資料夾搬走
@@ -69,7 +69,7 @@ done
 # 先編譯好，執行時就不會再寫檔案進 App：App 的內容一變，簽章就對不上
 "$VENV/bin/python" -m compileall -q -j 0 --invalidation-mode unchecked-hash "$BACKEND"
 "$VENV/bin/python" -P -c "import sys; sys.path.insert(0, '$BACKEND')
-import compression.zstd, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup"
+import compression.zstd, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_speaker_for_c.dashboard, assistant_speaker_for_c.app_setup"
 
 "$VENV/bin/python" -P scripts/licenses.py "$VENV" "$WORK/uv" "$APP" "$BUNDLE/Contents/Resources/licenses.txt"
 
@@ -78,6 +78,6 @@ codesign --verify --strict "$BUNDLE"
 
 ln -s /Applications "$WORK/dmg/Applications"
 mkdir -p dist
-DMG="$ROOT/dist/assistant-arthur-$VERSION-mac-$ARCH.dmg"
+DMG="$ROOT/dist/assistant-speaker-for-c-$VERSION-mac-$ARCH.dmg"
 hdiutil create -quiet -ov -volname "語音助教" -srcfolder "$WORK/dmg" -fs HFS+ -format ULFO "$DMG"
 du -h "$DMG"

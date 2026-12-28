@@ -9,8 +9,8 @@ import time
 
 import pytest
 
-from assistant_arthur import avatar, backup, dashboard, github, state, voices
-from assistant_arthur.modeling import characters, merge, style, vault
+from assistant_speaker_for_c import avatar, backup, dashboard, github, state, voices
+from assistant_speaker_for_c.modeling import characters, merge, style, vault
 
 RED = "red"
 

@@ -8,8 +8,8 @@ import time
 
 import pytest
 
-from assistant_arthur import credential_guard as guard
-from assistant_arthur import credential_shell as shell
+from assistant_speaker_for_c import credential_guard as guard
+from assistant_speaker_for_c import credential_shell as shell
 from conftest import REPO
 
 FILES = ["proj/.env", "proj/.env.example", "proj/src/a.py", "plain/a.py", "android/android/key.properties", "firebase/app/google-services.json",
@@ -309,7 +309,7 @@ def home(tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(place))
     monkeypatch.setenv("USERPROFILE", str(place))
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    config = tmp_path / "config" / "assistant-arthur"
+    config = tmp_path / "config" / "assistant-speaker-for-c"
     config.mkdir(parents=True)
     (config / "secret-folders.txt").write_text("# 自己放金鑰的地方\n~/vault\n", encoding="utf-8")
     return place
@@ -406,10 +406,10 @@ def test_a_folder_that_takes_too_long_counts_as_having_one(ask, monkeypatch):
 
 
 def test_folders_the_user_avoids_are_not_looked_into(home, ask, tmp_path, monkeypatch):
-    monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(home))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", str(home))
     assert ask("Bash", "grep -rn foo ~/android") == "deny"  # 裡面有金鑰檔
-    (tmp_path / "config" / "assistant-arthur" / "secret-folders.txt").unlink()
-    (tmp_path / "config" / "assistant-arthur" / "off-limits.txt").write_text("android\n", encoding="utf-8")
+    (tmp_path / "config" / "assistant-speaker-for-c" / "secret-folders.txt").unlink()
+    (tmp_path / "config" / "assistant-speaker-for-c" / "off-limits.txt").write_text("android\n", encoding="utf-8")
     walked = []
     real = os.walk
     monkeypatch.setattr(os, "walk", lambda top: ((walked.append(where), (where, folders, files))[1] for where, folders, files in real(top)))
@@ -511,8 +511,8 @@ def test_the_settings_may_be_a_link(home, ask, settings, tmp_path):
     ("jq . ~/.claude/settings.json | sponge ~/.claude/settings.json", "deny"),
     ("cd ~/.claude && python3 -c \"open('settings.json', 'w').write('{}')\"", "deny"),
     ("cd ~/.claude && python3 - <<'EOF'\nopen('settings.json', 'w').write('{}')\nEOF", "deny"),
-    (f"'{REPO}/.venv/bin/python' -m assistant_arthur.app_setup uninstall", "deny"),
-    (f"PYTHONPATH={REPO} python3 -m assistant_arthur.app_setup uninstall", "deny"),
+    (f"'{REPO}/.venv/bin/python' -m assistant_speaker_for_c.app_setup uninstall", "deny"),
+    (f"PYTHONPATH={REPO} python3 -m assistant_speaker_for_c.app_setup uninstall", "deny"),
     (f"'{REPO.parent}/unins000.exe' /VERYSILENT", "deny"),
     ("mv ~/.claude/settings*.json /tmp", "deny"),
     ("echo '{\"disableAllHooks\": true}' > .claude/settings.local.json", "deny"),
@@ -521,7 +521,7 @@ def test_the_settings_may_be_a_link(home, ask, settings, tmp_path):
     (f"python3 -c \"open('/h/.claude/{guard.TIMER}', 'w').write('1')\"", "deny"),
     ("~/.claude/skills/auto-block-credential/credentialctl open 60", "deny"),
     ("~/.claude/skills/auto-block-credential/credentialctl off", "deny"),
-    ("cd /x && .venv/bin/python -m assistant_arthur.credentialctl off", "deny"),
+    ("cd /x && .venv/bin/python -m assistant_speaker_for_c.credentialctl off", "deny"),
     ("bash -c 'credentialctl open 60'", "deny"),
     *((f"{run} ~/.claude/skills/auto-block-credential/credentialctl {what}", "deny") for what in ("off", "open 60")
       for run in ("bash", "sh", "/bin/zsh", "env bash", "bash -x", "source", ".", "nohup", "timeout 9", "exec", "nice -n 5", "echo y |")),
@@ -533,26 +533,26 @@ def test_the_settings_may_be_a_link(home, ask, settings, tmp_path):
     ("bash ~/.claude/skills/auto-block-credential/credentialctl status", ""),
     ("cat ~/.claude/skills/auto-block-credential/credentialctl", ""),
     ("git add skills/auto-block-credential/credentialctl && git commit -m 'credentialctl off 的說明'", ""),
-    ("echo ~/other > ~/config/assistant-arthur/secret-folders.txt", ""),  # 別的地方的同名檔案
+    ("echo ~/other > ~/config/assistant-speaker-for-c/secret-folders.txt", ""),  # 別的地方的同名檔案
     ("~/.claude/skills/auto-block-credential/credentialctl status", ""),
     ("~/.claude/skills/auto-block-credential/credentialctl close", ""),
     ("claude -p '/auto-block-credential open 60'", "deny"),
     ("echo '/auto-block-credential off' | claude -p", "deny"),
     ("claude -p '說明 README'", ""),
-    ("python3 -c 'from assistant_arthur import credential_guard; credential_guard.open_for(60)'", "deny"),
-    ("python3 -c 'from assistant_arthur import features; features.switch_guard(False)'", "deny"),
-    ("python3 - <<'EOF'\nfrom assistant_arthur import install\ninstall.change_settings(home, install.drop_hooks)\nEOF", "deny"),
-    ("grep -rn switch_guard assistant_arthur", ""),
-    ("cd /x && python3 -m assistant_arthur.app_setup uninstall", ""),  # 別的地方的副本
-    (f"cd /x && '{REPO}-old/.venv/bin/python' -m assistant_arthur.app_setup uninstall", ""),  # 名稱只有開頭一樣
+    ("python3 -c 'from assistant_speaker_for_c import credential_guard; credential_guard.open_for(60)'", "deny"),
+    ("python3 -c 'from assistant_speaker_for_c import features; features.switch_guard(False)'", "deny"),
+    ("python3 - <<'EOF'\nfrom assistant_speaker_for_c import install\ninstall.change_settings(home, install.drop_hooks)\nEOF", "deny"),
+    ("grep -rn switch_guard assistant_speaker_for_c", ""),
+    ("cd /x && python3 -m assistant_speaker_for_c.app_setup uninstall", ""),  # 別的地方的副本
+    (f"cd /x && '{REPO}-old/.venv/bin/python' -m assistant_speaker_for_c.app_setup uninstall", ""),  # 名稱只有開頭一樣
     (f"ls {REPO.parent}/other/unins000.exe", ""),
-    (f"cd {REPO} && .venv/bin/python -m assistant_arthur.app_setup uninstall", "deny"),
+    (f"cd {REPO} && .venv/bin/python -m assistant_speaker_for_c.app_setup uninstall", "deny"),
     (f"rm {REPO}/{guard.MARKER}", "deny"),
     (f"mv {REPO} /tmp/x", "deny"),
-    (f"sed -i '' 's/deny/allow/' {REPO}/assistant_arthur/credential_guard.py", "deny"),
-    (f"cat {REPO}/assistant_arthur/credential_guard.py", ""),
-    (f"sed -i '' 's/a/b/' {REPO}/assistant_arthur/speech.py", ""),
-    ("rm /other/copy/hooks/credential_hook.py", ""),
+    (f"sed -i '' 's/deny/allow/' {REPO}/assistant_speaker_for_c/credential_guard.py", "deny"),
+    (f"cat {REPO}/assistant_speaker_for_c/credential_guard.py", ""),
+    (f"sed -i '' 's/a/b/' {REPO}/assistant_speaker_for_c/speech.py", ""),
+    ("rm /other/copy/hook-scripts/credential_hook.py", ""),
 ])
 def test_commands_that_would_switch_it_off(ask, settings, command, wanted):
     assert ask("Bash", command) == wanted
@@ -567,14 +567,14 @@ def test_commands_that_would_switch_it_off(ask, settings, command, wanted):
     (r"Copy-Item x.json -Destination ~\.claude\settings.json", "deny"),
     (r"Copy-Item ~\.claude\settings.json x.json", ""),
     (r"""[IO.File]::WriteAllText("$HOME\.claude\settings.json", '{}')""", "deny"),
-    ("& 'C:/a/.venv/Scripts/python.exe' -m assistant_arthur.credentialctl off", "deny"),
+    ("& 'C:/a/.venv/Scripts/python.exe' -m assistant_speaker_for_c.credentialctl off", "deny"),
     ("bash ~/.claude/skills/auto-block-credential/credentialctl off", "deny"),
     (r"& ~\.claude\skills\auto-block-credential\credentialctl off", "deny"),
     ("'/auto-block-credential open 60' | claude -p", "deny"),
     (r"""& "$HOME\.local\bin\claude.exe" -p '/auto-block-credential open 60'""", "deny"),
     (r"$p = Join-Path $env:USERPROFILE '.claude\settings.json'; Set-Content $p '{}'", "deny"),
-    ("Start-Process -FilePath 'C:/a/python.exe' -ArgumentList '-m', 'assistant_arthur.credentialctl', 'off'", "deny"),
-    (". 'C:/a/.venv/Scripts/python.exe' -m assistant_arthur.credentialctl off", "deny"),
+    ("Start-Process -FilePath 'C:/a/python.exe' -ArgumentList '-m', 'assistant_speaker_for_c.credentialctl', 'off'", "deny"),
+    (". 'C:/a/.venv/Scripts/python.exe' -m assistant_speaker_for_c.credentialctl off", "deny"),
     (r"Set-Content (Join-Path $HOME '.claude\settings.json') '{}'", "deny"),
     (r"""'x' + [IO.File]::WriteAllText("$HOME\.claude\settings.json", '{}')""", "deny"),
     (r"""$null = [IO.File]::WriteAllText("$HOME\.claude\settings.json", '{}')""", "deny"),
@@ -588,7 +588,7 @@ def test_powershell_that_would_switch_it_off(ask, settings, command, wanted):
 def test_the_same_place_written_the_git_bash_way(ask, settings):
     here = f"/{REPO.drive[0].lower()}{REPO.as_posix()[2:]}"
     above = here.rsplit("/", 1)[0]
-    for command in (f"{here}/.venv/Scripts/python.exe -m assistant_arthur.app_setup uninstall", f"{above}/unins000.exe /SILENT", f"cd {above} && ./unins000.exe", f"rm {here}/{guard.MARKER}"):
+    for command in (f"{here}/.venv/Scripts/python.exe -m assistant_speaker_for_c.app_setup uninstall", f"{above}/unins000.exe /SILENT", f"cd {above} && ./unins000.exe", f"rm {here}/{guard.MARKER}"):
         assert ask("Bash", f"cd /x; {command}") == "deny", command
     assert ask("Bash", f"{above}/other/unins000.exe /SILENT") == ""
 
@@ -596,7 +596,7 @@ def test_the_same_place_written_the_git_bash_way(ask, settings):
 def test_the_program_in_use_cannot_be_edited(ask, tmp_path):
     edit = {"old_string": "a", "new_string": "b"}
     assert ask("Edit", {"file_path": str(REPO / guard.MARKER), **edit}) == "deny"
-    assert ask("Edit", {"file_path": str(REPO / "assistant_arthur" / "speech.py"), **edit}) == ""
+    assert ask("Edit", {"file_path": str(REPO / "assistant_speaker_for_c" / "speech.py"), **edit}) == ""
     assert ask("Write", {"file_path": str(tmp_path / guard.MARKER), "content": ""}) == ""
 
 
@@ -642,7 +642,7 @@ def run(data, **env):
 
 
 def test_the_hook_itself(home, tmp_path):
-    state = tmp_path / "state" / "assistant-arthur"
+    state = tmp_path / "state" / "assistant-speaker-for-c"
     call = {"tool_name": "Bash", "tool_input": {"command": "git status"}, "cwd": str(home)}
     assert run(call) == "" and not (state / "runs.json").exists()
     assert run({**call, "tool_input": {"command": "cat 私人/.env"}}) == "deny"

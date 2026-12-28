@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class PipeTests
@@ -52,7 +52,7 @@ public class PipeTests
     /// <summary>tests/test_avatar.py 有同一組：兩邊算出來的名稱要一樣，不然誰也找不到誰。</summary>
     [TestMethod]
     public void Both_sides_find_the_same_pipe() =>
-        Assert.AreEqual("assistant-arthur-desktop-b42a1545b24603c8", Pipe.Name("C:/Users/王小明/.local/state/../State/assistant-arthur"));
+        Assert.AreEqual("assistant-speaker-for-c-desktop-816fb11ae4286737", Pipe.Name("C:/Users/王小明/.local/state/../State/assistant-speaker-for-c"));
 
     private sealed class Pretend : IControl
     {
@@ -197,7 +197,7 @@ public class PipeTests
         app.Expect("open s1", "State { Status = busy }", "close", "withdraw");
     }
 
-    /// <summary>Python 送話之前會看管道的擁有者（assistant_arthur/avatar.py 的 _own_pipe）：這裡開的一定要認得出是自己人。</summary>
+    /// <summary>Python 送話之前會看管道的擁有者（assistant_speaker_for_c/avatar.py 的 _own_pipe）：這裡開的一定要認得出是自己人。</summary>
     [TestMethod]
     public void The_pipe_belongs_to_whoever_runs_the_app()
     {

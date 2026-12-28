@@ -10,7 +10,7 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>有東西變了就喊一聲，畫面上跟著資料走的地方各自決定要不要重畫。</summary>
 static class Ui
@@ -231,7 +231,7 @@ static class Kit
     /// <summary>展開過的項目：內容重畫時還是開著的。</summary>
     private static readonly HashSet<string> Unfolded = [];
 
-    public static ResourceDictionary Styles { get; } = new() { Source = new("pack://application:,,,/assistant-arthur-desktop;component/ui/Styles.xaml") };
+    public static ResourceDictionary Styles { get; } = new() { Source = new("pack://application:,,,/assistant-speaker-for-c-desktop;component/ui/Styles.xaml") };
 
     // MARK: - 小工具
 

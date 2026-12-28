@@ -4,7 +4,7 @@ using System.Text;
 using System.Windows.Media.Imaging;
 using static PSD2Live.Runtime.P2lNative;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>一張貼圖：預乘透明度的 BGRA。</summary>
 sealed record Texture(int Width, int Height, byte[] Pixels)

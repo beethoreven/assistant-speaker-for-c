@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import features, handoff, state
+from assistant_speaker_for_c import features, handoff, state
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -33,7 +33,7 @@ def test_simultaneous_writes_lose_nothing(tmp_path):
     run_together(f"""
 import sys
 from pathlib import Path
-from assistant_arthur import features, handoff
+from assistant_speaker_for_c import features, handoff
 n = sys.argv[1]
 for i in range(5):
     features.mark_run(f"job{{n}}")

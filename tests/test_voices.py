@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import azure_tts, prime_tts, speakctl, speech, state, voices
+from assistant_speaker_for_c import azure_tts, prime_tts, speakctl, speech, state, voices
 
 YU, CHEN, ZHE = voices.VOICES[:3]
 
@@ -13,8 +13,8 @@ YU, CHEN, ZHE = voices.VOICES[:3]
 @pytest.fixture(autouse=True)
 def _state(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.delenv("ASSISTANT_ARTHUR_AZURE_VOICE", raising=False)
-    monkeypatch.delenv("ASSISTANT_ARTHUR_TTS", raising=False)
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_AZURE_VOICE", raising=False)
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_TTS", raising=False)
 
 
 @pytest.fixture
@@ -40,7 +40,7 @@ def test_reading_uses_the_chosen_voice(played, monkeypatch):
     voices.set_voice(ZHE)
     read_aloud()
     read_aloud(preview=CHEN.id)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_AZURE_VOICE", "zh-CN-YunyiMultilingualNeural")
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_AZURE_VOICE", "zh-CN-YunyiMultilingualNeural")
     read_aloud()
     assert played["voices"] == [YU.id, ZHE.id, CHEN.id, "zh-CN-YunyiMultilingualNeural"]
     assert voices.saved() == ZHE  # 試聽和環境變數都不會改掉選好的聲音
@@ -117,7 +117,7 @@ def test_speakctl_lists_and_switches(capsys, monkeypatch):
     assert speakctl.main(["voice", "雲哲"]) == 0 and voices.saved() == ZHE
     assert speakctl.main(["voice", "志玲"]) == 1 and voices.saved() == ZHE
     capsys.readouterr()
-    monkeypatch.setenv("ASSISTANT_ARTHUR_AZURE_VOICE", CHEN.id)
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_AZURE_VOICE", CHEN.id)
     speakctl.main(["voice", "曉雨"])
     assert "會用 曉臻" in capsys.readouterr().out
 

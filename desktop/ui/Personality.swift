@@ -193,7 +193,7 @@ struct CharacterEditor: View {
         saving?.cancel()
         let base = ProcessInfo.processInfo.environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.local/state"
         do {
-            try FileManager.default.trashItem(at: URL(fileURLWithPath: base).appendingPathComponent("assistant-arthur/avatars/\(character.id)"), resultingItemURL: nil)
+            try FileManager.default.trashItem(at: URL(fileURLWithPath: base).appendingPathComponent("assistant-speaker-for-c/avatars/\(character.id)"), resultingItemURL: nil)
             app.send("reload")
             dismiss()
         } catch { note = "刪不掉：\(error.localizedDescription)" }

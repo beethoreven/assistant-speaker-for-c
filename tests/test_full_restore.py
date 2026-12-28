@@ -10,8 +10,8 @@ from types import SimpleNamespace
 import pytest
 from conftest import make_link, posix_shell
 
-from assistant_arthur import arthurctl, backup, dashboard, features, full_restore, github, install, skills, state, voices
-from assistant_arthur.modeling import characters, vault
+from assistant_speaker_for_c import consolectl, backup, dashboard, features, full_restore, github, install, skills, state, voices
+from assistant_speaker_for_c.modeling import characters, vault
 
 HERE = state.platform_name()  # mac 或 windows
 
@@ -95,8 +95,8 @@ def used_computer():
     write(claude / "hooks" / "guard.py", "print('擋')\n")
     settings = {"language": "繁體中文", "hooks": {
         "PreToolUse": [{"hooks": [{"type": "command", "command": "python3 ~/.claude/hooks/guard.py"}]}],
-        "Stop": [{"hooks": [{"type": "command", "command": f'"{home}/old/.venv/bin/python" "{home}/old/hooks/stop_hook.py" || true'}]}],
-        "PermissionRequest": [{"hooks": [{"type": "command", "command": '"/Applications/assistant-arthur-desktop.app/x/assistant-arthur-desktop" --ask'}]}]}}
+        "Stop": [{"hooks": [{"type": "command", "command": f'"{home}/old/.venv/bin/python" "{home}/old/hook-scripts/stop_hook.py" || true'}]}],
+        "PermissionRequest": [{"hooks": [{"type": "command", "command": '"/Applications/assistant-speaker-for-c-desktop.app/x/assistant-speaker-for-c-desktop" --ask'}]}]}}
     write(claude / "settings.json", json.dumps(settings, ensure_ascii=False))
     write(Path.home() / ".gitignore_global", "CLAUDE.md\n")
     write(Path.home() / ".gitconfig", f"# 這台的名字\n[core]\n\texcludesfile = {home}/.gitignore_global\n")
@@ -149,8 +149,8 @@ def test_a_new_user_gets_one_private_repo_that_holds_everything(hub, tmp_path, m
     settings = json.loads((claude / "settings.json").read_text(encoding="utf-8"))
     commands = [h["command"] for entries in settings["hooks"].values() for entry in entries for h in entry["hooks"]]
     assert settings["language"] == "繁體中文" and "python3 ~/.claude/hooks/guard.py" in commands
-    assert not [c for c in commands if "/old/" in c or "assistant-arthur-desktop.app/x" in c]  # 不能指回備份那時的程式
-    assert len([c for c in commands if "stop_hook.py" in c]) == 1 and install._command("hooks/stop_hook.py") in commands
+    assert not [c for c in commands if "/old/" in c or "assistant-speaker-for-c-desktop.app/x" in c]  # 不能指回備份那時的程式
+    assert len([c for c in commands if "stop_hook.py" in c]) == 1 and install._command("hook-scripts/stop_hook.py") in commands
     assert skills.category_of("mine") == ("我的", "常用") and state.speech_rate() == "+25%"
     assert "金髮" in result and "1 個 skill" in result
     again = full_restore.preview()
@@ -166,10 +166,10 @@ def test_choosing_a_place_from_the_command_line_turns_the_backup_on(hub, tmp_pat
         assert backup.main(["place"]) == 0
         said = capsys.readouterr().out
         assert features.enabled("backup") and features.enabled("global_backup") is created
-        assert ("「備份」和「全域備份」已經打開" in said) is created and ("/arthur on 全域備份" in said) is not created
-        assert "/arthur off 備份" in said and "tester" in said
+        assert ("「備份」和「全域備份」已經打開" in said) is created and ("/assistant-speaker-for-c on 全域備份" in said) is not created
+        assert "/assistant-speaker-for-c off 備份" in said and "tester" in said
         for name in ("備份", "全域備份"):  # 安裝說明的下一步照樣做得完
-            assert arthurctl.main(["on", name]) == 0
+            assert consolectl.main(["on", name]) == 0
         assert features.enabled("global_backup")
         capsys.readouterr()
 
@@ -453,16 +453,9 @@ def old_version(patch):
     patch.setattr(github, "signed", lambda message: message)
 
 
-@pytest.fixture(params=[1, 2])
-def fleet(hub, tmp_path, monkeypatch, request):
-    """好幾台電腦共用備份：放在一個 repo，或全域和人物各一個。"""
-    if request.param == 2:
-        for name in (github.OLD_GLOBAL, github.OLD_CHARACTERS):
-            git("init", "-q", "--bare", "-b", "main", hub / f"{name}.git")
-            empty = git("--git-dir", hub / f"{name}.git", "hash-object", "-t", "tree", "-w", os.devnull).strip()
-            first = git("--git-dir", hub / f"{name}.git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit-tree", "-m", "init", empty).strip()
-            git("--git-dir", hub / f"{name}.git", "update-ref", "refs/heads/main", first)
-
+@pytest.fixture
+def fleet(hub, tmp_path, monkeypatch):
+    """好幾台電腦共用一個備份。"""
     def all_repos(*arguments):
         return "".join(git("--git-dir", path, *arguments) for path in sorted(hub.glob("*.git")))
 
@@ -597,7 +590,6 @@ def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkey
     assert state.read_text(Path.home() / ".claude" / "CLAUDE.md") == "新的\n"
 
 
-@pytest.mark.parametrize("fleet", [1], indirect=True)
 def test_moving_never_takes_the_projects_of_another_computer(fleet, tmp_path, monkeypatch):
     monkeypatch.setattr(state, "notify", lambda title, text: None)
     novel = write(tmp_path / "Codebase" / "novel" / "CLAUDE.md", "小說\n").parent
@@ -736,18 +728,6 @@ def test_restoring_looks_at_the_same_system_only(computer, monkeypatch):
     assert github.source(computer, "characters", "settings") == SECOND
     assert github.source(computer, "characters", "global_backup") == SECOND  # 哪裡都沒有
     assert [github.system(name) for name in (SECOND, other, f"{HERE}-old", "", "../mac")] == [HERE, other, "", "", ""]
-
-
-@pytest.mark.parametrize("public", [False, True])
-def test_the_two_repos_of_an_older_backup_are_kept(hub, public):
-    """以前分成兩個 repo。放程式的那個變成公開之後，全域備份就不能再放進去。"""
-    for name in (github.OLD_GLOBAL, github.OLD_CHARACTERS):
-        git("init", "-q", "--bare", "-b", "main", hub / f"{name}.git")
-    if public:
-        (hub / f"{github.OLD_GLOBAL}.public").touch()
-    assert github.status()["create"] is public
-    done = github.connect()
-    assert done["repos"] == [github.NAME if public else github.OLD_GLOBAL, github.OLD_CHARACTERS] and done["created"] is public
 
 
 def test_only_private_repos_and_a_working_connection_are_accepted(hub):

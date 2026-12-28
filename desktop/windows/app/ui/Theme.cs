@@ -2,7 +2,7 @@
 using System.Text.Json;
 using System.Windows.Media.Effects;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>使用者可以自己調的五個顏色，其他的都從這裡算出來。</summary>
 record Palette(uint Main, uint Second, uint Background, uint Card, uint Text)

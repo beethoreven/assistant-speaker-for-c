@@ -8,7 +8,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>Folder 是所屬的專案資料夾；沒有專案的（臨時資料夾、已經不在的）是空字串。Used 是最後使用的時間（毫秒）。Live：已經有程式開著它。</summary>
 record Conversation(string Id, string Title, string Folder, bool Starred, long Used, bool Live)

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import backup, full_restore, github, state
+from assistant_speaker_for_c import backup, full_restore, github, state
 from conftest import make_link
 
 PLAT = state.platform_name()
@@ -44,9 +44,9 @@ def home(tmp_path, monkeypatch):
     (mem / "MEMORY.md").write_text(f"- 參考 {enc}-Codebase-x\n", encoding="utf-8")
     (mem / "phone.md").write_text("測試手機在 192.168.77.20\n", encoding="utf-8")
     (mem / "key.md").write_text("api_key = abcdefghijklmnopqrstuvwxyz123456\n", encoding="utf-8")
-    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(h))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(h))
     # 專案資料夾指到假家目錄底下，不讀到這台真的 Codebase
-    monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(h / "Codebase"))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", str(h / "Codebase"))
     return h
 
 
@@ -79,7 +79,7 @@ def test_restore_roundtrip(home, tmp_path, monkeypatch):
     backup.build(home, out)
     new_home = tmp_path / "Users" / "new"
     (new_home / ".claude").mkdir(parents=True)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(new_home / "Codebase"))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", str(new_home / "Codebase"))
     (new_home / ".claude" / "CLAUDE.md").write_text("新電腦原本的", encoding="utf-8")
     plan = dict((d.relative_to(new_home).as_posix(), s) for s, d in backup.restore_plan(new_home, out)[0])
     mem_key = f".claude/projects/{backup._encode(new_home)}-Codebase-my-project/memory/MEMORY.md"
@@ -89,7 +89,7 @@ def test_restore_roundtrip(home, tmp_path, monkeypatch):
     (tmp_path / "global_backup").mkdir()
     out.rename(tmp_path / "global_backup" / PLAT)
     use(monkeypatch, tmp_path)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(new_home))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(new_home))
     assert backup.restore(apply=False) == 0
     assert (new_home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "新電腦原本的"  # 預覽不寫入
     backup.restore(apply=True)
@@ -292,7 +292,7 @@ def test_memory_of_codebase_project_outside_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     codebase = tmp_path / "drive" / "Codebase"
     (codebase / "one-two-to-three").mkdir(parents=True)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(codebase))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", str(codebase))
     name, rel = backup.project_name(backup._encode(codebase / "one-two-to-three"), home)
     assert (name, rel) == ("one-two-to-three", "Codebase/one-two-to-three")
     assert backup._project_dir(rel, home) == codebase / "one-two-to-three"
@@ -446,7 +446,7 @@ def test_backup_failure_is_recorded_and_notified(home, tmp_path, monkeypatch):
 def test_unchanged_project_backup_still_updates_time(home, tmp_path, monkeypatch):
     import subprocess
 
-    from assistant_arthur import dashboard
+    from assistant_speaker_for_c import dashboard
 
     repo = tmp_path / "repo"
     repo.mkdir()
@@ -701,7 +701,7 @@ def test_knows_which_projects_need_a_backup(home, tmp_path, monkeypatch):
 
 
 def test_the_backup_does_not_claim_more_than_the_scan_can_do():
-    from assistant_arthur import settings_backup
+    from assistant_speaker_for_c import settings_backup
 
     assert not [text for text in (github.README, settings_backup.README) if "沒有任何金鑰" in text]
 
@@ -756,12 +756,12 @@ def test_a_long_path_in_the_backup_comes_back_and_does_not_stop_later_backups(ho
     (folder / "MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
     for args in (["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "別台的"], ["push", "-q"]):
         subprocess.run(["git", "-C", str(other), "-c", "core.longpaths=true", *args], check=True)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(new_home))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(new_home))
     try:
         assert [source.is_file() for unit in full_restore.units()[0] if unit.key == "skill:deep" for source, _ in unit.missing] == [True]
         assert backup.restore(apply=True) == 0 and f"略過：skill:deep 的 {longer}（路徑太長）" in capsys.readouterr().out
         assert (restored / inside).read_text(encoding="utf-8") == "很深的檔案\n"
-        monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(home))
+        monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(home))
         assert "推上 GitHub" in backup.run()
     finally:
         for left in (other, backup._base()):
@@ -1007,8 +1007,8 @@ def test_restore_ignores_places_the_backup_never_uses(home, tmp_path, monkeypatc
     manifest["items"] += [skill | {"key": key} for key in ("startup", "skill:", "skill:..", "skill:a/b", "skill:synced")]
     manifest["items"].append(by_key["gitconfig"] | {"backup": "../evil.md"})
     (out / "MANIFEST.json").write_text(json.dumps(manifest), encoding="utf-8")
-    monkeypatch.setenv("ASSISTANT_ARTHUR_HOME", str(new_home))
-    monkeypatch.setenv("ASSISTANT_ARTHUR_CODEBASE", str(new_home / "Codebase"))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(new_home))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", str(new_home / "Codebase"))
     assert backup.restore(apply=True) == 0
     assert {path.name for path in tmp_path.iterdir()} == {"Users", "global_backup", "linked", "state"}
     assert (new_home / ".claude" / "CLAUDE.md").exists() and (new_home / ".claude/skills/my-skill/SKILL.md").exists()

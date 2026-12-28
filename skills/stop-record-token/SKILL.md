@@ -1,6 +1,6 @@
 ---
 name: stop-record-token
-description: 結算 /start-record-token 之後這個對話花了多少 token、約占 5 小時上限與週上限多少，寫進 assistant-arthur 的 token_record.md。使用者輸入 /stop-record-token，或說「停止記錄 token」「結算 token」「這段花了多少額度」時使用。
+description: 結算 /start-record-token 之後這個對話花了多少 token、約占 5 小時上限與週上限多少，寫進 assistant-speaker-for-c 的 token_record.md。使用者輸入 /stop-record-token，或說「停止記錄 token」「結算 token」「這段花了多少額度」時使用。
 ---
 
 # 停止記錄 token

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import avatar, dashboard, features, install, sections, speech, state, voices
+from assistant_speaker_for_c import avatar, dashboard, features, install, sections, speech, state, voices
 
 ROOT = Path(__file__).resolve().parent.parent
 only_windows = pytest.mark.skipif(not state.IS_WINDOWS, reason="Windows 的做法")
@@ -173,7 +173,7 @@ def test_hooks_report_the_state_and_ask_for_faces(home):
     state.set_speak_mode("s1", "on")
 
     def run(hook, **data):
-        done = subprocess.run([sys.executable, str(ROOT / "hooks" / hook)], input=json.dumps({"session_id": "s1", **data}),
+        done = subprocess.run([sys.executable, str(ROOT / "hook-scripts" / hook)], input=json.dumps({"session_id": "s1", **data}),
                               capture_output=True, text=True, env=env)
         assert done.returncode == 0
         return done.stdout
@@ -194,8 +194,8 @@ def test_an_isolated_environment_never_touches_the_real_service(home, monkeypatc
 @only_windows
 def test_both_sides_agree_on_the_name_of_the_pipe(monkeypatch):
     """App 的 windows/tests/PipeTests.cs 用同一組答案。"""
-    monkeypatch.setattr(state, "state_dir", lambda: Path("C:/Users/王小明/.local/state/../State/assistant-arthur"))
-    assert avatar._pipe() == "\\\\.\\pipe\\assistant-arthur-desktop-b42a1545b24603c8"
+    monkeypatch.setattr(state, "state_dir", lambda: Path("C:/Users/王小明/.local/state/../State/assistant-speaker-for-c"))
+    assert avatar._pipe() == "\\\\.\\pipe\\assistant-speaker-for-c-desktop-816fb11ae4286737"
 
 
 @only_windows
@@ -235,14 +235,14 @@ def test_asking_whether_the_app_is_open_takes_no_time(home):
 
 @only_windows
 def test_the_app_sits_next_to_the_program_that_came_with_it(monkeypatch, tmp_path):
-    monkeypatch.delenv("ASSISTANT_ARTHUR_APP", raising=False)
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_APP", raising=False)
     monkeypatch.setattr(state, "REPO", tmp_path / "語音 助教" / "backend")
     monkeypatch.setattr(state, "packaged", lambda: {"version": "1"})
-    assert avatar.app_path() == tmp_path / "語音 助教" / "assistant-arthur-desktop.exe"
+    assert avatar.app_path() == tmp_path / "語音 助教" / "assistant-speaker-for-c-desktop.exe"
     assert avatar._plugin() == tmp_path / "語音 助教" / "mod"
     monkeypatch.setattr(install, "_git_bash", lambda: True)
     command = avatar._ask_command()  # 由 Git Bash 執行：不能有反斜線，路徑有空白也要能用
-    assert "\\" not in command and command.startswith('"') and command.endswith('assistant-arthur-desktop.exe" --ask || true')
+    assert "\\" not in command and command.startswith('"') and command.endswith('assistant-speaker-for-c-desktop.exe" --ask || true')
 
 
 @only_windows
@@ -251,7 +251,7 @@ def test_a_conversation_asks_the_service_to_open_the_app(monkeypatch, tmp_path):
     opened, answers = [], [True, False]
     app = tmp_path / "app.exe"
     app.touch()
-    monkeypatch.setenv("ASSISTANT_ARTHUR_APP", str(app))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_APP", str(app))
     monkeypatch.setattr(state, "isolated", lambda: False)
     monkeypatch.setattr(state, "spawn_detached", lambda argv: opened.append(argv))
     monkeypatch.setattr(avatar, "_wait", lambda on: True)
@@ -274,7 +274,7 @@ def test_the_builtin_voice_can_be_saved_for_the_character(home):
 
 def _hook(home, hook, **data):
     env = {**os.environ, "XDG_STATE_HOME": str(home.parent)}
-    done = subprocess.run([sys.executable, str(ROOT / "hooks" / hook)], input=json.dumps({"session_id": "s1", **data}),
+    done = subprocess.run([sys.executable, str(ROOT / "hook-scripts" / hook)], input=json.dumps({"session_id": "s1", **data}),
                           capture_output=True, text=True, env=env)
     assert done.returncode == 0
     return done.stdout
@@ -318,7 +318,7 @@ def test_the_question_hook_is_added_once_and_leaves_others_alone(monkeypatch):
 
 def test_the_question_hook_also_works_without_git_bash(monkeypatch):
     monkeypatch.setattr(state, "IS_WINDOWS", True)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_APP", "C:/Program Files/O'Brien/assistant-arthur-desktop.exe")
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_APP", "C:/Program Files/O'Brien/assistant-speaker-for-c-desktop.exe")
     settings: dict = {"hooks": {"PermissionRequest": [{"matcher": "Bash", "hooks": None}]}}  # 看不懂的別人的設定要留著
     for bash in (True, False, True):  # 之後才裝、或移除了 Git：同一條換成另一種寫法
         monkeypatch.setattr(install, "_git_bash", lambda: bash)

@@ -1,5 +1,5 @@
 // 現在該做什麼表情：使用者在試的最優先，再來是說話時的標註，其次是 Claude 的工作狀態，最後是閒置多久。對應 src/mood.rs。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 enum Work { Thinking, Done, /// <summary>出錯，或需要使用者處理。</summary>
     Asking }
@@ -24,14 +24,14 @@ sealed class Mood(double start)
     public void Work(string session, Work work, double now)
     {
         active = now;
-        if (work == AssistantArthurDesktop.Work.Thinking)
+        if (work == AssistantSpeakerForCDesktop.Work.Thinking)
         {
             thinking.Add(session);
             thinkingSince = now;
             return;
         }
         thinking.Remove(session);
-        flash = work == AssistantArthurDesktop.Work.Done ? ("微笑", now + DoneFor) : ("疑惑", now + AskingFor);
+        flash = work == AssistantSpeakerForCDesktop.Work.Done ? ("微笑", now + DoneFor) : ("疑惑", now + AskingFor);
     }
 
     public void Busy(bool now, double at)

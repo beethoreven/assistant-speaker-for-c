@@ -7,18 +7,18 @@ use std::ffi::{CStr, CString, c_char};
 type Act = extern "C" fn(*const c_char);
 
 unsafe extern "C" {
-    fn arthur_ui_start(stage: *const NSView, act: Act);
-    fn arthur_ui_update(json: *const c_char);
+    fn assistant_speaker_for_c_ui_start(stage: *const NSView, act: Act);
+    fn assistant_speaker_for_c_ui_update(json: *const c_char);
 }
 
 /// 把按鈕、字幕、對話框和控制台接到人物的視窗上。之後使用者每做一件事都會呼叫 `act`。
 pub fn start(stage: &NSView) {
-    unsafe { arthur_ui_start(stage, act) }
+    unsafe { assistant_speaker_for_c_ui_start(stage, act) }
 }
 
 pub fn update(data: &Value) {
     if let Ok(text) = CString::new(data.to_string()) {
-        unsafe { arthur_ui_update(text.as_ptr()) }
+        unsafe { assistant_speaker_for_c_ui_update(text.as_ptr()) }
     }
 }
 

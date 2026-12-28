@@ -2,7 +2,7 @@
 using System.Net;
 using System.Net.Http;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public sealed class ServiceTests : IDisposable
@@ -22,13 +22,13 @@ public sealed class ServiceTests : IDisposable
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken stop)
         {
             Sent.Add($"{request.Method} {request.RequestUri}\n{request.Headers}\n{(request.Content is null ? "" : await request.Content.ReadAsStringAsync(stop))}");
-            if (request.RequestUri!.AbsolutePath != "/hello") return request.Headers.GetValues("X-Arthur-Token").Single() == Token ? Answer() : new(HttpStatusCode.Forbidden);
-            var challenge = request.Headers.GetValues("X-Arthur-Challenge").Single();
+            if (request.RequestUri!.AbsolutePath != "/hello") return request.Headers.GetValues("X-Assistant-Speaker-For-C-Token").Single() == Token ? Answer() : new(HttpStatusCode.Forbidden);
+            var challenge = request.Headers.GetValues("X-Assistant-Speaker-For-C-Challenge").Single();
             return Greeting?.Invoke() ?? new(HttpStatusCode.OK) { Content = new StringContent($$"""{"proof": "{{OwnService.Proof(Token, challenge)}}"}""") };
         }
     }
 
-    private HttpClient Client(long keep = 60_000) => new(new OwnService(line, place) { Keep = keep }) { BaseAddress = new("http://127.0.0.1:47321") };
+    private HttpClient Client(long keep = 60_000) => new(new OwnService(line, place) { Keep = keep }) { BaseAddress = new("http://127.0.0.1:47331") };
     private static HttpStatusCode Send(HttpClient client) => client.PostAsync("/api/modeling/key", new StringContent("很重要的內容")).GetAwaiter().GetResult().StatusCode;
     private static HttpStatusCode Look(HttpClient client) => client.GetAsync("/api/state").GetAwaiter().GetResult().StatusCode;
 
@@ -49,7 +49,7 @@ public sealed class ServiceTests : IDisposable
         Assert.HasCount(3, line.Sent);
         Assert.AreEqual(1, line.Greeted);
         Assert.DoesNotContain("mine", line.Sent[0]);
-        foreach (var sent in line.Sent.Skip(1)) Assert.Contains("X-Arthur-Token: mine", sent);
+        foreach (var sent in line.Sent.Skip(1)) Assert.Contains("X-Assistant-Speaker-For-C-Token: mine", sent);
     }
 
     [TestMethod]
@@ -126,7 +126,7 @@ public sealed class ServiceTests : IDisposable
         line.Token = "new";
         Assert.AreEqual(HttpStatusCode.OK, Look(client));
         Assert.AreEqual(2, line.Greeted);
-        Assert.Contains("X-Arthur-Token: new", line.Sent[^1]);
+        Assert.Contains("X-Assistant-Speaker-For-C-Token: new", line.Sent[^1]);
 
         line.Answer = () => new(HttpStatusCode.Forbidden); // 不是權杖的問題：再試一次還是不行就算了
         line.Sent.Clear();

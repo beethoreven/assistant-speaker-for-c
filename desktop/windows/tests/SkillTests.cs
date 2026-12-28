@@ -1,5 +1,5 @@
 // skill 分類的同步：背景服務送來的樣子要讀得懂，還沒同步過、沒有新的分類時不能當成錯誤。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class SkillTests

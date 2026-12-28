@@ -35,35 +35,35 @@
 | 朗讀 | Stop hook＋`/speak` | 用微軟神經語音念出回覆裡三個固定區段 |
 | 念步驟名稱 | PostToolUse hook | 任務清單換到下一步時念「開始下一步：某某」；要先打開「朗讀」才能開 |
 | 交接紀錄 | Stop hook＋`/handoff` | 每次回完話留一份精簡交接檔，新 session 說「接續上次的工作」就能接手；另外每天各留一份，給工作日誌用。在專案的 `.claude/worktrees/` 底下（Claude Code 開 worktree 的地方）開的對話，算在原本的專案。也有跨 session 的待辦清單 |
-| 控制台 | 桌面人物 App 的視窗 | 按人物右上角的光球，或輸入 `/arthur dashboard` 打開：「總覽」看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`，選好備份位置後會在自己的幾台電腦之間自動同步），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
+| 控制台 | 桌面人物 App 的視窗 | 按人物右上角的光球，或輸入 `/assistant-speaker-for-c dashboard` 打開：「總覽」看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`，選好備份位置後會在自己的幾台電腦之間自動同步），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
 | 桌面人物 | Mac 與 Windows 的 App（[desktop/](desktop)） | 浮在畫面上的 2D 角色：把回覆說出來、對嘴、換表情，可以在旁邊對 Claude 說話、回答它的問題；控制台是同一個 App 的原生視窗 |
 | 建模 | 控制台的「建模」頁 | 給一張參考圖，照著提示詞到 ChatGPT 生圖，再把圖放回來，就自動切成圖層、綁定成桌面人物。切圖漏掉或畫錯的部分會照原圖補回來。可以再給第二張（同一張、閉著眼睛和嘴巴），眨眼和閉嘴就照那張；做好之後才補也行，不用重新切圖 |
 | 匯出、匯入模型 | 控制台的「建模」頁；匯出在角色的「管理」裡 | 把一個角色存成一個 `.asfcm` 檔案傳給別人，裡面有模型、頭像、名字、個性與表情設定、配的是哪個聲音。對方點兩下、或拖進「匯入模型」就能用，不用建模；重名會在後面加編號，不會蓋掉原本的。參考圖、提示詞、畫風規格、金鑰都不在裡面；語音檔也不在，對方用自己的金鑰或自己下載 |
 | 人物與設定備份 | 控制台的「建模」頁；打開「全域備份」後，設定每天中午也會自動備份 | 把做好的角色、畫風規格和語音助教的設定推到你自己 GitHub 上的私人 repo，換電腦時拿得回來。做到一半的角色放在 `records-<平台>` 分支，只留最新一份；交接與用量紀錄含有對話內容，打開「備份交接與用量紀錄」才會備份 |
-| 總開關 | `/arthur` | 列出所有功能（開關、用途、檔案、上次執行時間），開關單一功能或全部。全新安裝只開小助手（人物、朗讀、建模），備份、交接、用量、語言檢查自己選 |
+| 總開關 | `/assistant-speaker-for-c` | 列出所有功能（開關、用途、檔案、上次執行時間），開關單一功能或全部。全新安裝只開小助手（人物、朗讀、建模），備份、交接、用量、語言檢查自己選 |
 | 工作日誌 | `/work-journal` | 叫了才跑，讀某一天所有專案的交接紀錄，整理成工作日誌 |
 | 金鑰檔防護 | PreToolUse hook＋`/auto-block-credential` | 預設關。Claude 可以找 `.env`、簽章檔、SSH 私鑰這些檔案（檔名、在不在、哪裡提到），不能打開、複製或修改；真的需要時由你暫時開放一段時間 |
 | token 紀錄 | `/start-record-token`、`/stop-record-token` | 記錄一段工作花了多少 token，估計約占 5 小時上限與週上限多少，寫進 `token_record.md` |
 | 全域備份 | 排程＋`backupctl` | 每天中午 12:00 把全域設定整理進 `global_backup/<平台>/`（每台電腦一份：mac、windows，同一種系統的第二台是 mac-2、windows-2），有變更才提交並推送 |
-| 手動備份 | `/arthur-backup` | `global` 是全域備份；給專案名稱就把那些專案的 CLAUDE.md 和專案層級 skill 備份到 `project_backup/<平台>/`，可以一次帶多個 |
+| 手動備份 | `/assistant-speaker-for-c-backup` | `global` 是全域備份；給專案名稱就把那些專案的 CLAUDE.md 和專案層級 skill 備份到 `project_backup/<平台>/`，可以一次帶多個 |
 
 ### 系統架構
 
 ```
 assistant-speaker-for-c/
-├── hooks/                 ← 掛在全域 settings.json 的 hook 進入點
-├── assistant_arthur/      ← 所有邏輯（hook 只是薄薄一層，呼叫這裡）
-├── skills/                ← skill 本體，用連結裝到 ~/.claude/skills/
-├── desktop/               ← 桌面人物 App：Mac（Rust、SwiftUI）與 Windows（C#、WPF）
-├── scripts/               ← 做安裝檔
+├── hook-scripts/            ← 掛在全域 settings.json 的 hook 進入點
+├── assistant_speaker_for_c/ ← 所有邏輯（hook 只是薄薄一層，呼叫這裡）
+├── skills/                  ← skill 本體，用連結裝到 ~/.claude/skills/
+├── desktop/                 ← 桌面人物 App：Mac（Rust、SwiftUI）與 Windows（C#、WPF）
+├── scripts/                 ← 做安裝檔
 ├── tests/
-├── install.sh             ← Mac 一鍵安裝
-└── install.ps1            ← Windows 一鍵安裝
+├── install.sh               ← Mac 一鍵安裝
+└── install.ps1              ← Windows 一鍵安裝
 ```
 
-執行時的狀態（朗讀開關、選的聲音、總開關、交接紀錄、事件紀錄）放在 `~/.local/state/assistant-arthur/`，微軟語音金鑰放在 `~/.config/assistant-arthur/azure.env`，兩者都不進 repo。全域與專案的備份放在你選的私人 repo（`global_backup/`、`project_backup/`），也不在這裡。交接紀錄保留 90 天，待辦清單不會自動刪除。
+執行時的狀態（朗讀開關、選的聲音、總開關、交接紀錄、事件紀錄）放在 `~/.local/state/assistant-speaker-for-c/`，微軟語音金鑰放在 `~/.config/assistant-speaker-for-c/azure.env`，兩者都不進 repo。全域與專案的備份放在你選的私人 repo（`global_backup/`、`project_backup/`），也不在這裡。交接紀錄保留 90 天，待辦清單不會自動刪除。
 
-有不想讓備份和用量統計讀到的專案，可以列在 `~/.config/assistant-arthur/off-limits.txt`：一行一個，寫專案資料夾名稱或完整路徑，`#` 開頭是註解。
+有不想讓備份和用量統計讀到的專案，可以列在 `~/.config/assistant-speaker-for-c/off-limits.txt`：一行一個，寫專案資料夾名稱或完整路徑，`#` 開頭是註解。
 
 ### hook 絕不能擋住 Claude
 
@@ -73,7 +73,7 @@ Claude Code 的 hook 如果以結束碼 2 結束，會擋住 Claude 停下來或
 
 不能用「轉成繁體後有沒有字變了」來判斷：簡轉繁工具會把台灣正常使用的「台」轉成「臺」，把「干擾」誤轉成「幹擾」。現在的做法是比較「只在簡體出現的字」和「只在繁體出現的字」的比例，並排除台灣常用字。英文比例則用英文單字數對中文字數，不用字母數，避免一個長單字就被判定成英文。使用者明確要求英文或簡體時放行；每則回覆最多退回一次，避免無限循環。
 
-沒有人在看的自動執行（`claude -p`）和整則是 JSON 的回覆不檢查：那是給程式讀的，重寫之後對方會讀不懂。某個專案不要檢查，就在那裡把環境變數 `ASSISTANT_ARTHUR_LANGCHECK` 設成 `off`；全部都不要，說「/arthur off 語言檢查」。
+沒有人在看的自動執行（`claude -p`）和整則是 JSON 的回覆不檢查：那是給程式讀的，重寫之後對方會讀不懂。某個專案不要檢查，就在那裡把環境變數 `ASSISTANT_SPEAKER_FOR_C_LANGCHECK` 設成 `off`；全部都不要，說「/assistant-speaker-for-c off 語言檢查」。
 
 ### 朗讀只念三個固定區段
 
@@ -85,7 +85,7 @@ Claude 的回覆常夾著程式碼、表格和過程說明，整則念出來很�
 
 「這台電腦上的聲音」（欣然、安辰、博文）用 [PrimeTTS](https://huggingface.co/Luigi/PrimeTTS) 在本機產生：不用金鑰、不用連網、沒有字數上限，授權是 Apache-2.0。加入第一個時會下載約 160 MB（安裝後約 200 MB），需要 `uv`；三個都刪掉時，下載的檔案也會刪掉。清單存在狀態資料夾的 `voices.json`。
 
-聲音的中文名稱與分組在 `assistant_arthur/voices.py` 的 `VOICES`；加新的語音來源是寫一個模組並登記在 `SOURCES`。
+聲音的中文名稱與分組在 `assistant_speaker_for_c/voices.py` 的 `VOICES`；加新的語音來源是寫一個模組並登記在 `SOURCES`。
 
 ### 念步驟名稱要自己記住清單
 
@@ -93,7 +93,7 @@ Claude 的回覆常夾著程式碼、表格和過程說明，整則念出來很�
 
 ### 總開關與「新功能預設關閉」
 
-所有 hook 類功能的開關集中在一個開關檔。新功能一律預設關閉，使用者打開才生效；上線前就已經在跑的功能（語言檢查、交接紀錄、朗讀）預設維持開啟，避免更新後突然失效。朗讀有兩層：總開關打開以後，還要在各 session 用 `/speak on` 才會念。叫了才跑的 skill 沒有開關，`/arthur` 會另外列出。
+所有 hook 類功能的開關集中在一個開關檔。新功能一律預設關閉，使用者打開才生效；上線前就已經在跑的功能（語言檢查、交接紀錄、朗讀）預設維持開啟，避免更新後突然失效。朗讀有兩層：總開關打開以後，還要在各 session 用 `/speak on` 才會念。叫了才跑的 skill 沒有開關，`/assistant-speaker-for-c` 會另外列出。
 
 ### 金鑰檔防護：找可以，打開不行
 
@@ -104,7 +104,7 @@ Claude 做檢查時，常常會順手打開 `.env` 或私鑰看一眼，內容�
 - **暫時開放**：在 App 的總覽頁填時間，或自己輸入 `/auto-block-credential open 90`（分鐘，也可以寫 `2h`，最長 24 小時），時間到自動恢復。開放期間每次打開還是會先問你；子代理一律不行。
 - **只有你能關掉或開放**：在 App 的總覽頁按，或自己輸入 `/auto-block-credential off`。Claude 不能執行這些開關，也不能改設定檔讓防護失效；其他設定照常可以改。
 
-金鑰放在自己的資料夾、檔名認不出來的，把資料夾列在 `~/.config/assistant-arthur/secret-folders.txt`：一行一個，例如 `~/my-keys`，`#` 開頭是註解。裡面的檔案可以列，不能打開；這份清單 Claude 可以看，不能改。
+金鑰放在自己的資料夾、檔名認不出來的，把資料夾列在 `~/.config/assistant-speaker-for-c/secret-folders.txt`：一行一個，例如 `~/my-keys`，`#` 開頭是註解。裡面的檔案可以列，不能打開；這份清單 Claude 可以看，不能改。
 
 hook 寫在 Claude Code 的全域設定檔裡就是開著，拿掉就是關著，所以沒打開的人不會多花任何時間。被擋的指令和檔名都不會寫進紀錄。
 
@@ -118,7 +118,7 @@ hook 寫在 Claude Code 的全域設定檔裡就是開著，拿掉就是關著�
 
 ### 背景服務只在這台電腦上、而且外面的網站動不了它
 
-背景服務是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，只給 App 的控制台和指令用，沒有網頁。它讀寫的是跟 `/arthur`、`/speak` 同一份狀態檔，所以控制台看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；瀏覽器送來的一律不理，會改東西的請求還要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。權杖每次啟動都會換。同一時間只有一個帳號的背景服務能用，另一個帳號的 App 會說明埠被占用了。控制台的版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
+背景服務是一個只聽本機（127.0.0.1）的小伺服器，登入時自動啟動，只給 App 的控制台和指令用，沒有網頁。它讀寫的是跟 `/assistant-speaker-for-c`、`/speak` 同一份狀態檔，所以控制台看到的和用講的查到的永遠一致。它能開關功能、觸發備份，所以刻意擋了三件事：只接受網址是 127.0.0.1 或 localhost 的請求，避免惡意網站把自己的網域指到這台電腦；瀏覽器送來的一律不理，會改東西的請求還要帶一個特定的標頭，別的網站的網頁送不出這種請求；讀寫資料都要帶著只有你的帳號讀得到的權杖，同一台電腦的其他帳號看不到、也改不了。權杖每次啟動都會換。同一時間只有一個帳號的背景服務能用，另一個帳號的 App 會說明埠被占用了。控制台的版面照「先一句總評、再細節」的原則：最上面一句話說現在正不正常，顏色只用來表示狀態。
 
 ### token 用量怎麼換算成「占上限幾 %」
 
@@ -148,31 +148,31 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 
 | 路徑 | 內容 |
 |---|---|
-| `hooks/stop_hook.py` | 語言檢查、交接紀錄、朗讀 |
-| `hooks/prompt_hook.py` | 朗讀開啟時提醒 Claude 用三個固定標題分段 |
-| `hooks/step_hook.py` | 念步驟名稱 |
-| `hooks/credential_hook.py`、`assistant_arthur/credential_*.py`、`credentialctl.py` | 金鑰檔防護：判斷、拆開 bash 和 PowerShell 的指令、開關 |
-| `assistant_arthur/langcheck.py` | 英文比例與簡體判斷 |
-| `assistant_arthur/speech.py`、`azure_tts.py` | 朗讀的播放控制與微軟語音 |
-| `assistant_arthur/voices.py` | 可以選的聲音、目前選的聲音、每個人物上次用的聲音 |
-| `assistant_arthur/sections.py` | 三個固定區段的定義與擷取 |
-| `assistant_arthur/handoff.py` | 交接紀錄與待辦清單 |
-| `assistant_arthur/features.py`、`arthurctl.py` | 總開關與 `/arthur` 控制台 |
-| `assistant_arthur/steps.py` | 任務清單的步驟追蹤 |
-| `assistant_arthur/backup.py` | 全域備份、專案備份、還原、每日排程 |
-| `assistant_arthur/install.py` | 安裝：skill 連結、把 hook 合併進 settings.json |
-| `assistant_arthur/winsched.py` | Windows 工作排程器（每日備份、背景服務常駐） |
-| `assistant_arthur/dashboard.py` | 背景服務：控制台的資料和動作，加上定時的清理 |
-| `assistant_arthur/skills.py` | 列出全域 skill、打包安裝包 |
-| `assistant_arthur/avatar.py` | 跟桌面人物 App 的接點 |
-| `assistant_arthur/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
-| `assistant_arthur/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
-| `assistant_arthur/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
-| `assistant_arthur/category_sync.py` | skill 分類在幾台電腦之間自動同步：逐個 skill 判斷是哪一台改的，同一個 skill 兩台放得不一樣就請使用者選 |
+| `hook-scripts/stop_hook.py` | 語言檢查、交接紀錄、朗讀 |
+| `hook-scripts/prompt_hook.py` | 朗讀開啟時提醒 Claude 用三個固定標題分段 |
+| `hook-scripts/step_hook.py` | 念步驟名稱 |
+| `hook-scripts/credential_hook.py`、`assistant_speaker_for_c/credential_*.py`、`credentialctl.py` | 金鑰檔防護：判斷、拆開 bash 和 PowerShell 的指令、開關 |
+| `assistant_speaker_for_c/langcheck.py` | 英文比例與簡體判斷 |
+| `assistant_speaker_for_c/speech.py`、`azure_tts.py` | 朗讀的播放控制與微軟語音 |
+| `assistant_speaker_for_c/voices.py` | 可以選的聲音、目前選的聲音、每個人物上次用的聲音 |
+| `assistant_speaker_for_c/sections.py` | 三個固定區段的定義與擷取 |
+| `assistant_speaker_for_c/handoff.py` | 交接紀錄與待辦清單 |
+| `assistant_speaker_for_c/features.py`、`consolectl.py` | 總開關與 `/assistant-speaker-for-c` 控制台 |
+| `assistant_speaker_for_c/steps.py` | 任務清單的步驟追蹤 |
+| `assistant_speaker_for_c/backup.py` | 全域備份、專案備份、還原、每日排程 |
+| `assistant_speaker_for_c/install.py` | 安裝：skill 連結、把 hook 合併進 settings.json |
+| `assistant_speaker_for_c/winsched.py` | Windows 工作排程器（每日備份、背景服務常駐） |
+| `assistant_speaker_for_c/dashboard.py` | 背景服務：控制台的資料和動作，加上定時的清理 |
+| `assistant_speaker_for_c/skills.py` | 列出全域 skill、打包安裝包 |
+| `assistant_speaker_for_c/avatar.py` | 跟桌面人物 App 的接點 |
+| `assistant_speaker_for_c/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
+| `assistant_speaker_for_c/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
+| `assistant_speaker_for_c/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
+| `assistant_speaker_for_c/category_sync.py` | skill 分類在幾台電腦之間自動同步：逐個 skill 判斷是哪一台改的，同一個 skill 兩台放得不一樣就請使用者選 |
 | `desktop/` | 桌面人物、控制台與第一次設定的 App，說明見 [desktop/README.md](desktop/README.md) |
 | `scripts/` | 做 Mac 與 Windows 的安裝檔、集中第三方授權 |
-| `assistant_arthur/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
-| `skills/` | `speak`、`handoff`、`arthur`、`arthur-backup`、`work-journal`、`start-record-token`、`stop-record-token`、`auto-block-credential` 八個 skill。除了 `arthur` 和 `speak`，其他跟著總開關出現、消失 |
+| `assistant_speaker_for_c/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
+| `skills/` | `speak`、`handoff`、`assistant-speaker-for-c`、`assistant-speaker-for-c-backup`、`work-journal`、`start-record-token`、`stop-record-token`、`auto-block-credential` 八個 skill。除了 `assistant-speaker-for-c` 和 `speak`，其他跟著總開關出現、消失 |
 
 ### 已知限制
 
@@ -180,7 +180,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 - repo 搬家後要重新執行安裝程式：settings.json 裡的 hook 指令寫的是安裝當時 repo 的位置。
 - 專案資料夾在控制台的「設定」頁選；沒選過時，從 repo 執行的猜是 repo 的上一層，從安裝檔裝的猜是 `~/Codebase`。
 - 念步驟名稱要 Claude 有列任務清單才會念：認得桌面 App 的任務清單，和終端機版的 TaskCreate、TaskUpdate（較舊的是 TodoWrite）。終端機版搭配較新的模型時，Claude Code 預設不提供這些工具，所以不會念；要用的話，打開 Claude Code 之前把環境變數 `CLAUDE_CODE_ENABLE_TODO_TOOLS` 設成 `1`（[官方說明](https://code.claude.com/docs/en/tools-reference#task-tool-availability)）。
-- Windows 沒有裝 Git for Windows 時，`/arthur`、`/speak` 這些 skill 和備份不能用；朗讀、語言檢查、交接紀錄照常，要念哪些對話改在控制台的「互動」頁選。
+- Windows 沒有裝 Git for Windows 時，`/assistant-speaker-for-c`、`/speak` 這些 skill 和備份不能用；朗讀、語言檢查、交接紀錄照常，要念哪些對話改在控制台的「互動」頁選。
 - 微軟語音用免費方案，每月有字數上限，超過就改用內建聲音。電腦沒有裝中文的系統聲音時，內建聲音念不出中文，控制台的「互動」頁會說明。
 - 建模的切圖用 Hugging Face 上免費的服務，有次數限制，圖會傳到那個網站。
 - 本機資訊掃描是用樣式比對，可能誤判：例如記憶檔裡只是寫到一個公開的信箱，也會被跳過。
@@ -226,36 +226,36 @@ gh auth login
 下載後想確認檔案沒有被換過，就算它的 SHA-256，跟[下載頁](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest)檔名旁邊的 `sha256:` 比對。發布後的檔案不能再更換。
 
 ```bash
-shasum -a 256 ~/Downloads/assistant-arthur-*.dmg
+shasum -a 256 ~/Downloads/assistant-speaker-for-c-*.dmg
 ```
 
 ```powershell
-Get-FileHash "$HOME\Downloads\assistant-arthur-*.exe"
+Get-FileHash "$HOME\Downloads\assistant-speaker-for-c-*.exe"
 ```
 
-Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有裝的話，朗讀、語言檢查、交接紀錄照樣可以用，但 `/arthur`、`/speak` 這些 skill 的指令是 bash 腳本，備份也要用到 Git，裝了才能用。沒有 `/speak` 時，要念哪些對話，在控制台「互動」頁的「哪些對話要念出來」選。
+Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有裝的話，朗讀、語言檢查、交接紀錄照樣可以用，但 `/assistant-speaker-for-c`、`/speak` 這些 skill 的指令是 bash 腳本，備份也要用到 Git，裝了才能用。沒有 `/speak` 時，要念哪些對話，在控制台「互動」頁的「哪些對話要念出來」選。
 
 ### Mac
 
-1. 打開 `assistant-arthur-<版本>-mac-<晶片>.dmg`，把裡面的 App 拖到「應用程式」。
+1. 打開 `assistant-speaker-for-c-<版本>-mac-<晶片>.dmg`，把裡面的 App 拖到「應用程式」。
 2. 從「應用程式」打開「語音助教」。安裝檔沒有經過 Apple 公證，如果是下載來的，系統會擋下：到「系統設定」→「隱私權與安全性」按「仍要打開」。
 3. 在設定視窗按「開始設定」。這台沒有 Claude Code、或還沒登入的話，App 會先鎖住並說明怎麼弄，弄好按「再檢查一次」。只有 Claude 的聊天、沒有 Claude Code 是不能用的。
-4. 選備份放在哪裡：按「用 GitHub 登入」，在瀏覽器輸入畫面上的代碼。這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。第一次用會在你的帳號建立私人的 `assistant-arthur-backup`，全部的備份都放在裡面；以前備份過就沿用原本的。不想備份可以跳過，之後到控制台「設定」頁的「備份位置」再選。
+4. 選備份放在哪裡：按「用 GitHub 登入」，在瀏覽器輸入畫面上的代碼。這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。第一次用會在你的帳號建立私人的 `assistant-speaker-for-c-backup`，全部的備份都放在裡面；以前備份過就沿用原本的。不想備份可以跳過，之後到控制台「設定」頁的「備份位置」再選。
 5. 以前備份過的話，按「從備份拿回來」：先列出會補上和會改到什麼，還原後會自動執行、改變連線或放行權限的設定會另外標出來，也可以展開看會改到哪幾行，確認後一次拿回人物、設定、紀錄、自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。這台已經有、內容不同的，勾起來才會換掉。微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填；看起來有金鑰的檔案也沒有備份。
 6. 第一次裝的話，選還要打開哪些功能，再到「建模」頁做自己的人物。
 
-更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除語音助教…」。你填的金鑰會留著，不要的話刪掉 `~/.config/assistant-arthur`。
+更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除語音助教…」。你填的金鑰會留著，不要的話刪掉 `~/.config/assistant-speaker-for-c`。
 
 用 GitHub 登入過的話，移除之後登入會留在這台電腦上。不要的話，到 https://github.com/settings/applications 的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
 
 ### Windows（10 1809 以上、64 位元）
 
-1. 從檔案總管打開 `assistant-arthur-<版本>-windows-x64.exe`，不要從 Claude 的視窗或終端機執行（有些防毒軟體會因此出問題）。安裝檔沒有簽章，跳出「Windows 已保護您的電腦」時按「其他資訊」→「仍要執行」。
-2. 選安裝位置，按「安裝」。不用系統管理員。預設在 `%USERPROFILE%\.local\share\assistant-arthur`，可以改到別的磁碟；不要放在 `AppData` 底下，有些防毒軟體會攔下從那裡執行的程式。
+1. 從檔案總管打開 `assistant-speaker-for-c-<版本>-windows-x64.exe`，不要從 Claude 的視窗或終端機執行（有些防毒軟體會因此出問題）。安裝檔沒有簽章，跳出「Windows 已保護您的電腦」時按「其他資訊」→「仍要執行」。
+2. 選安裝位置，按「安裝」。不用系統管理員。預設在 `%USERPROFILE%\.local\share\assistant-speaker-for-c`，可以改到別的磁碟；不要放在 `AppData` 底下，有些防毒軟體會攔下從那裡執行的程式。
 3. 裝完會自動打開，在設定視窗按「開始設定」。
 4. 以前備份過的話，按「從備份拿回來」。
 
-更新時直接執行新的安裝檔，會裝到原本的位置。要移除，到「設定」→「應用程式」→「語音助教」按「解除安裝」；人物、設定、紀錄和你填的金鑰會留著，重裝可以接著用；不要金鑰的話，刪掉 `%USERPROFILE%\.config\assistant-arthur`。GitHub 的登入也會留著，取消的方法跟上面 Mac 的一樣。
+更新時直接執行新的安裝檔，會裝到原本的位置。要移除，到「設定」→「應用程式」→「語音助教」按「解除安裝」；人物、設定、紀錄和你填的金鑰會留著，重裝可以接著用；不要金鑰的話，刪掉 `%USERPROFILE%\.config\assistant-speaker-for-c`。GitHub 的登入也會留著，取消的方法跟上面 Mac 的一樣。
 
 ### 自己做安裝檔
 
@@ -285,7 +285,7 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 ~/Codebase/assistant-speaker-for-c/install.sh
 ```
 
-它會：安裝 Python 3.14 和套件（uv 依照 `.python-version` 自動下載對的版本）、把 `skills/` 連結到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份成 `settings.json.bak-時間`）、裝好每天中午的備份排程與登入時啟動的背景服務。可以重複執行，已經裝好的不會重複加。
+它會：安裝 Python 3.14 和套件（uv 依照 `.python-version` 自動下載對的版本）、把 `skills/` 連結到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份成 `settings.json.bak-assistant-speaker-for-c-時間`）、裝好每天中午的備份排程與登入時啟動的背景服務。可以重複執行，已經裝好的不會重複加。
 
 ### 3. 放微軟語音金鑰（要用神經語音才需要）
 
@@ -294,7 +294,7 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 3. 建立金鑰檔並只讓自己讀得到：
 
 ```bash
-mkdir -p ~/.config/assistant-arthur && touch ~/.config/assistant-arthur/azure.env && chmod 600 ~/.config/assistant-arthur/azure.env && open -e ~/.config/assistant-arthur/azure.env
+mkdir -p ~/.config/assistant-speaker-for-c && touch ~/.config/assistant-speaker-for-c/azure.env && chmod 600 ~/.config/assistant-speaker-for-c/azure.env && open -e ~/.config/assistant-speaker-for-c/azure.env
 ```
 
 4. 在打開的檔案裡寫兩行後存檔：
@@ -344,7 +344,7 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 
 它會：安裝 Python 3.14 和套件、用目錄連結把 `skills/` 掛到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份）、在工作排程器建立每日備份與登入時啟動的背景服務。可以重複執行。
 
-5. 微軟語音金鑰（要用神經語音才需要）：照 Part B 第 3 步拿到金鑰與區域，存成 `%USERPROFILE%\.config\assistant-arthur\azure.env`，內容同樣兩行。沒有金鑰時朗讀用 Windows 內建的聲音。
+5. 微軟語音金鑰（要用神經語音才需要）：照 Part B 第 3 步拿到金鑰與區域，存成 `%USERPROFILE%\.config\assistant-speaker-for-c\azure.env`，內容同樣兩行。沒有金鑰時朗讀用 Windows 內建的聲音。
 
 6. 桌面人物（選用）：用安裝檔裝，見 Part B-0。在設定視窗按「先不要」，就會繼續用這份程式碼；按「開始設定」會改用安裝檔附的程式。
 
@@ -352,22 +352,22 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 
 備份分機器存：`global_backup/mac/`、`global_backup/windows/`，同一種系統的第二台是 `mac-2/`、`windows-2/`。以下指令用這台自己的備份，這台還沒備份過就用同一種系統裡最近更新的（Windows 在 Git Bash 執行，路徑換成 `D:/Codebase/assistant-speaker-for-c/...`）。要指定用哪一份就加 `--from windows-2`；另一種系統的只能預覽，要用的項目手動挑。App 的「從備份拿回來」有好幾台可以選時，清單最上面會問要用哪一台的。
 
-還沒選過備份位置的電腦，先登入 `gh`，再執行一次下面這行。它會沿用你帳號裡原本的備份，沒有就建立私人的 `assistant-arthur-backup`，並打開「備份」：
+還沒選過備份位置的電腦，先登入 `gh`，再執行一次下面這行。它會沿用你帳號裡原本的備份，沒有就建立私人的 `assistant-speaker-for-c-backup`，並打開「備份」：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl place
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
 ```
 
 1. 先預覽會寫入哪些檔案（不會改任何東西）：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl restore
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore
 ```
 
 2. 確認沒問題後真的還原。已經存在的檔案會先備份成 `.bak-時間`：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl restore --apply
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore --apply
 ```
 
 3. 再執行一次安裝，確保 hook 還在（還原的 settings.json 可能蓋掉了剛才加的 hook）：
@@ -393,15 +393,15 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 ```
 
-3. 在 Claude Code 輸入 `/arthur`，應該會列出所有功能和開關狀態；裝了 App 的話，再輸入 `/arthur dashboard`，應該會打開控制台。
+3. 在 Claude Code 輸入 `/assistant-speaker-for-c`，應該會列出所有功能和開關狀態；裝了 App 的話，再輸入 `/assistant-speaker-for-c dashboard`，應該會打開控制台。
 4. 輸入 `/speak on`，再隨便問一個問題，應該會聽到回覆被念出來。
 5. 要每天中午自動做全域備份：先登入 `gh`（`gh auth login`），再選備份位置（Windows 在 Git Bash 執行，路徑換成 `D:/Codebase/assistant-speaker-for-c/...`）：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl place
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
 ```
 
-選好會自動打開「備份」；這次才新建備份 repo 的話，「全域備份」也一起打開。沿用原本備份的，再到 Claude Code 說「/arthur on 全域備份」。
+選好會自動打開「備份」；這次才新建備份 repo 的話，「全域備份」也一起打開。沿用原本備份的，再到 Claude Code 說「/assistant-speaker-for-c on 全域備份」。
 
 ## Part E. 環境變數總覽
 
@@ -409,11 +409,11 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 
 | 變數 | 必填 | 說明 |
 |---|---|---|
-| `ASSISTANT_ARTHUR_LANGCHECK` | 否 | 在某個專案設成 `off` 關掉語言檢查；設成 `no-simplified` 只關簡體檢查 |
-| `ASSISTANT_ARTHUR_TTS` | 否 | 設成 `say` 強制用系統內建聲音 |
-| `ASSISTANT_ARTHUR_AZURE_VOICE` | 否 | 指定微軟聲音的名稱，可以是清單以外的；設了它的 session 會蓋過選單選的聲音，控制台看不到這個設定 |
-| `ASSISTANT_ARTHUR_VOICE` | 否 | 內建聲音的名稱：Mac 預設美佳；Windows 預設第一個台灣中文的 SAPI 聲音 |
-| `ASSISTANT_ARTHUR_CODEBASE` | 否 | 放所有專案的資料夾，蓋過在設定頁選的 |
+| `ASSISTANT_SPEAKER_FOR_C_LANGCHECK` | 否 | 在某個專案設成 `off` 關掉語言檢查；設成 `no-simplified` 只關簡體檢查 |
+| `ASSISTANT_SPEAKER_FOR_C_TTS` | 否 | 設成 `say` 強制用系統內建聲音 |
+| `ASSISTANT_SPEAKER_FOR_C_AZURE_VOICE` | 否 | 指定微軟聲音的名稱，可以是清單以外的；設了它的 session 會蓋過選單選的聲音，控制台看不到這個設定 |
+| `ASSISTANT_SPEAKER_FOR_C_VOICE` | 否 | 內建聲音的名稱：Mac 預設美佳；Windows 預設第一個台灣中文的 SAPI 聲音 |
+| `ASSISTANT_SPEAKER_FOR_C_CODEBASE` | 否 | 放所有專案的資料夾，蓋過在設定頁選的 |
 | `XDG_STATE_HOME` | 否 | 狀態資料夾的上層，預設 `~/.local/state` |
 | `XDG_CONFIG_HOME` | 否 | 金鑰檔資料夾的上層，預設 `~/.config` |
 
@@ -448,7 +448,7 @@ The two parts are deliberately separate: the report is background, the guide is 
 
 ### What This Is
 
-assistant-arthur is not a separate agent wrapper. Every feature is a native Claude Code extension: hooks (programs that run automatically when Claude finishes a reply, when the user sends a message, or after a given tool runs), skills (run when the user says certain things or types a `/command`), and system scheduled jobs (launchd on Mac, Task Scheduler on Windows). This is deliberate: if another interface is ever wrapped around it, Claude Code is still underneath and these features keep working.
+assistant-speaker-for-c is not a separate agent wrapper. Every feature is a native Claude Code extension: hooks (programs that run automatically when Claude finishes a reply, when the user sends a message, or after a given tool runs), skills (run when the user says certain things or types a `/command`), and system scheduled jobs (launchd on Mac, Task Scheduler on Windows). This is deliberate: if another interface is ever wrapped around it, Claude Code is still underneath and these features keep working.
 
 | Feature | Form | What it does |
 |---|---|---|
@@ -456,35 +456,35 @@ assistant-arthur is not a separate agent wrapper. Every feature is a native Clau
 | Read aloud | Stop hook + `/speak` | Reads the three fixed sections of a reply with a Microsoft neural voice |
 | Step announcements | PostToolUse hook | Says "starting next step: X" when the task list moves to the next step; needs read-aloud to be switched on first |
 | Handoff notes | Stop hook + `/handoff` | Keeps a short handoff note after every reply so a new session can pick up the work, plus one note per day for the work journal. Conversations started under a project's `.claude/worktrees/` (where Claude Code puts worktrees) count toward the original project. Also a cross-session to-do list |
-| Control panel | Window of the desktop character app | Opened with the orb at the character's upper right or `/arthur dashboard`: an overview of feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder and kept in sync between your computers once a backup location is chosen), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
+| Control panel | Window of the desktop character app | Opened with the orb at the character's upper right or `/assistant-speaker-for-c dashboard`: an overview of feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder and kept in sync between your computers once a backup location is chosen), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
 | Desktop character | Mac and Windows app ([desktop/](desktop)) | A 2D character floating on the screen: speaks replies with lip sync and expressions, and lets you talk to Claude and answer its questions beside it; the control panel is a native window of the same app |
 | Character making | The control panel's "建模" page | Give it a reference picture, generate the drawing in ChatGPT with the prepared prompt, put the result back, and it is cut into layers and rigged into a desktop character automatically. Parts the cutting step lost or drew wrong are restored from the picture. A second picture (the same drawing with eyes and mouth closed) is optional and is used for blinking and the closed mouth; it can be added after the character is finished, without cutting again |
 | Export and import a model | The control panel's "建模" page; export is under a character's 「管理」 | Saves one character as a single `.asfcm` file to share: the model, portrait, name, personality and expressions, and which voice it uses. The recipient double-clicks it or drops it on 「匯入模型」, with no character making needed; a taken name gets a number and nothing is replaced. The reference picture, prompts, drawing style and keys are not in the file, and neither is any voice data: the recipient uses their own key or download |
 | Character and settings backup | 「建模」 page of the console; settings also daily at noon once 「全域備份」 (Global backup) is on | Pushes finished characters, the drawing style and the plugin's own settings to a private repo in your own GitHub account, so a new machine can get them back. Unfinished characters go to the `records-<platform>` branch, which only ever holds the latest copy; handoff notes and usage records contain conversation content and are only included when 「備份交接與用量紀錄」 is on |
-| Master switch | `/arthur` | Lists every feature (on/off, purpose, files, last run) and turns one or all of them on or off. A new installation starts with the assistant only (character, speech, character making); backup, handoff, usage and the language check are opt-in |
+| Master switch | `/assistant-speaker-for-c` | Lists every feature (on/off, purpose, files, last run) and turns one or all of them on or off. A new installation starts with the assistant only (character, speech, character making); backup, handoff, usage and the language check are opt-in |
 | Work journal | `/work-journal` | On request, turns one day's handoff notes across all projects into a work journal |
 | Key file guard | PreToolUse hook + `/auto-block-credential` | Off by default. Claude may look for `.env` files, signing files and SSH private keys (names, whether they exist, where they are mentioned) but cannot open, copy or change them; you can allow it for a limited time when it is really needed |
 | Token record | `/start-record-token`, `/stop-record-token` | Records how many tokens a stretch of work used, estimates its share of the 5-hour and weekly limits, and appends it to `token_record.md` |
 | Global backup | scheduler + `backupctl` | At 12:00 every day, organizes the global configuration into `global_backup/<platform>/` (one per computer: mac, windows, and mac-2 or windows-2 for a second computer with the same system), committing and pushing only when something changed |
-| Manual backup | `/arthur-backup` | `global` runs the global backup; project names back up those projects' CLAUDE.md and project-level skills into `project_backup/<platform>/`; several can be given at once |
+| Manual backup | `/assistant-speaker-for-c-backup` | `global` runs the global backup; project names back up those projects' CLAUDE.md and project-level skills into `project_backup/<platform>/`; several can be given at once |
 
 ### Architecture
 
 ```
 assistant-speaker-for-c/
-├── hooks/                 ← hook entry points registered in the global settings.json
-├── assistant_arthur/      ← all logic (hooks are thin wrappers around it)
-├── skills/                ← skill sources, linked into ~/.claude/skills/
-├── desktop/               ← the desktop character app: Mac (Rust, SwiftUI) and Windows (C#, WPF)
-├── scripts/               ← builds the installers
+├── hook-scripts/            ← hook entry points registered in the global settings.json
+├── assistant_speaker_for_c/ ← all logic (hooks are thin wrappers around it)
+├── skills/                  ← skill sources, linked into ~/.claude/skills/
+├── desktop/                 ← the desktop character app: Mac (Rust, SwiftUI) and Windows (C#, WPF)
+├── scripts/                 ← builds the installers
 ├── tests/
-├── install.sh             ← one-step installer (Mac)
-└── install.ps1            ← one-step installer (Windows)
+├── install.sh               ← one-step installer (Mac)
+└── install.ps1              ← one-step installer (Windows)
 ```
 
-Runtime state (read-aloud switches, the chosen voice, the master switch, handoff notes, event log) lives in `~/.local/state/assistant-arthur/`, and the Microsoft speech key lives in `~/.config/assistant-arthur/azure.env`. Neither is in the repo. Global and project backups go to the private repo you choose (`global_backup/`, `project_backup/`), not here either. Handoff notes are kept for 90 days; to-do lists are never deleted automatically.
+Runtime state (read-aloud switches, the chosen voice, the master switch, handoff notes, event log) lives in `~/.local/state/assistant-speaker-for-c/`, and the Microsoft speech key lives in `~/.config/assistant-speaker-for-c/azure.env`. Neither is in the repo. Global and project backups go to the private repo you choose (`global_backup/`, `project_backup/`), not here either. Handoff notes are kept for 90 days; to-do lists are never deleted automatically.
 
-Projects that backups and usage statistics must not read can be listed in `~/.config/assistant-arthur/off-limits.txt`: one per line, either a project folder name or a full path; lines starting with `#` are comments.
+Projects that backups and usage statistics must not read can be listed in `~/.config/assistant-speaker-for-c/off-limits.txt`: one per line, either a project folder name or a full path; lines starting with `#` are comments.
 
 ### A Hook Must Never Block Claude
 
@@ -494,7 +494,7 @@ If a Claude Code hook exits with code 2, it blocks Claude from stopping or block
 
 "Did any character change after converting to Traditional?" does not work: the converter turns 台, which is normal in Taiwan, into 臺, and mis-converts 干擾 into 幹擾. Instead the check compares the share of characters that only appear in Simplified against those that only appear in Traditional, excluding characters common in Taiwan. The English share counts English words against Chinese characters rather than letters, so one long word does not flip the verdict. Requests that explicitly ask for English or Simplified Chinese pass, and each reply is sent back at most once to avoid loops.
 
-Unattended runs (`claude -p`) and replies that are entirely JSON are not checked: a program reads those, and a rewrite would break it. To turn the check off for one project, set the environment variable `ASSISTANT_ARTHUR_LANGCHECK` to `off` there; to turn it off everywhere, say "/arthur off 語言檢查".
+Unattended runs (`claude -p`) and replies that are entirely JSON are not checked: a program reads those, and a rewrite would break it. To turn the check off for one project, set the environment variable `ASSISTANT_SPEAKER_FOR_C_LANGCHECK` to `off` there; to turn it off everywhere, say "/assistant-speaker-for-c off 語言檢查".
 
 ### Read Aloud Only Reads Three Fixed Sections
 
@@ -506,7 +506,7 @@ You can edit the voice menu yourself: press "管理聲音" (Manage voices) in th
 
 The local voices (欣然, 安辰, 博文) are generated on the computer with [PrimeTTS](https://huggingface.co/Luigi/PrimeTTS): no key, no network, no character limit, Apache-2.0 licensed. Adding the first one downloads about 160 MB (about 200 MB installed) and needs `uv`; removing all three deletes the downloaded files. The list is stored in `voices.json` in the state folder.
 
-Chinese names and groups for the voices are in `VOICES` in `assistant_arthur/voices.py`; a new speech source is a module registered in `SOURCES`.
+Chinese names and groups for the voices are in `VOICES` in `assistant_speaker_for_c/voices.py`; a new speech source is a module registered in `SOURCES`.
 
 ### Step Announcements Must Remember the List
 
@@ -514,7 +514,7 @@ When the task list moves on, the tool call does not carry the step name: the des
 
 ### The Master Switch and "New Features Start Off"
 
-All hook-based features are switched from one file. New features always start off and take effect only when turned on; features that were already running before the switch existed (language check, handoff notes, read aloud) stay on by default so an update does not silently disable them. Read aloud has two levels: with the master switch on, each session still needs `/speak on`. On-demand skills have no switch; `/arthur` lists them separately.
+All hook-based features are switched from one file. New features always start off and take effect only when turned on; features that were already running before the switch existed (language check, handoff notes, read aloud) stay on by default so an update does not silently disable them. Read aloud has two levels: with the master switch on, each session still needs `/speak on`. On-demand skills have no switch; `/assistant-speaker-for-c` lists them separately.
 
 ### The Key File Guard: Finding Is Fine, Opening Is Not
 
@@ -525,7 +525,7 @@ While checking something, Claude often opens a `.env` file or a private key just
 - **Allow it for a while**: enter a time on the overview page of the app, or type `/auto-block-credential open 90` yourself (minutes; `2h` also works, 24 hours at most). It ends by itself. Meanwhile you are still asked every time, and subagents are always refused.
 - **Only you can turn it off or allow access**: on the overview page of the app, or by typing `/auto-block-credential off`. Claude cannot run these switches or edit the settings file in a way that disables the guard; other settings can still be edited.
 
-If you keep keys in a folder of your own under names the guard cannot recognize, list the folder in `~/.config/assistant-arthur/secret-folders.txt`, one per line, for example `~/my-keys`; lines starting with `#` are comments. The files inside can be listed but not opened. Claude can read this list but not change it.
+If you keep keys in a folder of your own under names the guard cannot recognize, list the folder in `~/.config/assistant-speaker-for-c/secret-folders.txt`, one per line, for example `~/my-keys`; lines starting with `#` are comments. The files inside can be listed but not opened. Claude can read this list but not change it.
 
 The guard is on when its hook is in Claude Code's global settings file and off when it is not, so it costs nothing when unused. Blocked commands and file names are never written to a log.
 
@@ -539,7 +539,7 @@ It is meant for casual reading, and for trying another way after being blocked. 
 
 ### The Background Service Stays on This Machine, and Other Websites Cannot Drive It
 
-The background service is a small server that listens only on the local machine (127.0.0.1) and starts at login. It serves only the app's control panel and the commands; there is no web page. It reads and writes the same state files as `/arthur` and `/speak`, so the control panel and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; requests from a browser are refused, and every request that changes something must also carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. The token is new every time the service starts. Only one account's service can run at a time; the app in the other account says that the port is taken. The control panel's layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
+The background service is a small server that listens only on the local machine (127.0.0.1) and starts at login. It serves only the app's control panel and the commands; there is no web page. It reads and writes the same state files as `/assistant-speaker-for-c` and `/speak`, so the control panel and the spoken commands always agree. Because it can flip switches and start backups, three things are deliberately blocked: it only accepts requests addressed to 127.0.0.1 or localhost, so a malicious site cannot point its own domain at this machine; requests from a browser are refused, and every request that changes something must also carry a specific header, which pages on other sites cannot send; and reading or changing data requires a token that only your account can read, so other accounts on the same computer can neither see nor change anything. The token is new every time the service starts. Only one account's service can run at a time; the app in the other account says that the port is taken. The control panel's layout follows "one-sentence verdict first, details after": the top line says whether everything is fine, and color is used only for status.
 
 ### How Token Usage Becomes "Percent of the Limit"
 
@@ -569,31 +569,31 @@ The point of the backup is that Claude on a new machine can read it and know how
 
 | Path | Contents |
 |---|---|
-| `hooks/stop_hook.py` | Language check, handoff notes, read aloud |
-| `hooks/prompt_hook.py` | Reminds Claude to use the three fixed headings while read-aloud is on |
-| `hooks/step_hook.py` | Step announcements |
-| `hooks/credential_hook.py`, `assistant_arthur/credential_*.py`, `credentialctl.py` | Key file guard: the rules, taking bash and PowerShell commands apart, the switch |
-| `assistant_arthur/langcheck.py` | English share and Simplified Chinese detection |
-| `assistant_arthur/speech.py`, `azure_tts.py` | Playback control and Microsoft speech |
-| `assistant_arthur/voices.py` | Available voices, the chosen voice, and the last voice used by each character |
-| `assistant_arthur/sections.py` | Definition and extraction of the three fixed sections |
-| `assistant_arthur/handoff.py` | Handoff notes and the to-do list |
-| `assistant_arthur/features.py`, `arthurctl.py` | Master switch and the `/arthur` console |
-| `assistant_arthur/steps.py` | Task-list step tracking |
-| `assistant_arthur/backup.py` | Global backup, project backup, restore, daily schedule |
-| `assistant_arthur/install.py` | Installer: skill links, merging hooks into settings.json |
-| `assistant_arthur/winsched.py` | Windows Task Scheduler (daily backup, background service) |
-| `assistant_arthur/dashboard.py` | Background service: data and actions for the control panel, plus scheduled clean-up |
-| `assistant_arthur/skills.py` | Listing global skills and building install packages |
-| `assistant_arthur/avatar.py` | Connection to the desktop character app |
-| `assistant_arthur/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
-| `assistant_arthur/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
-| `assistant_arthur/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
-| `assistant_arthur/category_sync.py` | Keeps skill categories in sync between the user's computers: decides skill by skill which side changed, and the user picks when both moved the same one |
+| `hook-scripts/stop_hook.py` | Language check, handoff notes, read aloud |
+| `hook-scripts/prompt_hook.py` | Reminds Claude to use the three fixed headings while read-aloud is on |
+| `hook-scripts/step_hook.py` | Step announcements |
+| `hook-scripts/credential_hook.py`, `assistant_speaker_for_c/credential_*.py`, `credentialctl.py` | Key file guard: the rules, taking bash and PowerShell commands apart, the switch |
+| `assistant_speaker_for_c/langcheck.py` | English share and Simplified Chinese detection |
+| `assistant_speaker_for_c/speech.py`, `azure_tts.py` | Playback control and Microsoft speech |
+| `assistant_speaker_for_c/voices.py` | Available voices, the chosen voice, and the last voice used by each character |
+| `assistant_speaker_for_c/sections.py` | Definition and extraction of the three fixed sections |
+| `assistant_speaker_for_c/handoff.py` | Handoff notes and the to-do list |
+| `assistant_speaker_for_c/features.py`, `consolectl.py` | Master switch and the `/assistant-speaker-for-c` console |
+| `assistant_speaker_for_c/steps.py` | Task-list step tracking |
+| `assistant_speaker_for_c/backup.py` | Global backup, project backup, restore, daily schedule |
+| `assistant_speaker_for_c/install.py` | Installer: skill links, merging hooks into settings.json |
+| `assistant_speaker_for_c/winsched.py` | Windows Task Scheduler (daily backup, background service) |
+| `assistant_speaker_for_c/dashboard.py` | Background service: data and actions for the control panel, plus scheduled clean-up |
+| `assistant_speaker_for_c/skills.py` | Listing global skills and building install packages |
+| `assistant_speaker_for_c/avatar.py` | Connection to the desktop character app |
+| `assistant_speaker_for_c/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
+| `assistant_speaker_for_c/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
+| `assistant_speaker_for_c/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
+| `assistant_speaker_for_c/category_sync.py` | Keeps skill categories in sync between the user's computers: decides skill by skill which side changed, and the user picks when both moved the same one |
 | `desktop/` | The app: desktop character, control panel and first-time setup; see [desktop/README.md](desktop/README.md) |
 | `scripts/` | Builds the Mac and Windows installers and collects third-party licenses |
-| `assistant_arthur/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |
-| `skills/` | The eight skills: `speak`, `handoff`, `arthur`, `arthur-backup`, `work-journal`, `start-record-token`, `stop-record-token`, `auto-block-credential`. All but `arthur` and `speak` are linked or unlinked with their switch |
+| `assistant_speaker_for_c/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |
+| `skills/` | The eight skills: `speak`, `handoff`, `assistant-speaker-for-c`, `assistant-speaker-for-c-backup`, `work-journal`, `start-record-token`, `stop-record-token`, `auto-block-credential`. All but `assistant-speaker-for-c` and `speak` are linked or unlinked with their switch |
 
 ### Known Limitations
 
@@ -601,7 +601,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 - After moving the repo, run the installer again: the hook commands in settings.json point to where the repo was at install time.
 - Choose the projects folder on the control panel's settings page; until then it is guessed as the repo's parent, or `~/Codebase` when installed from an installer.
 - Steps are announced only when Claude keeps a task list: the desktop app's task list, or TaskCreate and TaskUpdate (TodoWrite in older versions) in the terminal version. With newer models the terminal version does not offer these tools by default, so nothing is announced; to use them, set the environment variable `CLAUDE_CODE_ENABLE_TODO_TOOLS` to `1` before starting Claude Code ([official documentation](https://code.claude.com/docs/en/tools-reference#task-tool-availability)).
-- On Windows without Git for Windows, skills such as `/arthur` and `/speak` and the backups do not work; read-aloud, the language check and handoff notes still do, and you choose which conversations are read aloud on the control panel's 「互動」 page.
+- On Windows without Git for Windows, skills such as `/assistant-speaker-for-c` and `/speak` and the backups do not work; read-aloud, the language check and handoff notes still do, and you choose which conversations are read aloud on the control panel's 「互動」 page.
 - Microsoft speech runs on the free tier with a monthly character limit; beyond it, the built-in voice is used. If the computer has no Chinese system voice, the built-in voice cannot read Chinese, and the control panel's 「互動」 page says so.
 - When making a character, cutting pictures uses a free Hugging Face service with a usage limit; the picture is sent to that site.
 - The machine-information scan is pattern based and can misfire: a memory file that merely mentions a public email address is skipped too.
@@ -647,36 +647,36 @@ If you only want to use it, [the installer](https://github.com/beethoreven/assis
 To check that a download was not tampered with, compute its SHA-256 and compare it with the `sha256:` next to the file name on the [download page](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest). Files cannot be replaced once released.
 
 ```bash
-shasum -a 256 ~/Downloads/assistant-arthur-*.dmg
+shasum -a 256 ~/Downloads/assistant-speaker-for-c-*.dmg
 ```
 
 ```powershell
-Get-FileHash "$HOME\Downloads\assistant-arthur-*.exe"
+Get-FileHash "$HOME\Downloads\assistant-speaker-for-c-*.exe"
 ```
 
-On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first. Without it, read-aloud, the language check and handoff notes still work, but skills such as `/arthur` and `/speak` run bash scripts and backups need Git, so those only work once it is installed. Without `/speak`, choose which conversations are read aloud under 「哪些對話要念出來」 on the control panel's 「互動」 page.
+On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first. Without it, read-aloud, the language check and handoff notes still work, but skills such as `/assistant-speaker-for-c` and `/speak` run bash scripts and backups need Git, so those only work once it is installed. Without `/speak`, choose which conversations are read aloud under 「哪些對話要念出來」 on the control panel's 「互動」 page.
 
 ### Mac
 
-1. Open `assistant-arthur-<version>-mac-<arch>.dmg` and drag the app to Applications.
+1. Open `assistant-speaker-for-c-<version>-mac-<arch>.dmg` and drag the app to Applications.
 2. Open 「語音助教」 from Applications. The image is not notarized by Apple, so a downloaded copy is blocked at first: choose Open Anyway in System Settings → Privacy & Security.
 3. Click 「開始設定」 in the setup window. If Claude Code is missing or not signed in, the app stays locked and explains what to do; click 「再檢查一次」 afterwards. Claude chat alone, without Claude Code, is not enough.
-4. Choose where backups go: click 「用 GitHub 登入」 and enter the code shown on screen in your browser. This sign-in can read and write every repo in your account; 語音助教 only uses it to store backups. The first time, a private `assistant-arthur-backup` repo is created in your account and holds every backup; an existing backup is reused. You can skip this and choose later under 「備份位置」 on the settings page.
+4. Choose where backups go: click 「用 GitHub 登入」 and enter the code shown on screen in your browser. This sign-in can read and write every repo in your account; 語音助教 only uses it to store backups. The first time, a private `assistant-speaker-for-c-backup` repo is created in your account and holds every backup; an existing backup is reused. You can skip this and choose later under 「備份位置」 on the settings page.
 5. If you have a backup, click 「從備份拿回來」. It first lists what will be added or changed, points out settings that will run by themselves, change where things connect or allow more, and can show every changed line; then it brings back characters, settings, records, your own skills, the global CLAUDE.md and Claude's memory. Files that already exist with different content are only replaced if you tick them. The Microsoft speech, Claude API and Hugging Face keys are not backed up, so enter them again if this computer does not have them; files that look like they hold a key are not backed up either.
 6. On a first install, choose which other features to turn on, then make your own character on the 「建模」 page.
 
-To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除語音助教…」 at the bottom of the settings page. The keys you entered stay; delete `~/.config/assistant-arthur` if you do not want them.
+To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除語音助教…」 at the bottom of the settings page. The keys you entered stay; delete `~/.config/assistant-speaker-for-c` if you do not want them.
 
 If you signed in with GitHub, that sign-in stays on the computer after removal. To cancel it, revoke "GitHub CLI" under "Authorized OAuth Apps" at https://github.com/settings/applications ; other computers signed in with it may have to sign in again.
 
 ### Windows (10 1809 or later, 64-bit)
 
-1. Open `assistant-arthur-<version>-windows-x64.exe` from File Explorer, not from Claude's window or terminal (some antivirus products misbehave there). The installer is not signed; if "Windows protected your PC" appears, choose More info → Run anyway.
-2. Choose where to install and click 「安裝」. No administrator rights are needed. The default is `%USERPROFILE%\.local\share\assistant-arthur`; another drive is fine, but avoid `AppData`, because some antivirus products block programs that run from there.
+1. Open `assistant-speaker-for-c-<version>-windows-x64.exe` from File Explorer, not from Claude's window or terminal (some antivirus products misbehave there). The installer is not signed; if "Windows protected your PC" appears, choose More info → Run anyway.
+2. Choose where to install and click 「安裝」. No administrator rights are needed. The default is `%USERPROFILE%\.local\share\assistant-speaker-for-c`; another drive is fine, but avoid `AppData`, because some antivirus products block programs that run from there.
 3. The app opens when the installer finishes. Click 「開始設定」 in the setup window.
 4. If you have a backup, click 「從備份拿回來」.
 
-To update, run a newer installer; it installs to the same place. To remove it, choose 「語音助教」 in Settings → Apps and uninstall. Characters, settings, records and the keys you entered stay, so a later install picks them up again; to drop the keys, delete `%USERPROFILE%\.config\assistant-arthur`. The GitHub sign-in stays too; cancel it the same way as on Mac, above.
+To update, run a newer installer; it installs to the same place. To remove it, choose 「語音助教」 in Settings → Apps and uninstall. Characters, settings, records and the keys you entered stay, so a later install picks them up again; to drop the keys, delete `%USERPROFILE%\.config\assistant-speaker-for-c`. The GitHub sign-in stays too; cancel it the same way as on Mac, above.
 
 ### Build the installer yourself
 
@@ -706,7 +706,7 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 ~/Codebase/assistant-speaker-for-c/install.sh
 ```
 
-It installs Python 3.14 and the packages (uv downloads the right version from `.python-version`), links `skills/` into `~/.claude/skills/`, adds the hooks to `~/.claude/settings.json` (backing up the original as `settings.json.bak-<time>`), and installs the daily backup schedule and the background service that starts at login. It is safe to run again; nothing is added twice.
+It installs Python 3.14 and the packages (uv downloads the right version from `.python-version`), links `skills/` into `~/.claude/skills/`, adds the hooks to `~/.claude/settings.json` (backing up the original as `settings.json.bak-assistant-speaker-for-c-<time>`), and installs the daily backup schedule and the background service that starts at login. It is safe to run again; nothing is added twice.
 
 ### 3. Add the Microsoft speech key (only for neural voices)
 
@@ -715,7 +715,7 @@ It installs Python 3.14 and the packages (uv downloads the right version from `.
 3. Create the key file, readable only by you:
 
 ```bash
-mkdir -p ~/.config/assistant-arthur && touch ~/.config/assistant-arthur/azure.env && chmod 600 ~/.config/assistant-arthur/azure.env && open -e ~/.config/assistant-arthur/azure.env
+mkdir -p ~/.config/assistant-speaker-for-c && touch ~/.config/assistant-speaker-for-c/azure.env && chmod 600 ~/.config/assistant-speaker-for-c/azure.env && open -e ~/.config/assistant-speaker-for-c/azure.env
 ```
 
 4. Write these two lines in the opened file and save:
@@ -765,7 +765,7 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 
 It installs Python 3.14 and the packages, links `skills/` into `~/.claude/skills/` with directory junctions, adds the hooks to `~/.claude/settings.json` (backing up the original), and creates the daily backup and the at-logon background service in Task Scheduler. It is safe to run again.
 
-5. Microsoft speech key (only for neural voices): get the key and region as in Part B step 3 and save them to `%USERPROFILE%\.config\assistant-arthur\azure.env` with the same two lines. Without a key, read-aloud uses the built-in Windows voice.
+5. Microsoft speech key (only for neural voices): get the key and region as in Part B step 3 and save them to `%USERPROFILE%\.config\assistant-speaker-for-c\azure.env` with the same two lines. Without a key, read-aloud uses the built-in Windows voice.
 
 6. Desktop character (optional): install it with the installer, see Part B-0. In the setup window, 「先不要」 keeps using this checkout; 「開始設定」 switches to the program that comes with the installer.
 
@@ -773,22 +773,22 @@ It installs Python 3.14 and the packages, links `skills/` into `~/.claude/skills
 
 Backups are kept per machine: `global_backup/mac/` and `global_backup/windows/`, with `mac-2/` or `windows-2/` for a second computer with the same system. These commands use this computer's own backup, or the most recent one from the same system if this computer has none yet (on Windows, run them in Git Bash with `D:/Codebase/assistant-speaker-for-c/...`). Add `--from windows-2` to choose one; a different system's backup is preview only, so pick the items you need by hand. In the app, 「從備份拿回來」 asks which computer to use when there is more than one.
 
-On a machine where no backup location has been chosen, sign in to `gh` and run this once. It reuses the backup already in your account, or creates a private `assistant-arthur-backup`, and turns on 「備份」 (Backup):
+On a machine where no backup location has been chosen, sign in to `gh` and run this once. It reuses the backup already in your account, or creates a private `assistant-speaker-for-c-backup`, and turns on 「備份」 (Backup):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl place
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
 ```
 
 1. Preview what would be written (changes nothing):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl restore
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore
 ```
 
 2. When it looks right, restore for real. Existing files are first saved as `.bak-<time>`:
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl restore --apply
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore --apply
 ```
 
 3. Run the installer again so the hooks are present (the restored settings.json may have replaced the ones just added):
@@ -814,15 +814,15 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 ```
 
-3. Type `/arthur` in Claude Code; it should list every feature and its switch. If the app is installed, type `/arthur dashboard`; the control panel should open.
+3. Type `/assistant-speaker-for-c` in Claude Code; it should list every feature and its switch. If the app is installed, type `/assistant-speaker-for-c dashboard`; the control panel should open.
 4. Type `/speak on`, then ask anything; the reply should be read aloud.
 5. For the daily global backup at noon: sign in to `gh` (`gh auth login`), then choose where backups go (on Windows, run it in Git Bash with `D:/Codebase/assistant-speaker-for-c/...`):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/arthur/backupctl place
+~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
 ```
 
-This turns on 「備份」 (Backup), and also 「全域備份」 (Global backup) when the backup repo was created just now. If it reused an existing backup, say "/arthur on 全域備份" in Claude Code.
+This turns on 「備份」 (Backup), and also 「全域備份」 (Global backup) when the backup repo was created just now. If it reused an existing backup, say "/assistant-speaker-for-c on 全域備份" in Claude Code.
 
 ## Part E. Environment Variables
 
@@ -830,10 +830,10 @@ None are required; defaults apply when unset.
 
 | Variable | Required | Description |
 |---|---|---|
-| `ASSISTANT_ARTHUR_LANGCHECK` | No | Set to `off` in a project to disable the language check; `no-simplified` disables only the Simplified Chinese check |
-| `ASSISTANT_ARTHUR_TTS` | No | Set to `say` to force the built-in system voice |
-| `ASSISTANT_ARTHUR_AZURE_VOICE` | No | Name of a Microsoft voice, which may be one outside the list; it overrides the menu in sessions where it is set, and the control panel cannot see it |
-| `ASSISTANT_ARTHUR_VOICE` | No | Built-in voice name: Meijia on Mac; on Windows, the first Taiwanese Chinese SAPI voice |
-| `ASSISTANT_ARTHUR_CODEBASE` | No | Folder holding all projects; overrides the one chosen on the settings page |
+| `ASSISTANT_SPEAKER_FOR_C_LANGCHECK` | No | Set to `off` in a project to disable the language check; `no-simplified` disables only the Simplified Chinese check |
+| `ASSISTANT_SPEAKER_FOR_C_TTS` | No | Set to `say` to force the built-in system voice |
+| `ASSISTANT_SPEAKER_FOR_C_AZURE_VOICE` | No | Name of a Microsoft voice, which may be one outside the list; it overrides the menu in sessions where it is set, and the control panel cannot see it |
+| `ASSISTANT_SPEAKER_FOR_C_VOICE` | No | Built-in voice name: Meijia on Mac; on Windows, the first Taiwanese Chinese SAPI voice |
+| `ASSISTANT_SPEAKER_FOR_C_CODEBASE` | No | Folder holding all projects; overrides the one chosen on the settings page |
 | `XDG_STATE_HOME` | No | Parent of the state folder, default `~/.local/state` |
 | `XDG_CONFIG_HOME` | No | Parent of the key file folder, default `~/.config` |

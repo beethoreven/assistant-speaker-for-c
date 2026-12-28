@@ -13,8 +13,8 @@ from http.server import ThreadingHTTPServer
 import pytest
 from PIL import Image
 
-from assistant_arthur import avatar, dashboard, sections, state, voices
-from assistant_arthur.modeling import characters, share
+from assistant_speaker_for_c import avatar, dashboard, sections, state, voices
+from assistant_speaker_for_c.modeling import characters, share
 
 
 def model(*chunks, version=2):
@@ -124,6 +124,11 @@ def test_a_file_that_is_not_ours_changes_nothing(content, tmp_path):
     with pytest.raises(ValueError, match="沒有匯入"):
         share.bring_in(saved(tmp_path, content))
     assert characters.listing() == [] and not list((state.state_dir()).glob("avatars/*"))
+
+
+def test_a_character_from_another_program_is_accepted(tmp_path):
+    made = pack(manifest__json='{"kind": "another-program character", "format": 1, "voice": null}')
+    assert share.bring_in(saved(tmp_path, made))["name"] == "赤鬼"
 
 
 def test_newer_files_and_oversized_files_are_refused(tmp_path, monkeypatch):
@@ -294,7 +299,7 @@ def test_the_service_saves_the_file_where_it_is_told(red, tmp_path):
     def ask(**body):
         line = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
         line.request("POST", "/api/characters/export", json.dumps(body),
-                     {"X-Arthur": "1", "X-Arthur-Token": dashboard.token(), "Content-Type": "application/json"})
+                     {"X-Assistant-Speaker-For-C": "1", "X-Assistant-Speaker-For-C-Token": dashboard.token(), "Content-Type": "application/json"})
         answer = line.getresponse()
         return answer.status, answer.read()
 

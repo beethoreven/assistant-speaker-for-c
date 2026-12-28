@@ -5,7 +5,7 @@ description: 把 Claude 的回覆用語音念出來，或開關、停止朗讀�
 
 # 朗讀開關
 
-朗讀由全域 Stop hook 負責（assistant-arthur 專案的 `hooks/stop_hook.py`），這個 skill 只撥開關，不自己產生語音。
+朗讀由全域 Stop hook 負責（assistant-speaker-for-c 專案的 `hook-scripts/stop_hook.py`），這個 skill 只撥開關，不自己產生語音。
 
 朗讀開啟時，只念回覆裡三個固定標題底下的內容：`## 我做了什麼`、`## 我沒做什麼`、`## 需要你做什麼`。使用者每次送出訊息時，hook 會提醒你用這三個標題分段；沒有這三個區段的回覆就不念。`last`（念剛才那則）例外：沒有區段時整則念。
 
@@ -31,4 +31,4 @@ description: 把 Claude 的回覆用語音念出來，或開關、停止朗讀�
 - 執行完只用一句繁體中文回報結果（照 `speakctl` 印出的訊息），不要多做說明，因為開啟朗讀時這句話也會被念出來。
 - 不要自己用 `say` 或其他方式念，一律交給 `speakctl`。
 - 朗讀開關只對目前這個 session 有效，預設是關的；聲音、語速、停頓是所有 session 共用。
-- 使用者想先聽再選時，請他打開儀表板（`/arthur dashboard`）的「互動」頁，在聲音選單按「試聽」；想自己新增、刪除聲音時，按旁邊的「管理聲音」。
+- 使用者想先聽再選時，請他打開儀表板（`/assistant-speaker-for-c dashboard`）的「互動」頁，在聲音選單按「試聽」；想自己新增、刪除聲音時，按旁邊的「管理聲音」。

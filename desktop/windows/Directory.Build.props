@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <SatelliteResourceLanguages>zh-Hant</SatelliteResourceLanguages>
-    <RootNamespace>AssistantArthurDesktop</RootNamespace>
+    <RootNamespace>AssistantSpeakerForCDesktop</RootNamespace>
     <!-- 版本只寫在 Cargo.toml，Mac 和 Windows 用同一個 -->
     <CargoText>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../Cargo.toml'))</CargoText>
     <Version>$([System.Text.RegularExpressions.Regex]::Match($(CargoText), '(?m)^version = "([^"]+)"').Groups[1].Value)</Version>

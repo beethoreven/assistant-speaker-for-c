@@ -17,4 +17,4 @@ allowed-tools: Bash(~/.claude/skills/auto-block-credential/credentialctl *)
 - 結果是「用法」或時間寫錯時，說明可以怎麼輸入：`open 90`（分鐘）、`open 2h`（最長 24 小時）、`close`、`status`、`off`。
 - 開放只代表使用者准許讀，不代表現在就要去讀。只讀使用者這次要求的那個檔案，讀之前仍會問他；不要把金鑰的值寫進回覆。
 - 如果使用者開放之前，有哪一步因為被擋而沒做，提醒他現在可以單獨重做那一步。
-- 關掉之後這個 skill 也會消失。要再打開，用 `/arthur on 金鑰檔防護`，或在語音助教的總覽頁打開。
+- 關掉之後這個 skill 也會消失。要再打開，用 `/assistant-speaker-for-c on 金鑰檔防護`，或在語音助教的總覽頁打開。

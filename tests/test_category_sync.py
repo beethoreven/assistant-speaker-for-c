@@ -7,9 +7,9 @@ import time
 
 import pytest
 
-from assistant_arthur import category_sync, dashboard, features, github, skills, state
-from assistant_arthur.backup import BackupError
-from assistant_arthur.modeling import vault
+from assistant_speaker_for_c import category_sync, dashboard, features, github, skills, state
+from assistant_speaker_for_c.backup import BackupError
+from assistant_speaker_for_c.modeling import vault
 
 START = {"工作": {"寫程式": ["alpha", "beta"], "檢查": ["gamma"]}, "其他": {"外面的": ["delta"]}}
 

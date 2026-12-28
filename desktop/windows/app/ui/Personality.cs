@@ -1,7 +1,7 @@
 // 角色的個性與聲音。改了馬上存，桌面上的人物會跟著變。對應 ui/Personality.swift。
 using Microsoft.VisualBasic.FileIO;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class CharacterEditor
 {
@@ -174,7 +174,7 @@ static class CharacterEditor
             Kit.Card("表情", "按表情的名字，人物會做出它原本的樣子給你看。覺得不適合這個角色，右邊可以改成別的，隨時能改回原本的。", null,
                 new Live(() => new { faces = Faces(), current = Current(), shown }, () => Kit.Column(9, [.. Faces().Select(face => Kit.Row(8,
                     Kit.Button(face, () => App.TryFace(face)).With(b => { b.IsEnabled = Current(); b.MinWidth = 96; }), Kit.Spacer(),
-                    face == AssistantArthurDesktop.Faces.Neutral ? null : Kit.Picker($"{face}改成", [new(face, $"做「{face}」（原本的）"), .. Faces().Where(f => f != face).Select(f => new Kit.Choice(f, $"改成「{f}」"))],
+                    face == AssistantSpeakerForCDesktop.Faces.Neutral ? null : Kit.Picker($"{face}改成", [new(face, $"做「{face}」（原本的）"), .. Faces().Where(f => f != face).Select(f => new Kit.Choice(f, $"改成「{f}」"))],
                         character.Replace.GetValueOrDefault(face, face), to =>
                         {
                             var replace = new Dictionary<string, string>(character.Replace);

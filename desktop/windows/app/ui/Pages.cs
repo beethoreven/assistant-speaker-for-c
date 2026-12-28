@@ -2,7 +2,7 @@
 using System.Globalization;
 using Microsoft.Win32;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 // MARK: - 用量
 

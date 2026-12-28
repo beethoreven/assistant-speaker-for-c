@@ -65,7 +65,7 @@ struct WarningView: View {
 
     init() {
         let base = ProcessInfo.processInfo.environment["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : $0 } ?? NSHomeDirectory() + "/.local/state"
-        folder = URL(fileURLWithPath: base).appendingPathComponent("assistant-arthur")
+        folder = URL(fileURLWithPath: base).appendingPathComponent("assistant-speaker-for-c")
         try? FileManager.default.createDirectory(at: folder.appendingPathComponent("speak"), withIntermediateDirectories: true)
         for path in [folder.path, folder.appendingPathComponent("speak").path] {
             let file = Darwin.open(path, O_EVTONLY)

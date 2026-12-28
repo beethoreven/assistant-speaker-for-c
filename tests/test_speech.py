@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import dashboard, speech, state
-from assistant_arthur.speech import to_speech_text
+from assistant_speaker_for_c import dashboard, speech, state
+from assistant_speaker_for_c.speech import to_speech_text
 
 
 def test_strips_markdown_code_tables_and_links():
@@ -97,7 +97,7 @@ def test_only_a_link_is_not_read():
 
 
 def test_disk_error_falls_back_instead_of_hanging(tmp_path, monkeypatch):
-    from assistant_arthur import azure_tts, speech, voices
+    from assistant_speaker_for_c import azure_tts, speech, voices
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(azure_tts, "synthesize", lambda *a: b"audio")
@@ -108,7 +108,7 @@ def test_disk_error_falls_back_instead_of_hanging(tmp_path, monkeypatch):
 
 
 def test_speak_on_says_when_the_main_switch_is_off(tmp_path, monkeypatch, capsys):
-    from assistant_arthur import features, speakctl
+    from assistant_speaker_for_c import features, speakctl
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "s1")
@@ -124,7 +124,7 @@ def test_cleanup_removes_old_files_but_keeps_todos(tmp_path, monkeypatch):
     import os
     import time
 
-    from assistant_arthur import state
+    from assistant_speaker_for_c import state
 
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     root = state.state_dir()
@@ -158,7 +158,7 @@ Ting-Ting           zh_CN    # 您好，我叫Ting-Ting。
 ])
 def test_a_mac_without_the_usual_voice_uses_another_chinese_one(tmp_path, monkeypatch, listed, used, silent):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.delenv("ASSISTANT_ARTHUR_VOICE", raising=False)
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_VOICE", raising=False)
     monkeypatch.setattr(state, "IS_WINDOWS", False)
     ran = []
 
@@ -204,7 +204,7 @@ def test_builtin_voice_does_not_take_text_as_options(monkeypatch):
 def reading(tmp_path, monkeypatch):
     """一個不出聲、當成正在念的程序，和它的 pid 檔。"""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    proc = state.spawn_detached([sys.executable, "-c", "import time; time.sleep(60)", "assistant_arthur.speech --worker"])
+    proc = state.spawn_detached([sys.executable, "-c", "import time; time.sleep(60)", "assistant_speaker_for_c.speech --worker"])
     speech._pidfile().write_text(str(proc.pid), encoding="utf-8")
     yield proc
     proc.kill()
@@ -248,7 +248,7 @@ def test_new_reading_replaces_the_old_one(reading, monkeypatch):
     spawn, started = state.spawn_detached, []
 
     def silent(argv):
-        started.append(spawn([sys.executable, "-c", "import time; time.sleep(60)", "assistant_arthur.speech --worker"]))
+        started.append(spawn([sys.executable, "-c", "import time; time.sleep(60)", "assistant_speaker_for_c.speech --worker"]))
         return started[-1]
 
     monkeypatch.setattr(state, "spawn_detached", silent)

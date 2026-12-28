@@ -1,7 +1,7 @@
 // 第一次設定、更新後重新設定、移除，還有控制台多久更新一次：出錯的時候要讓使用者看得到，也還接得回去。
 using System.Reflection;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 [TestClass]
 public class SetupTests

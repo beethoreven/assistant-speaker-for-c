@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import features, state, token_report, token_usage as tu, tokenctl
+from assistant_speaker_for_c import features, state, token_report, token_usage as tu, tokenctl
 
 T0 = datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc)
 RESET = "2026-12-26T00:00:00.000Z"

@@ -2,7 +2,7 @@
 using System.Text.Json;
 using Expression = System.Collections.Generic.Dictionary<string, float>;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>個性的四個數字，套用在每一種表情上。Smile 0 完全不會笑、1 正常；Energy 小於 1 冷淡、大於 1 誇張；Eyes 是平常眼睛張開的程度；Mouth 是平常嘴角的位置，負的往下。</summary>
 record Nature(float Smile = 1, float Energy = 1, float Eyes = 1, float Mouth = 0);

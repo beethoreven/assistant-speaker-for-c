@@ -10,7 +10,7 @@ import SwiftUI
         let variables = ProcessInfo.processInfo.environment
         let base = variables["XDG_STATE_HOME"].flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
         let home = variables["HOME"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.homeDirectoryForCurrentUser
-        return (base ?? home.appending(path: ".local/state")).appending(path: "assistant-arthur")
+        return (base ?? home.appending(path: ".local/state")).appending(path: "assistant-speaker-for-c")
     }()
     /// 從備份拿回來時，被換掉的舊檔案。背景服務放的，沒有換過就沒有這個資料夾。
     nonisolated static let replaced = stateFolder.appending(path: "before-restore")
@@ -39,9 +39,7 @@ import SwiftUI
     private static let program = Bundle.main.resourceURL?.appending(path: "backend")
     private static let build = program.flatMap { try? Data(contentsOf: $0.appending(path: "build.json")) }.flatMap { try? JSONDecoder().decode(Build.self, from: $0) }?.build
     /// 固定的安裝位置；測試時可以換。
-    private static let place = ProcessInfo.processInfo.environment["ASSISTANT_ARTHUR_APP"] ?? "/Applications/語音助教.app"
-    /// 0.1.0 用的名稱。兩個都在的話會同時打開兩個版本，換成新的之後就丟掉舊的。
-    private static let formerPlace = "/Applications/assistant-arthur-desktop.app"
+    private static let place = ProcessInfo.processInfo.environment["ASSISTANT_SPEAKER_FOR_C_APP"] ?? "/Applications/語音助教.app"
     private static let later = "setup-later"
     @ObservationIgnored private var window: NSWindow?
     /// 沒做成時，按「再試一次」要做的事：回到失敗的那一步，不用整個重來。
@@ -119,7 +117,7 @@ import SwiftUI
     }
 
     func open(at first: Step? = nil) {
-        let service = ProcessInfo.processInfo.environment["HOME"].flatMap { NSDictionary(contentsOfFile: "\($0)/Library/LaunchAgents/com.assistant-arthur.dashboard.plist") }
+        let service = ProcessInfo.processInfo.environment["HOME"].flatMap { NSDictionary(contentsOfFile: "\($0)/Library/LaunchAgents/com.assistant-speaker-for-c.dashboard.plist") }
         other = service?["WorkingDirectory"] as? String ?? ""
         if !busy { step = first ?? (Bundle.main.bundlePath == Self.place ? .ask : .misplaced) }
         if window == nil {
@@ -152,13 +150,13 @@ import SwiftUI
     /// 執行 App 裡附的程式，回傳它說的話。
     private func run(_ command: String) async throws -> String {
         guard let program = Self.program else { return "" }
-        return try await Self.python(program, ["-m", "assistant_arthur.app_setup", command])
+        return try await Self.python(program, ["-m", "assistant_speaker_for_c.app_setup", command])
     }
 
     /// 金鑰檔防護的開關。用這台正在用的那一份程式，跟 Claude Code 設定檔裡登記的是同一份。
     func credential(_ arguments: [String]) async throws -> String {
         guard let program = installed.map({ URL(fileURLWithPath: $0.program) }) ?? Self.program else { throw ServiceError(errorDescription: "找不到語音助教的程式，重新裝一次再試。") }
-        return try await Self.python(program, ["-m", "assistant_arthur.credentialctl"] + arguments)
+        return try await Self.python(program, ["-m", "assistant_speaker_for_c.credentialctl"] + arguments)
     }
 
     private nonisolated static func python(_ program: URL, _ arguments: [String]) async throws -> String {
@@ -183,9 +181,6 @@ import SwiftUI
             fresh = try await run("fresh") == "yes" || fresh // 要在安裝之前問，裝完就不是第一次了；沒裝成再試一次的，還是第一次
             _ = try await run("install")
             guard await answers() else { throw ServiceError(errorDescription: "背景服務裝好了，但一直連不上。\(Service.shared.offline ?? "") 還是不行的話，重新登入 Mac 再試一次。") }
-            if Bundle.main.bundlePath == Self.place, FileManager.default.fileExists(atPath: Self.formerPlace) {
-                try? FileManager.default.trashItem(at: URL(fileURLWithPath: Self.formerPlace), resultingItemURL: nil)
-            }
             await place.refresh()
             step = place.state?.place == nil ? .place : .ready
             if quietly, place.state != nil, step == .place, Service.shared.on("backup") { open(at: .place) } // 從還不能選位置的版本更新上來的，不問的話備份會一直失敗

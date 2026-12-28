@@ -2,9 +2,9 @@ import json
 
 import pytest
 
-from assistant_arthur.langcheck import _char_kind, analyze, verdict
+from assistant_speaker_for_c.langcheck import _char_kind, analyze, verdict
 
-TRADITIONAL_TECH = """這次改了 `hooks/stop_hook.py`，Stop hook 會讀 last_assistant_message。
+TRADITIONAL_TECH = """這次改了 `hook-scripts/stop_hook.py`，Stop hook 會讀 last_assistant_message。
 語言檢查只看說明文字，程式碼和網址 https://code.claude.com/docs/en/hooks 不算。
 台灣的使用者看得懂，了解之後再決定要不要開啟 Remote Control 和 MCP server。
 

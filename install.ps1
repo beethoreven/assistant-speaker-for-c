@@ -1,4 +1,4 @@
-﻿# 語音助教（assistant-arthur）Windows 一鍵安裝：可以重複執行。對應 Mac 的 install.sh。
+﻿# 語音助教（assistant-speaker-for-c）Windows 一鍵安裝：可以重複執行。對應 Mac 的 install.sh。
 # 1. 安裝 Python 與套件（uv sync，venv 建在 repo 底下的 .venv）
 # 2. 把 skills/ 底下的 skill 用目錄連結掛到 ~/.claude/skills/
 # 3. 把 hook 合併進 ~/.claude/settings.json（先備份原檔）
@@ -36,19 +36,19 @@ Write-Host '== 安裝 Python 與套件'
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host '== skill 連結與 hook'
-& $py -m assistant_arthur.install
+& $py -m assistant_speaker_for_c.install
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host '== 全域備份排程'
-& $py -m assistant_arthur.backup install-schedule
+& $py -m assistant_speaker_for_c.backup install-schedule
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host '== 儀表板（登入時自動啟動）'
-& $py -m assistant_arthur.dashboard install-service
+& $py -m assistant_speaker_for_c.dashboard install-service
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $configHome = if ($env:XDG_CONFIG_HOME) { $env:XDG_CONFIG_HOME } else { Join-Path $HOME '.config' }
-$key = Join-Path $configHome 'assistant-arthur\azure.env'
+$key = Join-Path $configHome 'assistant-speaker-for-c\azure.env'
 Write-Host '== 微軟語音金鑰'
 if (Test-Path $key) {
   Write-Host '已找到金鑰檔。'
@@ -63,7 +63,7 @@ Write-Host ''
 Write-Host '完成。重新開啟 Claude 桌面 App 讓 hook 與 skill 生效。'
 Write-Host '要打開每天中午的全域備份：'
 Write-Host '  1. 登入 GitHub：gh auth login'
-Write-Host ('  2. 選備份位置：cd "' + $PSScriptRoot + '"; .\.venv\Scripts\python.exe -m assistant_arthur.backup place')
+Write-Host ('  2. 選備份位置：cd "' + $PSScriptRoot + '"; .\.venv\Scripts\python.exe -m assistant_speaker_for_c.backup place')
 Write-Host '     選好會自動打開「備份」；這次才新建備份 repo 的話，「全域備份」也一起打開'
-Write-Host '  3. 還沒打開的，在 Claude Code 說「/arthur on 備份」，再說「/arthur on 全域備份」'
+Write-Host '  3. 還沒打開的，在 Claude Code 說「/assistant-speaker-for-c on 備份」，再說「/assistant-speaker-for-c on 全域備份」'
 Write-Host '還原舊電腦的設定：見 README 的 Part C。'

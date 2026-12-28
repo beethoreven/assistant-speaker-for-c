@@ -1,11 +1,11 @@
 // 登入時自動打開：登錄檔的 Run，只影響目前這個使用者。對應 src/mac/login.rs。
 using Microsoft.Win32;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class Login
 {
-    private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "assistant-arthur-desktop"; // assistant_arthur/avatar.py 也用這個名稱
+    private const string Key = @"Software\Microsoft\Windows\CurrentVersion\Run", Name = "assistant-speaker-for-c-desktop"; // assistant_speaker_for_c/avatar.py 也用這個名稱
 
     public static bool Enabled
     {

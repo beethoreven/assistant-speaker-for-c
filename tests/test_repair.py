@@ -5,7 +5,7 @@ import pytest
 from PIL import Image, ImageDraw, ImageFilter
 from scipy import ndimage
 
-from assistant_arthur.modeling import build, closed, mouth, psd, repair
+from assistant_speaker_for_c.modeling import build, closed, mouth, psd, repair
 
 SIZE = 512
 SKIN, HAIR, SHIRT, INK, GRAY = (240, 190, 160), (190, 30, 40), (60, 60, 90), (40, 25, 25), (128, 128, 128)

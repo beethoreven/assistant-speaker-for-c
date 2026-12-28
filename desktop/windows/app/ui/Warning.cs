@@ -1,7 +1,7 @@
 // 對話框標題右邊的警示：說不出話時，告訴使用者是哪一個開關沒開。只顯示最上層的那一個。對應 ui/Warning.swift。
 using System.Windows.Threading;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>還沒打開的開關，由上往下：朗讀 → 念步驟名稱 → 這個對話的 speak。</summary>
 record Missing(string Text, string Path, object Body)

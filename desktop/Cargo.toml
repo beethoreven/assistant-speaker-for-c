@@ -1,9 +1,9 @@
 [package]
-name = "assistant-arthur-desktop"
+name = "assistant-speaker-for-c-desktop"
 version = "2.1.1"
 edition = "2024"
 rust-version = "1.100"
-description = "Floating 2D character for assistant-arthur"
+description = "Floating 2D character for assistant-speaker-for-c"
 publish = false
 
 [dependencies]

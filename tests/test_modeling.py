@@ -12,12 +12,12 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import dashboard, state, voices
+from assistant_speaker_for_c import dashboard, state, voices
 
 import numpy as np
 from PIL import Image, ImageDraw
 
-from assistant_arthur.modeling import ask, ask_api, build, characters, finished, mouth, projects, prompts, psd, rig, secret, seethrough, style, vault
+from assistant_speaker_for_c.modeling import ask, ask_api, build, characters, finished, mouth, projects, prompts, psd, rig, secret, seethrough, style, vault
 
 REAL = {"describe": prompts.describe, "check": prompts.check, "check_second": prompts.check_second, "cut": seethrough.cut}  # 下面會換成假的
 
@@ -161,7 +161,7 @@ def test_a_second_picture_that_does_not_fit_never_stops_the_work(picture, steps,
 
 
 def test_a_second_picture_that_cannot_be_lined_up_is_explained(picture, monkeypatch):
-    from assistant_arthur.modeling import closed
+    from assistant_speaker_for_c.modeling import closed
 
     monkeypatch.setattr(projects, "_image_step", lambda kind, source, target, *rest: target.write_bytes(b"x") and f"補回脖子、{closed.DIFFERENT}")
     project = projects.create(picture)
@@ -173,7 +173,7 @@ def test_a_second_picture_that_cannot_be_lined_up_is_explained(picture, monkeypa
 
 def test_a_picture_can_be_replaced_while_it_is_being_repaired(tmp_path, monkeypatch):
     """修圖要好一陣子，這時候換一張第二張圖不能失敗。Windows 上檔案開著就換不掉。"""
-    from assistant_arthur.modeling import repair
+    from assistant_speaker_for_c.modeling import repair
 
     made = Image.new("RGBA", (8, 8), "red")
 
@@ -1051,7 +1051,7 @@ def test_a_closed_mouth_is_replaced_by_an_open_one():
 
 
 def test_a_blush_is_added_on_the_cheeks_only():
-    from assistant_arthur.modeling import repair
+    from assistant_speaker_for_c.modeling import repair
 
     def part(*box):
         layer = Image.new("RGBA", (400, 400))

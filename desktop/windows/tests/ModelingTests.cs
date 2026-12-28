@@ -9,7 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>假的背景服務，不經過網路。換上去就不換回來，測試怎麼寫都碰不到真正在用的那一個。</summary>
 static class FakeService

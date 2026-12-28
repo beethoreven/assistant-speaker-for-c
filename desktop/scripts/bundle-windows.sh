@@ -43,5 +43,5 @@ cp -R mod "$OUT/mod"
 rm -f "$OUT/mod/hooks/"*.test.ts
 
 # 真的執行一次，少放了什麼現在就會發現。換一個狀態資料夾，才不會把正在用的那個 App 關掉
-XDG_STATE_HOME="$PWD/dist" "$OUT/assistant-arthur-desktop.exe" --exit
+XDG_STATE_HOME="$PWD/dist" "$OUT/assistant-speaker-for-c-desktop.exe" --exit
 du -sh "$OUT"

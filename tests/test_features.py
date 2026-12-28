@@ -1,4 +1,4 @@
-"""總開關與 /arthur 控制台。"""
+"""總開關與 /assistant-speaker-for-c 控制台。"""
 
 import json
 import subprocess
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import arthurctl, avatar, dashboard, features, install, state
+from assistant_speaker_for_c import consolectl, avatar, dashboard, features, install, state
 
 ROOT = Path(__file__).resolve().parent.parent
 ENGLISH = (
@@ -34,20 +34,20 @@ def test_defaults_existing_on_new_off():
 
 
 def test_toggle_by_chinese_name(capsys):
-    assert arthurctl.main(["off", "語言檢查"]) == 0
+    assert consolectl.main(["off", "語言檢查"]) == 0
     assert not features.enabled("langcheck")
-    assert arthurctl.main(["on", "念步驟名稱"]) == 0
+    assert consolectl.main(["on", "念步驟名稱"]) == 0
     assert features.enabled("step_announce")
-    assert arthurctl.main(["off", "不存在"]) == 1
+    assert consolectl.main(["off", "不存在"]) == 1
 
 
 def test_child_needs_parent(capsys):
     features.set_enabled("speak", False)
-    assert arthurctl.main(["on", "念步驟名稱"]) == 1
+    assert consolectl.main(["on", "念步驟名稱"]) == 1
     assert "朗讀" in capsys.readouterr().out and not features.switched_on("step_announce")
     features.set_enabled("step_announce", True)
     assert not features.enabled("step_announce")
-    arthurctl.main(["list"])
+    consolectl.main(["list"])
     assert "「朗讀」關著，鎖定為關" in capsys.readouterr().out
 
 
@@ -55,13 +55,13 @@ def test_all_off_and_on(capsys):
     choose_a_place()
     features.set_all(False)
     assert not any(features.enabled(f.key) for f in features.FEATURES)
-    assert arthurctl.main(["all-on"]) == 0 and capsys.readouterr().out == "所有外掛功能都已開啟。\n"
+    assert consolectl.main(["all-on"]) == 0 and capsys.readouterr().out == "所有外掛功能都已開啟。\n"
     assert all(features.enabled(f.key) for f in features.FEATURES if "avatar" not in (f.key, f.parent))  # 人物看 App 有沒有開著
 
 
 def test_all_on_skips_what_cannot_be_on_yet(capsys):
     features.set_all(False)
-    assert arthurctl.main(["all-on"]) == 0
+    assert consolectl.main(["all-on"]) == 0
     said = capsys.readouterr().out
     backups = {"backup", "global_backup", "records_backup"}
     assert {f.key for f in features.FEATURES if f"- {f.name}：" in said} == backups and "GitHub" in said and "要先打開「備份」" in said
@@ -91,7 +91,7 @@ def test_skills_come_and_go_with_their_switch(linked):
     mine = Path.home() / ".claude" / "skills" / "handoff"
     mine.mkdir()  # 使用者自己放的同名 skill 不動
     features.set_all(False)
-    assert linked() == {"arthur", "speak", "handoff"} and mine.is_dir()
+    assert linked() == {"assistant-speaker-for-c", "speak", "handoff"} and mine.is_dir()
     mine.rmdir()
     features.set_all(True)
     assert linked() == everything | guard
@@ -106,14 +106,14 @@ def test_another_copy_of_the_program_leaves_the_skills_alone(linked):
 
 def test_backup_needs_a_place_first(capsys):
     features.set_enabled("backup", False)
-    assert arthurctl.main(["on", "備份"]) == 1 and "GitHub" in capsys.readouterr().out
+    assert consolectl.main(["on", "備份"]) == 1 and "GitHub" in capsys.readouterr().out
     status, answer = dashboard.act("/api/feature", {"key": "backup", "on": True})  # App 拿到的
     assert status == 409 and list(answer) == ["error"] and "GitHub" in answer["error"]
     assert not features.enabled("backup") and features.locked_by("global_backup").key == "backup"
     features.set_enabled("backup", True)  # 還不能選位置的舊版本就開著了
-    assert arthurctl.main(["on", "全域備份"]) == 1 and "GitHub" in capsys.readouterr().out
+    assert consolectl.main(["on", "全域備份"]) == 1 and "GitHub" in capsys.readouterr().out
     choose_a_place()
-    assert arthurctl.main(["on", "備份"]) == 0 and features.enabled("backup")
+    assert consolectl.main(["on", "備份"]) == 0 and features.enabled("backup")
     assert dashboard.act("/api/feature", {"key": "global_backup", "on": True}) == (200, {"ok": True})
 
 
@@ -133,7 +133,7 @@ def test_corrupt_file_falls_back_to_defaults():
 
 def test_list_shows_last_run(capsys):
     features.mark_run("handoff")
-    arthurctl.main(["list"])
+    consolectl.main(["list"])
     out = capsys.readouterr().out
     assert "【開】交接紀錄" in out and "還沒跑過" in out and out.count("    上次執行：") == len(features.FEATURES) and "/handoff、/work-journal（跟著這個開關）" in out and "- /speak：" in out and "- /handoff：" not in out
 
@@ -142,9 +142,9 @@ def _stop(payload, tmp_path):
     import os
 
     env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
-    env.pop("ASSISTANT_ARTHUR_LANGCHECK", None)
+    env.pop("ASSISTANT_SPEAKER_FOR_C_LANGCHECK", None)
     return subprocess.run(
-        [sys.executable, str(ROOT / "hooks" / "stop_hook.py")],
+        [sys.executable, str(ROOT / "hook-scripts" / "stop_hook.py")],
         input=json.dumps(payload), capture_output=True, text=True, env=env,
     )
 
@@ -162,7 +162,7 @@ def test_prompt_hook_silent_when_speak_switch_off(tmp_path):
     state.set_speak_mode("s1", "on")
     env = dict(os.environ, XDG_STATE_HOME=str(tmp_path / "state"))
     run = lambda: subprocess.run(
-        [sys.executable, str(ROOT / "hooks" / "prompt_hook.py")],
+        [sys.executable, str(ROOT / "hook-scripts" / "prompt_hook.py")],
         input=json.dumps({"session_id": "s1"}), capture_output=True, text=True, env=env,
     ).stdout
     assert "我做了什麼" in json.loads(run())["hookSpecificOutput"]["additionalContext"]

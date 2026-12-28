@@ -1,7 +1,7 @@
 // 打開 Claude 桌面版：新對話，或已經有的對話。話由使用者在那裡送出，或等對話接上之後從這裡送。對應 src/mac/claude.rs。
 using System.ComponentModel;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class Claude
 {

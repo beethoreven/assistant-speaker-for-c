@@ -1,7 +1,7 @@
 // 備份放在哪個 GitHub，以及拿回來之前的清單。對應 ui/Backup.swift。
 using System.Text.Json.Serialization;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>Create：還沒有備份用的 repo，按下去會新建一個。</summary>
 record PlaceState(bool Git, string Login, string Problem, string[] Found, bool Create, PlaceState.Work Job, PlaceState.Chosen? Place = null)

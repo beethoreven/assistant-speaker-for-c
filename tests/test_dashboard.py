@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_arthur import arthurctl, avatar, dashboard, features, settings_backup, state
+from assistant_speaker_for_c import consolectl, avatar, dashboard, features, settings_backup, state
 
 
 @pytest.fixture
@@ -30,7 +30,7 @@ def server(tmp_path, monkeypatch):
 
 
 def request(url, data=None, headers=None):
-    headers = {"X-Arthur-Token": dashboard.token(), **(headers or {})}
+    headers = {"X-Assistant-Speaker-For-C-Token": dashboard.token(), **(headers or {})}
     req = urllib.request.Request(url, data=json.dumps(data).encode() if data is not None else None, headers=headers)
     try:
         with urllib.request.urlopen(req) as res:
@@ -39,7 +39,7 @@ def request(url, data=None, headers=None):
         return error.code, None
 
 
-POST = {"Content-Type": "application/json", "X-Arthur": "1"}
+POST = {"Content-Type": "application/json", "X-Assistant-Speaker-For-C": "1"}
 
 
 def test_state(server):
@@ -63,7 +63,7 @@ def test_child_switch_is_locked_while_parent_is_off(server):
 
 
 def test_what_a_switch_hides_is_not_sent(server, tmp_path):
-    folder = tmp_path / "state" / "assistant-arthur" / "handoffs" / "demo-1"
+    folder = tmp_path / "state" / "assistant-speaker-for-c" / "handoffs" / "demo-1"
     folder.mkdir(parents=True)
     (folder / "todo.md").write_text("- 一件事\n", encoding="utf-8")
     assert request(server + "/api/state")[1]["todos"]
@@ -115,14 +115,14 @@ def test_a_busy_port_is_waited_for_and_noted_once(tmp_path, monkeypatch):
 
 def test_failing_to_start_without_a_console_leaves_a_log(tmp_path):
     """Windows 的服務沒有主控台；載入模組就失敗時，也要查得到原因。"""
-    log = tmp_path / "state" / "assistant-arthur" / "dashboard.log"
+    log = tmp_path / "state" / "assistant-speaker-for-c" / "dashboard.log"
     log.parent.mkdir(parents=True)
     log.write_text("以前的\n" * 100_000, encoding="utf-8")
-    script = ("import runpy, sys; sys.stdout = sys.stderr = None; sys.modules['assistant_arthur.backup'] = None;"
-              "runpy.run_module('assistant_arthur.dashboard', run_name='__main__')")
+    script = ("import runpy, sys; sys.stdout = sys.stderr = None; sys.modules['assistant_speaker_for_c.backup'] = None;"
+              "runpy.run_module('assistant_speaker_for_c.dashboard', run_name='__main__')")
     done = subprocess.run([sys.executable, "-c", script], cwd=dashboard.REPO, env={**os.environ, "XDG_STATE_HOME": str(tmp_path / "state")}, timeout=60)
     said = log.read_text(encoding="utf-8")
-    assert done.returncode == 1 and "assistant_arthur.backup" in said and "以前的" not in said  # 太大了就從頭寫
+    assert done.returncode == 1 and "assistant_speaker_for_c.backup" in said and "以前的" not in said  # 太大了就從頭寫
 
 
 def test_one_broken_chore_does_not_stop_the_others(tmp_path, monkeypatch):
@@ -159,7 +159,7 @@ def test_a_page_that_breaks_says_why_and_the_others_still_work(server, monkeypat
 
     monkeypatch.setattr(dashboard, "modeling_state", broken)
     with pytest.raises(urllib.error.HTTPError) as failed:
-        urllib.request.urlopen(urllib.request.Request(server + "/api/modeling", headers={"X-Arthur-Token": dashboard.token()}))
+        urllib.request.urlopen(urllib.request.Request(server + "/api/modeling", headers={"X-Assistant-Speaker-For-C-Token": dashboard.token()}))
     assert failed.value.code == 500 and "profile.json" in json.loads(failed.value.read())["error"]
     noted = (dashboard.state.state_dir() / "error.log").read_text(encoding="utf-8")
     assert "/api/modeling" in noted and "profile.json" in noted
@@ -240,7 +240,7 @@ def test_nothing_is_answered_or_done_without_the_token(server, monkeypatch, give
     did = lambda *args, **more: pytest.fail("不該做")
     monkeypatch.setattr(dashboard.Handler, "_get", did)
     monkeypatch.setattr(dashboard, "act", did)
-    ways = [{"X-Arthur-Token": given}] + ([{}] if not given else [])
+    ways = [{"X-Assistant-Speaker-For-C-Token": given}] + ([{}] if not given else [])
     for headers in ways:
         for method, paths, body, more in (("GET", GETS, None, {}), ("POST", POSTS, b"{}", POST)):
             for path in paths:
@@ -262,7 +262,7 @@ def test_every_start_has_its_own_token_and_only_the_user_can_read_it(server):
     dashboard._token.update(value="", written=(0, 0, 0))  # 重新啟動
     second = dashboard.token()
     assert second != first and path.read_text(encoding="utf-8") == second
-    assert request(server + "/api/state", headers={"X-Arthur-Token": first})[0] == 403  # 舊的拿到了也沒有用
+    assert request(server + "/api/state", headers={"X-Assistant-Speaker-For-C-Token": first})[0] == 403  # 舊的拿到了也沒有用
     assert request(server + "/api/state")[0] == 200
 
 
@@ -307,7 +307,7 @@ def test_both_apps_look_for_the_token_in_the_same_place():
 
 
 def test_the_service_proves_itself_without_giving_the_token_away(server):
-    with urllib.request.urlopen(urllib.request.Request(server + "/hello", headers={"X-Arthur-Challenge": "123"})) as reply:
+    with urllib.request.urlopen(urllib.request.Request(server + "/hello", headers={"X-Assistant-Speaker-For-C-Challenge": "123"})) as reply:
         said = reply.read().decode()
     assert (dashboard.state.state_dir() / dashboard.TOKEN_FILE).exists()  # App 收到回答之後才去讀，沒有就當成別人的服務
     assert dashboard.stranger(int(server.rsplit(":", 1)[1])) == ""
@@ -362,7 +362,7 @@ def test_there_is_no_web_page_and_browsers_get_nothing(server):
     for site in ("none", "same-origin", "same-site", "cross-site"):
         for path in ("/", "/hello", "/api/state"):
             with pytest.raises(urllib.error.HTTPError) as refused:
-                urllib.request.urlopen(urllib.request.Request(server + path, headers={"Sec-Fetch-Site": site, "X-Arthur-Token": dashboard.token()}))
+                urllib.request.urlopen(urllib.request.Request(server + path, headers={"Sec-Fetch-Site": site, "X-Assistant-Speaker-For-C-Token": dashboard.token()}))
             assert refused.value.code == 403 and "App" in json.loads(refused.value.read())["error"], (site, path)
             assert "frame-ancestors 'none'" in refused.value.headers["Content-Security-Policy"]
         assert request(server + "/api/speak/stop", {}, {**POST, "Sec-Fetch-Site": site})[0] == 403
@@ -371,15 +371,15 @@ def test_there_is_no_web_page_and_browsers_get_nothing(server):
 def test_the_dashboard_command_opens_the_app_or_says_why(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(avatar, "app_path", lambda: tmp_path / "沒有裝")
     monkeypatch.setattr(avatar, "running", lambda: False)
-    assert arthurctl.main(["dashboard"]) == 1 and "releases/latest" in capsys.readouterr().out
+    assert consolectl.main(["dashboard"]) == 1 and "releases/latest" in capsys.readouterr().out
     monkeypatch.setattr(avatar, "app_path", lambda: tmp_path)
     monkeypatch.setattr(avatar, "apply", lambda on: "桌面人物打開失敗：App 沒有回應。")
-    assert arthurctl.main(["dashboard"]) == 1 and "打開失敗" in capsys.readouterr().out
+    assert consolectl.main(["dashboard"]) == 1 and "打開失敗" in capsys.readouterr().out
     asked, answers = [], [None, {"ok": True}]
     monkeypatch.setattr(avatar, "running", lambda: True)
     monkeypatch.setattr(avatar, "_ask", lambda command, wait: asked.append(command) or answers.pop(0))
-    assert arthurctl.main(["dashboard"]) == 1 and "沒有回應" in capsys.readouterr().out
-    assert arthurctl.main(["dashboard"]) == 0 and "已打開控制台" in capsys.readouterr().out
+    assert consolectl.main(["dashboard"]) == 1 and "沒有回應" in capsys.readouterr().out
+    assert consolectl.main(["dashboard"]) == 0 and "已打開控制台" in capsys.readouterr().out
     assert asked == [{"cmd": "open", "window": "dashboard"}] * 2
 
 
@@ -403,7 +403,7 @@ def _raw(server, sent, wait=10):
 @pytest.mark.parametrize("length", ["-1", "+5", "1_0", "5 5", "0x5", "abc", "100001", "9" * 30])
 def test_an_unreasonable_length_is_refused_without_waiting_for_the_content(server, length):
     """還不知道是誰送的，不能照他說的一直收。"""
-    head = f"POST /api/feature HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Arthur: 1\r\nContent-Length: {length}\r\n\r\n"
+    head = f"POST /api/feature HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nX-Assistant-Speaker-For-C: 1\r\nContent-Length: {length}\r\n\r\n"
     assert _raw(server, head.encode()).split(b" ")[1] == b"400"
 
 
@@ -579,7 +579,7 @@ def test_backup_rejects_bad_names():
 
 
 def test_todo_done(server, tmp_path):
-    folder = tmp_path / "state" / "assistant-arthur" / "handoffs" / "demo-1234"
+    folder = tmp_path / "state" / "assistant-speaker-for-c" / "handoffs" / "demo-1234"
     folder.mkdir(parents=True)
     (folder / "todo.md").write_text("- 第一項\n- 第二項\n", encoding="utf-8")
     assert request(server + "/api/todo/done", {"folder": "demo-1234", "index": 0, "text": "不對的"}, POST)[0] == 409
@@ -623,7 +623,7 @@ def test_closed_tab_is_not_an_error(server, monkeypatch):
     monkeypatch.setattr(dashboard, "full_state", slow)
     host, port = server.removeprefix("http://").split(":")
     client = socket.create_connection((host, int(port)))
-    client.sendall(f"GET /api/state HTTP/1.1\r\nHost: {host}\r\nX-Arthur-Token: {dashboard.token()}\r\n\r\n".encode())
+    client.sendall(f"GET /api/state HTTP/1.1\r\nHost: {host}\r\nX-Assistant-Speaker-For-C-Token: {dashboard.token()}\r\n\r\n".encode())
     assert waiting.wait(5)
     client.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("hh" if dashboard.state.IS_WINDOWS else "ii", 1, 0))
     client.close()

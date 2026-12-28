@@ -1,5 +1,5 @@
 // 整理 skill 的分類：兩層，由使用者自己決定。改的只是分類，skill 本身不動。對應 ui/Categories.swift。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>把一個 skill 放進還不存在的分類。</summary>
 static class NewCategory

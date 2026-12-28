@@ -2,7 +2,7 @@
 using System.Globalization;
 using System.Windows.Input;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>Folder 是新對話開在哪裡；不能開新對話的分類是 null。</summary>
 record Category(string Id, string Name, string Icon, Conversation[] Conversations, string? Folder);

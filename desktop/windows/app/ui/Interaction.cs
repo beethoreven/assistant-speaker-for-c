@@ -1,5 +1,5 @@
 // 控制台的「互動」頁。說話和哪些對話要念出來，有沒有人物都有用，所以放最上面；人物和聲音在下面。對應 ui/Interaction.swift。
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class InteractionPage
 {

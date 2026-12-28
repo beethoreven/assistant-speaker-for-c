@@ -14,8 +14,8 @@ from pathlib import Path
 import pytest
 from conftest import make_link
 
-from assistant_arthur import app_setup, avatar, backup, dashboard, features, install, prime_tts, settings_backup, state, tokenctl, voices, winsched
-from assistant_arthur.modeling import characters, projects, vault
+from assistant_speaker_for_c import app_setup, avatar, backup, dashboard, features, install, prime_tts, settings_backup, state, tokenctl, voices, winsched
+from assistant_speaker_for_c.modeling import characters, projects, vault
 
 pytestmark = pytest.mark.skipif(sys.platform not in ("darwin", "win32"), reason="只有 Mac 和 Windows 有安裝檔")
 RECORDS = f"records-{state.platform_name()}"
@@ -316,7 +316,7 @@ def test_a_failed_voice_download_does_not_undo_the_rest(full, monkeypatch):
 def test_chat_can_be_hooked_up_on_a_computer_that_never_ran_claude(tmp_path, monkeypatch):
     use_home(monkeypatch, tmp_path / "home")
     monkeypatch.delenv("XDG_STATE_HOME", raising=False)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_APP", str(tmp_path / "App" / (f"{avatar.NAME}.exe" if state.IS_WINDOWS else "App.app")))
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_APP", str(tmp_path / "App" / (f"{avatar.NAME}.exe" if state.IS_WINDOWS else "App.app")))
     plugin, link, settings = avatar._plugin(), avatar.plugin_link(), tmp_path / "home/.claude/settings.json"
     plugin.mkdir(parents=True)
     (plugin / "register.ts").write_text("x", encoding="utf-8")
@@ -369,7 +369,7 @@ def test_a_new_computer_starts_with_the_assistant_only(computer):
     state.state_dir()  # App 一打開就會建立，不能拿來判斷
     app_setup.set_up()
     assert features.enabled("speak") and features.switched_on("avatar_chat") and not any(features.enabled(key) for key in OPTIONAL)
-    assert {p.name for p in (computer / ".claude/skills").iterdir()} == {"arthur", "speak"}
+    assert {p.name for p in (computer / ".claude/skills").iterdir()} == {"assistant-speaker-for-c", "speak"}
     features.set_enabled("handoff", True)
     app_setup.set_up()  # 更新 App 會再跑一次，選好的不能變
     assert features.enabled("handoff") and not features.enabled("usage") and (computer / ".claude/skills/work-journal").exists()
@@ -490,7 +490,7 @@ def test_set_up_and_take_down_leave_other_settings_alone(tmp_path, monkeypatch):
     assert tokenctl.record_file().exists()  # 資料不動
     shutil.rmtree(tmp_path / "state")  # App 把資料移到資源回收筒之後，解除安裝程式會再收尾一次
     app_setup.take_down()
-    assert not (tmp_path / "state" / "assistant-arthur").exists()
+    assert not (tmp_path / "state" / "assistant-speaker-for-c").exists()
 
 
 def test_removing_the_app_leaves_another_copy_in_use_alone(tmp_path, monkeypatch):
@@ -528,14 +528,14 @@ def test_a_separate_state_folder_never_touches_the_real_tasks(tmp_path, monkeypa
 @pytest.fixture
 def packaged(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.delenv("ASSISTANT_ARTHUR_CODEBASE", raising=False)
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE", raising=False)
     use_home(monkeypatch, tmp_path / "home")
     monkeypatch.setattr(state, "packaged", lambda: {"version": "1", "build": "b", "origin": ""})
 
 
 def test_projects_stay_where_the_old_repo_was(tmp_path, packaged, monkeypatch):
     """專案不一定在 ~/Codebase：從 repo 換成安裝檔的，要記得原本放在哪裡。"""
-    repo, worktree = tmp_path / "Projects" / "assistant-arthur", tmp_path / "elsewhere" / "tree"
+    repo, worktree = tmp_path / "Projects" / "assistant-speaker-for-c", tmp_path / "elsewhere" / "tree"
     (repo / ".git").mkdir(parents=True)
     worktree.mkdir(parents=True)
     (worktree / ".git").write_text("gitdir: x", encoding="utf-8")

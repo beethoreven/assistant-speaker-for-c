@@ -45,7 +45,7 @@ wheels = [
 ]
 
 [[package]]
-name = "assistant-arthur"
+name = "assistant-speaker-for-c"
 version = "2.1.1"
 source = { virtual = "." }
 dependencies = [

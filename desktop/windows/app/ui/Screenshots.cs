@@ -1,10 +1,10 @@
 #if DEBUG
 // 開發時用：不用真的操作，就把每個畫面存成圖片檢查外觀。只有開發版有，視窗都開在螢幕外面。
-//   assistant-arthur-desktop.exe --screenshots <資料夾> [風格…]
-// 控制台的資料來自背景服務（ASSISTANT_ARTHUR_DASHBOARD_PORT 可以換成測試用的），人物旁邊的視窗用下面的假資料。
+//   assistant-speaker-for-c-desktop.exe --screenshots <資料夾> [風格…]
+// 控制台的資料來自背景服務（ASSISTANT_SPEAKER_FOR_C_DASHBOARD_PORT 可以換成測試用的），人物旁邊的視窗用下面的假資料。
 using System.Windows.Media.Imaging;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 static class Screenshots
 {
@@ -77,20 +77,20 @@ static class Screenshots
             await Task.Delay(160);
             Save((FrameworkElement)Inside<ScrollViewer>(window).First(s => s.ScrollableHeight > 0).Content, window.Background, $"{theme}-setup-{stage}{name}-all");
         }
-        var place = new PlaceState(true, "tester", "", ["assistant-arthur-backup"], true, new(false, "", "", "https://github.com/login/device"));
+        var place = new PlaceState(true, "tester", "", ["assistant-speaker-for-c-backup"], true, new(false, "", "", "https://github.com/login/device"));
         var waiting = place with { Login = "", Job = place.Job with { Running = true } };
         foreach (var (name, state) in new[]
         {
-            ("-new", place), ("-found", place with { Create = false, Found = ["assistant-arthur", "assistant-arthur-characters"], Place = new("tester", ["assistant-arthur"]) }), ("-out", place with { Login = "" }),
+            ("-new", place), ("-found", place with { Create = false, Place = new("tester", ["assistant-speaker-for-c-backup"]) }), ("-out", place with { Login = "" }),
             ("-asking", waiting), ("-code", waiting with { Job = waiting.Job with { Code = "AB12-CD34" } }), ("-git", place with { Git = false, Login = "" }),
-            ("-problem", place with { Problem = "tester/assistant-arthur-backup 是公開的，備份只能放私人的 repo。請到 GitHub 改成私人，或把它改名。" }),
+            ("-problem", place with { Problem = "tester/assistant-speaker-for-c-backup 是公開的，備份只能放私人的 repo。請到 GitHub 改成私人，或把它改名。" }),
         })
         {
             BackupPlace.Pretend(state);
             await Shoot(Setup.Stage.Place, name);
         }
         Restorable.Item Item(string name, string group, string place, bool newer = false, params string[] runs) => new(name, name, group, newer, [name], $"~/.claude/{place}", runs, group == "設定" ? ["-  \"model\": \"舊的\"", "+  \"model\": \"新的\""] : []);
-        var nothing = new Restorable([], [], "~/.local/state/assistant-arthur", [], false, true);
+        var nothing = new Restorable([], [], "~/.local/state/assistant-speaker-for-c", [], false, true);
         await Shoot(Setup.Stage.Choose, "-nothing", found: nothing);
         await Shoot(Setup.Stage.Choose, "-same", found: nothing with { Empty = false });
         await Shoot(Setup.Stage.Choose, "-full", found: nothing with
@@ -105,9 +105,9 @@ static class Screenshots
         });
         await Shoot(Setup.Stage.Locked, "-missing", locked: "missing");
         await Shoot(Setup.Stage.Locked, "-signed-out", locked: "signed_out");
-        await Shoot(Setup.Stage.Failed, said: "背景服務裝好了，但一直連不上。47321 這個埠被這台電腦上另一個帳號的語音助教用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。 還是不行的話，重新開機再試一次。");
+        await Shoot(Setup.Stage.Failed, said: "背景服務裝好了，但一直連不上。47331 這個埠被這台電腦上另一個帳號的語音助教用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。 還是不行的話，重新開機再試一次。");
         await Shoot(Setup.Stage.Done, said: "拿回 2 個人物、設定和紀錄。 Claude Code 的也拿回來了：全域 CLAUDE.md，3 個 skill。");
-        await Shoot(Setup.Stage.Features, said: "已經在你的 GitHub 建立私人的 tester/assistant-arthur-backup，之後每天中午自動備份。");
+        await Shoot(Setup.Stage.Features, said: "已經在你的 GitHub 建立私人的 tester/assistant-speaker-for-c-backup，之後每天中午自動備份。");
         foreach (var stage in new[] { Setup.Stage.Checking, Setup.Stage.Ask, Setup.Stage.Working, Setup.Stage.Connecting, Setup.Stage.Ready, Setup.Stage.Listing, Setup.Stage.Restoring }) await Shoot(stage);
         Setup.Close();
         Setup.Pretend(Setup.Stage.Ask, "");

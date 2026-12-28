@@ -7,7 +7,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-namespace AssistantArthurDesktop;
+namespace AssistantSpeakerForCDesktop;
 
 /// <summary>Skills：跟著這個開關出現、消失的 skill。</summary>
 record Feature(string Key, string Name, string What, bool On, double? LastRun, string Tab, string Parent, string Locked, string[] Skills, double? OpenUntil = null) // OpenUntil：金鑰檔防護暫時開放到什麼時候，沒有開放是 0
@@ -96,7 +96,7 @@ class ServiceError(string message) : Exception(message);
 class StrangerError(string message) : ServiceError(message);
 
 /// <summary>送任何東西之前，先確認占著這個埠的是自己的背景服務：這台電腦的其他帳號也用得到同一個埠。
-/// 送一串亂數過去，對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_arthur/dashboard.py 的 proof 一樣。</summary>
+/// 送一串亂數過去，對方要拿只有本人讀得到的權杖算出一樣的結果，對了才帶著權杖送。算法跟 assistant_speaker_for_c/dashboard.py 的 proof 一樣。</summary>
 /// <param name="place">權杖的檔案，由背景服務產生。</param>
 sealed class OwnService(HttpMessageHandler line, string place) : DelegatingHandler(line)
 {
@@ -126,8 +126,8 @@ sealed class OwnService(HttpMessageHandler line, string place) : DelegatingHandl
     private async Task<HttpResponseMessage> Deliver(HttpRequestMessage request, bool fresh, CancellationToken stop)
     {
         if (fresh || met is not { } now || Environment.TickCount64 >= now.Until) met = now = await Meet(request.RequestUri!, stop);
-        request.Headers.Remove("X-Arthur-Token");
-        request.Headers.Add("X-Arthur-Token", now.Token);
+        request.Headers.Remove("X-Assistant-Speaker-For-C-Token");
+        request.Headers.Add("X-Assistant-Speaker-For-C-Token", now.Token);
         return await base.SendAsync(request, stop);
     }
 
@@ -135,7 +135,7 @@ sealed class OwnService(HttpMessageHandler line, string place) : DelegatingHandl
     {
         var challenge = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(service, "/hello"));
-        request.Headers.Add("X-Arthur-Challenge", challenge);
+        request.Headers.Add("X-Assistant-Speaker-For-C-Challenge", challenge);
         using var response = await base.SendAsync(request, stop);
         var answer = await response.Content.ReadAsStringAsync(stop);
         if (response.StatusCode != HttpStatusCode.OK)
@@ -166,7 +166,7 @@ static class Service
     /// <summary>測試時可以換成另外開的服務。</summary>
     private static readonly HttpClient Client = new(new OwnService(new SocketsHttpHandler { UseProxy = false }, Path.Combine(Store.Folder, "service_token")))
     {
-        BaseAddress = new($"http://127.0.0.1:{(Environment.GetEnvironmentVariable("ASSISTANT_ARTHUR_DASHBOARD_PORT") is { Length: > 0 } port ? port : "47321")}"),
+        BaseAddress = new($"http://127.0.0.1:{(Environment.GetEnvironmentVariable("ASSISTANT_SPEAKER_FOR_C_DASHBOARD_PORT") is { Length: > 0 } port ? port : "47331")}"),
         Timeout = TimeSpan.FromSeconds(90),
     };
 
@@ -203,7 +203,7 @@ static class Service
     public static Task<byte[]> Post(string path, object body)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json") };
-        request.Headers.Add("X-Arthur", "1");
+        request.Headers.Add("X-Assistant-Speaker-For-C", "1");
         return Load(request);
     }
 
@@ -316,10 +316,10 @@ static class Service
         Ui.Refresh();
     }
 
-    // 跟 assistant_arthur/winsched.py 的 install(restart=True) 同一個做法：停掉工作不一定停得掉它開出來的程式，照參數找出來結束，再啟動
+    // 跟 assistant_speaker_for_c/winsched.py 的 install(restart=True) 同一個做法：停掉工作不一定停得掉它開出來的程式，照參數找出來結束，再啟動
     private const string Again = """
         $ErrorActionPreference = 'Stop'
-        $task = Get-ScheduledTask -TaskPath '\assistant-arthur\' -TaskName 'dashboard'
+        $task = Get-ScheduledTask -TaskPath '\assistant-speaker-for-c\' -TaskName 'dashboard'
         $task | Stop-ScheduledTask
         $end = [string]$task.Actions[0].Arguments
         Get-CimInstance Win32_Process -Filter "Name='pythonw.exe'" | Where-Object { $end -and $_.CommandLine -like ('*' + $end) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }

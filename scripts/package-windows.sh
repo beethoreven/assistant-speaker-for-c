@@ -1,5 +1,5 @@
 #!/bin/bash
-# 做出 Windows 安裝檔（在 Git Bash 裡執行）：dist/assistant-arthur-<版本>-windows-x64.exe
+# 做出 Windows 安裝檔（在 Git Bash 裡執行）：dist/assistant-speaker-for-c-<版本>-windows-x64.exe
 # 裝好之後是一個資料夾：App 本身，加上 backend/ 裡的背景程式、Python、套件和 uv，不用另外安裝，也不用 clone repo。對應 Mac 的 package-mac.sh。
 # 需要 uv、.NET 11 SDK（不在 PATH 就設 DOTNET_ROOT）、Inno Setup 7（不在 PATH 就設 ISCC 指到 ISCC.exe）。
 set -euo pipefail
@@ -27,7 +27,7 @@ cp -R desktop/dist/windows/. "$APP/"
 mkdir -p "$BACKEND/.venv"
 
 # 程式本體。放成跟 repo 一樣的樣子，裡面的路徑就不用另外處理
-cp -R assistant_arthur hooks skills pyproject.toml "$BACKEND/"
+cp -R assistant_speaker_for_c hook-scripts skills pyproject.toml "$BACKEND/"
 printf '{"version": "%s", "build": "%s"}\n' "$VERSION" "$BUILD" > "$BACKEND/build.json"
 
 # Python：官方放在 NuGet 的版本，整個資料夾可以搬走。不用 uv 提供的：它的 python.exe 沒有簽章，會被防毒當成病毒收走。
@@ -57,8 +57,8 @@ find "$BACKEND" -name __pycache__ -type d -prune -exec rm -rf {} +
 LONG='\\?\'$(cygpath -w "$BACKEND") # 有些套件的路徑很長，這種寫法才能超過 260 個字
 "$HERE/python.exe" -m compileall -q -j 0 -s "$LONG" --invalidation-mode unchecked-hash "$LONG"
 "$HERE/python.exe" -P -c "import sys; sys.path.insert(0, sys.argv[1])
-import compression.zstd, ctypes, sqlite3, ssl, winsound, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_arthur.dashboard, assistant_arthur.app_setup
-from assistant_arthur import state
+import compression.zstd, ctypes, sqlite3, ssl, winsound, anthropic, numpy, opencc, scipy.ndimage, scipy.signal, PIL.Image, assistant_speaker_for_c.dashboard, assistant_speaker_for_c.app_setup
+from assistant_speaker_for_c import state
 assert state.packaged() and state.venv_python(windowed=True).exists(), state.venv_python()" "$(cygpath -m "$BACKEND")"
 "$HERE/uv.exe" --version > /dev/null
 "$HERE/gh.exe" --version > /dev/null
@@ -66,6 +66,6 @@ assert state.packaged() and state.venv_python(windowed=True).exists(), state.ven
 
 rm -rf "$STAGE/requirements.txt" "$STAGE/uv"
 "$HERE/python.exe" scripts/installer_art.py desktop/assets/icon.png "$VERSION" "$STAGE/art"
-"$ISCC" --quiet "--define=Version=$VERSION" "--define=Stage=$(cygpath -w "$APP")" "--define=Art=$(cygpath -w "$STAGE/art")" "--output-dir=$(cygpath -w "$PWD/dist")" "--output-filename=assistant-arthur-$VERSION-windows-x64" scripts/installer.iss
+"$ISCC" --quiet "--define=Version=$VERSION" "--define=Stage=$(cygpath -w "$APP")" "--define=Art=$(cygpath -w "$STAGE/art")" "--output-dir=$(cygpath -w "$PWD/dist")" "--output-filename=assistant-speaker-for-c-$VERSION-windows-x64" scripts/installer.iss
 rm -rf "$TMP" "$STAGE/art"
-du -h "dist/assistant-arthur-$VERSION-windows-x64.exe"
+du -h "dist/assistant-speaker-for-c-$VERSION-windows-x64.exe"
