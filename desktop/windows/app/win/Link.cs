@@ -16,6 +16,8 @@ namespace AssistantSpeakerForCDesktop;
 static class Link
 {
     private static readonly TimeSpan Again = TimeSpan.FromSeconds(5);
+    /// <summary>不用等結果的指令，App 一收到就會回答。過了這麼久還沒有，就是卡住了。</summary>
+    private static readonly TimeSpan Patience = TimeSpan.FromSeconds(3);
     private static readonly UTF8Encoding Utf8 = new(false);
 
     private static StreamReader Input() => new(Console.OpenStandardInput(), Utf8);
@@ -150,31 +152,38 @@ static class Link
         catch (Exception error) when (error is IOException or JsonException) { }
     }
 
-    /// <summary>送一個不用等結果的指令給正在執行的 App；沒開就是 false。</summary>
+    /// <summary>送一個不用等結果的指令給正在執行的 App；沒開、卡住不回答就是 false。</summary>
     public static async Task<bool> Tell(Request what, Action<uint>? before = null)
     {
         if (Pipe.Connect() is not { } pipe) return false;
         await using (pipe)
         {
             before?.Invoke(Pipe.ServerProcess(pipe));
-            try
-            {
-                await pipe.WriteAsync(Utf8.GetBytes(Wire.Write(what) + "\n"));
-                using var reader = new StreamReader(pipe, Utf8);
-                return await reader.ReadLineAsync() is not null;
-            }
-            catch (IOException)
-            {
-                return false;
-            }
+            return await Tell(pipe, what, Patience);
+        }
+    }
+
+    /// <summary>App 卡住時照樣連得上，只是不會回答：不能一直等，安裝程式也在等這支程式結束。</summary>
+    internal static async Task<bool> Tell(PipeStream pipe, Request what, TimeSpan patience)
+    {
+        using var enough = new CancellationTokenSource(patience);
+        try
+        {
+            await pipe.WriteAsync(Utf8.GetBytes(Wire.Write(what) + "\n"), enough.Token);
+            using var reader = new StreamReader(pipe, Utf8, leaveOpen: true);
+            return await reader.ReadLineAsync(enough.Token) is not null;
+        }
+        catch (Exception error) when (error is IOException or OperationCanceledException)
+        {
+            return false;
         }
     }
 
     /// <summary>請 App 結束，再結束其他還在執行的同一支程式。</summary>
     public static async Task<int> Exit()
     {
+        var end = Environment.TickCount64 + 8000; // 等它回答的時間也算在裡面
         await Tell(new Request.Quit());
-        var end = Environment.TickCount64 + 8000;
         while (true)
         {
             var others = Process.GetProcessesByName(Path.GetFileNameWithoutExtension(Pipe.Own))

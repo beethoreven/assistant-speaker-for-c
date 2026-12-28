@@ -156,6 +156,28 @@ public class PipeTests
         app.Expect("Stop { }");
     }
 
+    /// <summary>更新和移除時，安裝程式會等「--exit」結束；App 卡住的話，等它回答就會一直等下去。</summary>
+    [TestMethod]
+    public void An_app_that_never_answers_is_not_waited_for()
+    {
+        var name = $"stuck-{Guid.NewGuid()}";
+        using var stuck = new NamedPipeServerStream(name, PipeDirection.InOut, 1, PipeTransmissionMode.Message, PipeOptions.Asynchronous, 65536, 65536);
+        using var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        pipe.Connect(3000);
+        var telling = Link.Tell(pipe, new Request.Quit(), TimeSpan.FromMilliseconds(200));
+        Assert.IsTrue(telling.Wait(5000), "一直在等");
+        Assert.IsFalse(telling.Result);
+        stuck.WaitForConnection();
+        using var heard = new StreamReader(stuck);
+        Assert.AreEqual("""{"cmd":"quit"}""", heard.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)).Result); // 有送到，只是沒回答
+
+        // 正常的 App 收到就會回答
+        var (state, app) = Start();
+        using var line = new Line(state);
+        Assert.IsTrue(Link.Tell(line.Stream, new Request.Quit(), TimeSpan.FromSeconds(3)).Result);
+        app.Expect("Quit { }");
+    }
+
     [TestMethod]
     public void Playing_answers_when_finished_and_stops_when_the_caller_leaves()
     {
