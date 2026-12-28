@@ -80,14 +80,14 @@ def test_package_requires_selection(home):
 def test_categories(home, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     root = home / ".claude" / "skills"
-    for name in ("tells-check", "handoff"):
+    for name in ("code-check", "handoff"):
         (root / name).mkdir()
         (root / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: x\n---\n", encoding="utf-8")
     found = {s["name"]: s["group"] for s in skills.list_skills()}
-    assert found["tells-check"] == skills.UNSORTED and found["handoff"] == "語音助教"
-    (skills.state.state_dir() / skills.CATEGORIES_FILE).write_text('{"自己寫的": {"測試": ["tells-check"]}}', encoding="utf-8")
+    assert found["code-check"] == skills.UNSORTED and found["handoff"] == "語音助教"
+    (skills.state.state_dir() / skills.CATEGORIES_FILE).write_text('{"自己寫的": {"測試": ["code-check"]}}', encoding="utf-8")
     found = {s["name"]: (s["group"], s["sub"]) for s in skills.list_skills()}
-    assert found["tells-check"] == ("自己寫的", "測試") and found["handoff"][0] == skills.UNSORTED  # 有自己的分類就整份用它
+    assert found["code-check"] == ("自己寫的", "測試") and found["handoff"][0] == skills.UNSORTED  # 有自己的分類就整份用它
     assert [group["name"] for group in skills.category_tree()] == ["自己寫的"]
 
 

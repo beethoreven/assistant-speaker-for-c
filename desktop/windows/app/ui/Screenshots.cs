@@ -50,10 +50,10 @@ static class Screenshots
             Save(Dashboard.Shown!.Whole, Dashboard.Shown.Background, $"{theme}-{page}");
             Save(Dashboard.Shown.Scrolled, Dashboard.Shown.Background, $"{theme}-{page}-all");
         }
-        Skill skill = new("google-auth", "", "", "自己寫的", "開發", 1, 1, 1);
+        Skill skill = new("web-login", "", "", "自己寫的", "開發", 1, 1, 1);
         var sheets = new (string Name, Action Open)[]
         {
-            ("categories", () => CategoryEditor.Open([new("自己寫的", [new("開發", ["google-auth", "git-init"]), new("測試", ["tells-check"])]), new("其他", [new("外面抓的", [])])], () => { })),
+            ("categories", () => CategoryEditor.Open([new("自己寫的", [new("開發", ["web-login", "new-project"]), new("測試", ["code-check"])]), new("其他", [new("外面抓的", [])])], () => { })),
             ("new-category", () => NewCategory.Open(skill, ["自己寫的", "其他"], (_, _) => { })),
             ("voices", VoiceManager.Open), ("character", () => { if (Modeling.State?.Characters.FirstOrDefault() is { } one) CharacterEditor.Open(one); }),
             ("brought", () => Modeling.Pretend("已經匯入「小青 2」。「小青」已經有了，這個改叫「小青 2」。他原本配的聲音是「曉臻」，你的選單上沒有，先用你目前的。到「互動」頁的「管理聲音」加進來，就會換成它。",
