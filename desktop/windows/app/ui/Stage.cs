@@ -18,7 +18,7 @@ class Floating : Window
     protected Floating(nint owner, bool still, bool through = false)
     {
         (WindowStyle, AllowsTransparency, Background, ShowInTaskbar, ShowActivated, ResizeMode) = (WindowStyle.None, true, Brushes.Transparent, false, false, ResizeMode.NoResize);
-        (FontFamily, FontSize, Title) = (new(Kit.Letters), 14, "助教阿蛇");
+        (FontFamily, FontSize, Title) = (new(Kit.Letters), 14, "語音助教");
         SetResourceReference(ForegroundProperty, "Text");
         var helper = new WindowInteropHelper(this) { Owner = owner }; // 跟著人物一起在最上面、一起收起來
         Handle = helper.EnsureHandle();

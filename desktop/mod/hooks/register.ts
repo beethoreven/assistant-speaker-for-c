@@ -13,7 +13,7 @@ let round = 0
 /** App 的程式在哪裡。Windows 可以裝在任何資料夾：這個外掛是從 App 裡連結出來的，順著連結找到的位置，旁邊就是程式。 */
 async function program($: EngineInterface) {
   const { platform } = await $.session.info()
-  if (platform !== 'windows') return '/Applications/助教阿蛇.app/Contents/MacOS/assistant-arthur-desktop'
+  if (platform !== 'windows') return '/Applications/語音助教.app/Contents/MacOS/assistant-arthur-desktop'
   const { realPath } = await $.fs.stat($.plugin.root, { resolve: true })
   return (realPath ?? $.plugin.root).replace(/[^\\/]+[\\/]?$/, 'assistant-arthur-desktop.exe')
 }

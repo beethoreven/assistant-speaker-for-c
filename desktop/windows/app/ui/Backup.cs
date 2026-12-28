@@ -91,7 +91,7 @@ static class BackupPlace
 }
 
 /// <summary>從備份拿回來時會多出、會改到的東西。</summary>
-/// <param name="Place">人物和助教阿蛇的設定放在哪裡。</param>
+/// <param name="Place">人物和語音助教的設定放在哪裡。</param>
 /// <param name="SettingsProblem">這台的 settings.json 改不了的原因；沒問題是空的。</param>
 /// <param name="Computers">同一種系統、備份過的每一台。</param>
 /// <param name="From">現在列的是哪一台。</param>
@@ -144,7 +144,7 @@ static class PlaceView
         if (state.Problem.Length > 0) return [Kit.Warn(state.Problem), Kit.Row(10, Again(), Other())];
         if (state.Login.Length == 0)
             return [new Button { Content = "用 GitHub 登入", Style = (Style)Kit.Styles["MainPill"] }.Busy(BackupPlace.LogIn).Left(),
-                Kit.Callout("這個登入可以讀寫你帳號裡所有的 repo，助教阿蛇只用來放備份。").Muted(), Kit.Words("還沒有帳號的話，先免費註冊一個", () => Ui.Browse("https://github.com/signup"))];
+                Kit.Callout("這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。").Muted(), Kit.Words("還沒有帳號的話，先免費註冊一個", () => Ui.Browse("https://github.com/signup"))];
         var names = string.Join("、", state.Found.Select(name => $"{state.Login}/{name}"));
         return [Kit.Label(state.Create ? $"會建立私人的 {names}" : $"找到你原本的備份：{names}", state.Create ? Sign.Add : Sign.Done, state.Create ? "Text" : "Good"), Other()];
     }
@@ -195,7 +195,7 @@ static class RestoreList
             asks || adds ? null : Kit.Text("這份備份跟這台一樣，沒有要換掉或補上的。"),
             asks ? Kit.Head("這台已經有、跟備份不一樣的") : null,
             asks ? Kit.Callout("打開的會換成備份的，原本的另外留一份。沒打開的不動。").Muted() : null,
-            found.Settings ? Kit.Column(4, Kit.Toggle("助教阿蛇的開關、聲音、外觀", settings, on => Now(() => set(on))), Kit.Caption(found.Place).Muted()) : null,
+            found.Settings ? Kit.Column(4, Kit.Toggle("語音助教的開關、聲音、外觀", settings, on => Now(() => set(on))), Kit.Caption(found.Place).Muted()) : null,
             .. found.Changed.Select(Tick),
             adds ? Kit.Head("會補上這台沒有的").Space(0, 6, 0, 0) : null,
             found.Characters.Length > 0 ? Kit.Column(4, Kit.Callout($"人物（{found.Characters.Length}）：{string.Join("、", found.Characters)}"), Kit.Caption(found.Place).Muted()) : null,

@@ -1,4 +1,4 @@
-// 從安裝檔裝的 App 第一次打開：把助教阿蛇掛到這台電腦上，選備份放在哪個 GitHub，再把備份拿回來。移除也在這裡。對應 ui/Setup.swift。
+// 從安裝檔裝的 App 第一次打開：把語音助教掛到這台電腦上，選備份放在哪個 GitHub，再把備份拿回來。移除也在這裡。對應 ui/Setup.swift。
 // 真正做事的是跟 App 放在一起的程式（backend 資料夾）；開發時建置的 App 沒有附，這裡就什麼都不做。
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -374,7 +374,7 @@ static class Setup
         App.Quit();
 
         // App 馬上就要結束，要用會停住等使用者按的視窗
-        static void Tell(string said) => MessageBox.Show(said, "移除助教阿蛇", MessageBoxButton.OK, MessageBoxImage.Warning);
+        static void Tell(string said) => MessageBox.Show(said, "移除語音助教", MessageBoxButton.OK, MessageBoxImage.Warning);
     }
 
     /// <summary>已經從 Claude Code 拿掉之後，刪掉剩下的一樣東西。沒刪掉不算移除失敗，請使用者自己刪，後面的照樣做。</summary>
@@ -390,7 +390,7 @@ sealed class SetupWindow : Window
 {
     public SetupWindow()
     {
-        Title = "設定助教阿蛇";
+        Title = "設定語音助教";
         (Width, Height, ResizeMode, Topmost) = (560, 520, ResizeMode.NoResize, true);
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Dashboard.Dress(this, 40);
@@ -398,7 +398,7 @@ sealed class SetupWindow : Window
         Screenshots.Hidden(this);
 #endif
         var body = new DockPanel();
-        var head = Kit.Row(12, new Orb { Width = 38, Height = 38 }, Kit.Text("設定助教阿蛇", 22, true)).Space(0, 0, 0, 20);
+        var head = Kit.Row(12, new Orb { Width = 38, Height = 38 }, Kit.Text("設定語音助教", 22, true)).Space(0, 0, 0, 20);
         var foot = new Live(() => new { Setup.Step, ready = Setup.Step == Setup.Stage.Place && BackupPlace.Ready, BackupPlace.State?.Create, Setup.Found?.Nothing }, () => Kit.Row(10, [Kit.Spacer(), .. Choices()]).Space(0, 16, 14, 0));
         DockPanel.SetDock(head, Dock.Top);
         DockPanel.SetDock(foot, Dock.Bottom);
@@ -434,7 +434,7 @@ sealed class SetupWindow : Window
                 break;
             case Setup.Stage.Ask:
                 yield return Kit.Text("按下「開始設定」之後，會在這台電腦上做這幾件事：");
-                yield return Kit.Column(11, Point(Sign.Puzzle, "把助教阿蛇的 skill 連結到 Claude Code"), Point(Sign.Link, "在 Claude Code 的全域設定加上三個 hook，原本的設定檔會先備份"),
+                yield return Kit.Column(11, Point(Sign.Puzzle, "把語音助教的 skill 連結到 Claude Code"), Point(Sign.Link, "在 Claude Code 的全域設定加上三個 hook，原本的設定檔會先備份"),
                     Point(Sign.Cogs, "裝好背景服務，登入時自動啟動"), Point(Sign.Drive, "裝好每天中午的備份排程，要打開開關才會真的備份"));
                 if (Setup.Other.Length > 0) yield return Kit.Callout($"這台現在用的是 {Setup.Other}，設定後會改用這個 App 裡的。").Muted();
                 break;
@@ -443,7 +443,7 @@ sealed class SetupWindow : Window
                 break;
             case Setup.Stage.Ready:
                 yield return Kit.Label("設定好了，重新打開 Claude 之後生效。", Sign.Done, "Good");
-                yield return Kit.Text("以前備份過的話，可以一次拿回來：人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，再決定要不要做。");
+                yield return Kit.Text("以前備份過的話，可以一次拿回來：人物、語音助教的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，再決定要不要做。");
                 yield return Kit.Callout("微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填。看起來有金鑰的檔案也沒有備份。").Muted();
                 break;
             case Setup.Stage.Restoring:
@@ -463,7 +463,7 @@ sealed class SetupWindow : Window
     private static IEnumerable<UIElement?> Locked(bool missing)
     {
         yield return Kit.Row(10, Kit.Glyph(Sign.Lock, 16, "Shade"), Kit.Head(missing ? "這台還沒有 Claude Code" : "Claude Code 還沒有登入").Fill());
-        yield return Kit.Text("助教阿蛇要跟 Claude Code 一起用，只有 Claude 的聊天不行。弄好之前，這裡的功能都不能用。").Muted();
+        yield return Kit.Text("語音助教要跟 Claude Code 一起用，只有 Claude 的聊天不行。弄好之前，這裡的功能都不能用。").Muted();
         if (missing)
         {
             yield return Kit.Text("下面兩種挑一種就好：");

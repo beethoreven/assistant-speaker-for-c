@@ -250,7 +250,7 @@ def test_what_was_recorded_while_git_was_stuck_is_not_trusted(at):
     assert category_sync.status()["apart"] == [{"skill": "beta", "here": "檢查", "there": "寫程式"}]
 
 
-@pytest.mark.parametrize("skill, where, shown", [("speak", ("助教阿蛇", "控制與說話"), "控制與說話"), ("beta", None, "未分類")])
+@pytest.mark.parametrize("skill, where, shown", [("speak", ("語音助教", "控制與說話"), "控制與說話"), ("beta", None, "未分類")])
 def test_a_doubtful_record_never_undoes_a_change(at, skill, where, shown):
     skills.place(skill, ("我的", "常用"))
     category_sync.sync()
@@ -266,7 +266,7 @@ def test_a_doubtful_record_never_undoes_a_change(at, skill, where, shown):
 
 @pytest.mark.parametrize("change", ["換一個 skill", "整理分類"])
 def test_a_new_computer_only_sends_what_the_user_changed(at, tmp_path, change):
-    moved = {"我的": {"工具": [name for names in skills.DEFAULT_CATEGORIES["助教阿蛇"].values() for name in names]}, **START}
+    moved = {"我的": {"工具": [name for names in skills.DEFAULT_CATEGORIES["語音助教"].values() for name in names]}, **START}
     skills.write_categories(moved)
     category_sync.sync()
     at("windows")  # 還沒同步過，畫面上是預設的分類

@@ -266,7 +266,7 @@ struct Latest {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
             throw StrangerError(errorDescription: "背景服務是舊版，請重新啟動它。重新啟動之後還是這樣，就是 \(port) 這個埠被另一個帳號或別的程式用了。")
         }
-        let stranger = StrangerError(errorDescription: "\(port) 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。")
+        let stranger = StrangerError(errorDescription: "\(port) 這個埠被這台電腦上另一個帳號的語音助教用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。")
         // 沒有權杖：自己的服務第一次回答之前就會產生，所以在回答的一定是別人
         guard let saved = try? String(contentsOf: Setup.stateFolder.appending(path: "service_token"), encoding: .utf8) else { throw stranger }
         let token = saved.trimmingCharacters(in: .whitespacesAndNewlines)

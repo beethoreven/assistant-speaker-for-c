@@ -57,8 +57,8 @@ static class Screenshots
             ("new-category", () => NewCategory.Open(skill, ["自己寫的", "其他"], (_, _) => { })),
             ("voices", VoiceManager.Open), ("character", () => { if (Modeling.State?.Characters.FirstOrDefault() is { } one) CharacterEditor.Open(one); }),
             ("brought", () => Modeling.Pretend("已經匯入「小青 2」。「小青」已經有了，這個改叫「小青 2」。他原本配的聲音是「曉臻」，你的選單上沒有，先用你目前的。到「互動」頁的「管理聲音」加進來，就會換成它。",
-                "一個名字很長很長很長很長很長很長很長的檔案.asfcm：這個檔案壞掉了，或不是助教阿蛇匯出的模型，沒有匯入。")),
-            ("ask", () => Dashboard.Ask("移除助教阿蛇？", "人物、設定和紀錄都備份好了，重新安裝之後可以拿回來。", ("移除，資料留著", true, () => Task.CompletedTask), ("拿回設定", false, () => Task.CompletedTask))),
+                "一個名字很長很長很長很長很長很長很長的檔案.asfcm：這個檔案壞掉了，或不是語音助教匯出的模型，沒有匯入。")),
+            ("ask", () => Dashboard.Ask("移除語音助教？", "人物、設定和紀錄都備份好了，重新安裝之後可以拿回來。", ("移除，資料留著", true, () => Task.CompletedTask), ("拿回設定", false, () => Task.CompletedTask))),
         };
         foreach (var (name, open) in sheets)
         {
@@ -105,7 +105,7 @@ static class Screenshots
         });
         await Shoot(Setup.Stage.Locked, "-missing", locked: "missing");
         await Shoot(Setup.Stage.Locked, "-signed-out", locked: "signed_out");
-        await Shoot(Setup.Stage.Failed, said: "背景服務裝好了，但一直連不上。47321 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。 還是不行的話，重新開機再試一次。");
+        await Shoot(Setup.Stage.Failed, said: "背景服務裝好了，但一直連不上。47321 這個埠被這台電腦上另一個帳號的語音助教用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。 還是不行的話，重新開機再試一次。");
         await Shoot(Setup.Stage.Done, said: "拿回 2 個人物、設定和紀錄。 Claude Code 的也拿回來了：全域 CLAUDE.md，3 個 skill。");
         await Shoot(Setup.Stage.Features, said: "已經在你的 GitHub 建立私人的 tester/assistant-arthur-backup，之後每天中午自動備份。");
         foreach (var stage in new[] { Setup.Stage.Checking, Setup.Stage.Ask, Setup.Stage.Working, Setup.Stage.Connecting, Setup.Stage.Ready, Setup.Stage.Listing, Setup.Stage.Restoring }) await Shoot(stage);

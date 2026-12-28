@@ -84,7 +84,7 @@ def test_categories(home, tmp_path, monkeypatch):
         (root / name).mkdir()
         (root / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: x\n---\n", encoding="utf-8")
     found = {s["name"]: s["group"] for s in skills.list_skills()}
-    assert found["tells-check"] == skills.UNSORTED and found["handoff"] == "助教阿蛇"
+    assert found["tells-check"] == skills.UNSORTED and found["handoff"] == "語音助教"
     (skills.state.state_dir() / skills.CATEGORIES_FILE).write_text('{"自己寫的": {"測試": ["tells-check"]}}', encoding="utf-8")
     found = {s["name"]: (s["group"], s["sub"]) for s in skills.list_skills()}
     assert found["tells-check"] == ("自己寫的", "測試") and found["handoff"][0] == skills.UNSORTED  # 有自己的分類就整份用它
@@ -94,11 +94,11 @@ def test_categories(home, tmp_path, monkeypatch):
 def test_categories_can_be_edited(home, tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     skills.set_category("mine", " 我的  工具 ", "常用")
-    assert skills.category_of("mine") == ("我的 工具", "常用") and skills.category_of("speak")[0] == "助教阿蛇"  # 原本的還在
+    assert skills.category_of("mine") == ("我的 工具", "常用") and skills.category_of("speak")[0] == "語音助教"  # 原本的還在
     skills.set_category("mine", "", "")
     assert skills.category_of("mine") == (skills.UNSORTED, "")
     skills.set_category("mine", "我的 工具", "常用")
-    tree = [group for group in skills.editable_categories() if group["name"] != "助教阿蛇"]
+    tree = [group for group in skills.editable_categories() if group["name"] != "語音助教"]
     tree[0]["name"] = "改過名"
     skills.save_categories(tree)
     assert skills.category_of("mine") == ("改過名", "常用") and skills.category_of("speak") == (skills.UNSORTED, "")

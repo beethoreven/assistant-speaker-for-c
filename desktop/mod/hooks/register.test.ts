@@ -20,7 +20,7 @@ function pretend(on: Parameters<TestBody>[1], platform: string, pieces: { stream
   })
   on('session.root', () => ({ value: '/code/a' }))
   on('session.info', () => ({ value: { transcriptPath: '/t.jsonl', platform } }) as never)
-  on('fs.stat', () => ({ value: { kind: 'directory', size: 0, mtimeMs: 0, isLink: true, realPath: 'D:\\Apps\\助教 阿蛇\\mod' } }) as never)
+  on('fs.stat', () => ({ value: { kind: 'directory', size: 0, mtimeMs: 0, isLink: true, realPath: 'D:\\Apps\\語音 助教\\mod' } }) as never)
   on('clock.after', () => {
     seen.retries++
     again()
@@ -62,7 +62,7 @@ test('what the person types in the app enters the conversation as their own word
   await $.session.start({ cwd: '/code/a', surface: 'desktop', isInteractive: true })
   await finished
 
-  expect(seen.opened[0]).toEqual(['/Applications/助教阿蛇.app/Contents/MacOS/assistant-arthur-desktop', '--bridge', 's1', '--cwd', '/code/a', '--transcript', '/t.jsonl'])
+  expect(seen.opened[0]).toEqual(['/Applications/語音助教.app/Contents/MacOS/assistant-arthur-desktop', '--bridge', 's1', '--cwd', '/code/a', '--transcript', '/t.jsonl'])
   expect(seen.submitted.length).toBe(1)
   expect((seen.submitted[0] as { text: string }).text).toBe('今天做了什麼？')
   expect((seen.submitted[0] as { origin: { asUser?: boolean } }).origin.asUser).toBe(true)
@@ -75,7 +75,7 @@ test('on Windows the program is found next to the folder this plugin is linked f
   await $.session.start({ cwd: '/code/a', surface: 'desktop', isInteractive: true })
   await retried
 
-  expect(seen.opened[0]?.[0]).toBe('D:\\Apps\\助教 阿蛇\\assistant-arthur-desktop.exe')
+  expect(seen.opened[0]?.[0]).toBe('D:\\Apps\\語音 助教\\assistant-arthur-desktop.exe')
 })
 
 test('switching to another conversation in the same window moves the line to it', async ($, on) => {

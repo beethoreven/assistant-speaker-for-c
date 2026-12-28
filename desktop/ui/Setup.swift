@@ -1,4 +1,4 @@
-// 從安裝檔裝的 App 第一次打開：把助教阿蛇掛到這台 Mac 上，選備份放在哪個 GitHub，再把備份拿回來。移除也在這裡。
+// 從安裝檔裝的 App 第一次打開：把語音助教掛到這台 Mac 上，選備份放在哪個 GitHub，再把備份拿回來。移除也在這裡。
 // 真正做事的是 App 裡附的程式（Contents/Resources/backend）；開發時打包的 App 沒有附，這裡就什麼都不做。
 import AppKit
 import SwiftUI
@@ -38,7 +38,7 @@ import SwiftUI
     private static let program = Bundle.main.resourceURL?.appending(path: "backend")
     private static let build = program.flatMap { try? Data(contentsOf: $0.appending(path: "build.json")) }.flatMap { try? JSONDecoder().decode(Build.self, from: $0) }?.build
     /// 固定的安裝位置；測試時可以換。
-    private static let place = ProcessInfo.processInfo.environment["ASSISTANT_ARTHUR_APP"] ?? "/Applications/助教阿蛇.app"
+    private static let place = ProcessInfo.processInfo.environment["ASSISTANT_ARTHUR_APP"] ?? "/Applications/語音助教.app"
     /// 0.1.0 用的名稱。兩個都在的話會同時打開兩個版本，換成新的之後就丟掉舊的。
     private static let formerPlace = "/Applications/assistant-arthur-desktop.app"
     private static let later = "setup-later"
@@ -123,7 +123,7 @@ import SwiftUI
         if !busy { step = first ?? (Bundle.main.bundlePath == Self.place ? .ask : .misplaced) }
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 430), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
-            window.title = "設定助教阿蛇"
+            window.title = "設定語音助教"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isReleasedWhenClosed = false
@@ -156,7 +156,7 @@ import SwiftUI
 
     /// 金鑰檔防護的開關。用這台正在用的那一份程式，跟 Claude Code 設定檔裡登記的是同一份。
     func credential(_ arguments: [String]) async throws -> String {
-        guard let program = installed.map({ URL(fileURLWithPath: $0.program) }) ?? Self.program else { throw ServiceError(errorDescription: "找不到助教阿蛇的程式，重新裝一次再試。") }
+        guard let program = installed.map({ URL(fileURLWithPath: $0.program) }) ?? Self.program else { throw ServiceError(errorDescription: "找不到語音助教的程式，重新裝一次再試。") }
         return try await Self.python(program, ["-m", "assistant_arthur.credentialctl"] + arguments)
     }
 
@@ -292,7 +292,7 @@ private struct SetupView: View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 12) {
                 Orb().frame(width: 36, height: 36)
-                Text("設定助教阿蛇").font(.system(size: 22, weight: .bold))
+                Text("設定語音助教").font(.system(size: 22, weight: .bold))
             }
             content
             Spacer(minLength: 0)
@@ -314,7 +314,7 @@ private struct SetupView: View {
         case .ask:
             Text("按下「開始設定」之後，會在這台 Mac 上做這幾件事：")
             VStack(alignment: .leading, spacing: 10) {
-                row("puzzlepiece.extension.fill", "把助教阿蛇的 skill 連結到 Claude Code")
+                row("puzzlepiece.extension.fill", "把語音助教的 skill 連結到 Claude Code")
                 row("link", "在 Claude Code 的全域設定加上三個 hook，原本的設定檔會先備份")
                 row("gearshape.2.fill", "裝好背景服務，登入時自動啟動")
                 row("externaldrive.fill", "裝好每天中午的備份排程，要打開開關才會真的備份")
@@ -329,7 +329,7 @@ private struct SetupView: View {
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("正在準備你的備份位置…") }
         case .ready:
             Label("設定好了，重新打開 Claude 之後生效。", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            Text("以前備份過的話，可以一次拿回來：人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，再決定要不要做。").fixedSize(horizontal: false, vertical: true)
+            Text("以前備份過的話，可以一次拿回來：人物、語音助教的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，再決定要不要做。").fixedSize(horizontal: false, vertical: true)
             Text("微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填。看起來有金鑰的檔案也沒有備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
         case .listing:
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("正在看備份裡有什麼…") }
@@ -388,7 +388,7 @@ private struct LockedView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Label(reason == .missing ? "這台還沒有 Claude Code" : "Claude Code 還沒有登入", systemImage: "lock.fill").font(.headline)
-            Text("助教阿蛇要跟 Claude Code 一起用，只有 Claude 的聊天不行。弄好之前，這裡的功能都不能用。").foregroundStyle(Look.shared.theme.muted)
+            Text("語音助教要跟 Claude Code 一起用，只有 Claude 的聊天不行。弄好之前，這裡的功能都不能用。").foregroundStyle(Look.shared.theme.muted)
             if reason == .missing {
                 Text("下面兩種挑一種就好：")
                 Text("1. 桌面版：安裝 Claude，登入之後打開「Code」頁，隨便說一句話。")
@@ -441,10 +441,10 @@ struct RestoreCard: View {
             }
         }
         .task(id: service.offline == nil) { await place.refresh() }
-        Card("從備份拿回來", note: "人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，原本的會另外留一份。") {
+        Card("從備份拿回來", note: "人物、語音助教的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，原本的會另外留一份。") {
             HStack {
                 Button("看看有什麼可以拿回來…") { setup.open(at: .listing); Task { await setup.list() } }.disabled(setup.busy)
-                if setup.waiting { Button("設定助教阿蛇…") { setup.open() } }
+                if setup.waiting { Button("設定語音助教…") { setup.open() } }
             }
             if FileManager.default.fileExists(atPath: Setup.replaced.path) {
                 LabeledContent("換掉之前的舊檔案，確定不需要可以自己刪。") { Button("打開資料夾") { NSWorkspace.shared.open(Setup.replaced) } }
@@ -470,14 +470,14 @@ struct RemoveCard: View {
 
     var body: some View {
         Card("從這台電腦移除", note: "拿掉 Claude Code 裡的 skill 和 hook、背景服務和排程，再把 App 移到垃圾桶。金鑰會留著。") {
-            Button("移除助教阿蛇…", role: .destructive) { asking = true }.disabled(modeling.state == nil)
+            Button("移除語音助教…", role: .destructive) { asking = true }.disabled(modeling.state == nil)
             if !lost.isEmpty { Text(lost).font(.callout).foregroundStyle(.orange) }
             Text("用 GitHub 登入過的話，登入會留在這台電腦上。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。")
                 .font(.callout).foregroundStyle(Look.shared.theme.muted).fixedSize(horizontal: false, vertical: true)
             Link("打開 GitHub 的設定", destination: URL(string: "https://github.com/settings/applications")!).font(.callout)
         }
         .task(id: service.offline == nil) { await modeling.refresh() } // 服務恢復連線時要再查一次，不然按鈕會一直不能按
-        .confirmationDialog("移除助教阿蛇？", isPresented: $asking) {
+        .confirmationDialog("移除語音助教？", isPresented: $asking) {
             Button("移除，資料留著", role: .destructive) { Task { await Setup.shared.remove(dataToo: false) } }
             Button("移除，資料也移到垃圾桶", role: .destructive) { Task { await Setup.shared.remove(dataToo: true) } }
         } message: {

@@ -87,7 +87,7 @@ def main(venv: Path, uv: Path, project: Path, out: Path) -> int:
     if unknown := [name for name, declared, texts in items if not declared and not texts]:
         print(f"找不到授權條款：{'、'.join(unknown)}", file=sys.stderr)
         return 1
-    parts = ["助教阿蛇用到的開放原始碼軟體\n\n助教阿蛇本身是 MIT 授權。安裝檔裡還有下面這些軟體，各自照它們的授權條款使用。\n"]
+    parts = ["語音助教用到的開放原始碼軟體\n\n語音助教本身是 MIT 授權。安裝檔裡還有下面這些軟體，各自照它們的授權條款使用。\n"]
     parts += [f"{'=' * 78}\n{name}\n授權：{declared or '見下'}\n{'=' * 78}\n\n" + "\n\n".join(texts) + "\n" for name, declared, texts in items]
     out.write_text("\n".join(parts), encoding="utf-8", newline="\n")
     print(f"授權聲明：{len(items)} 項")

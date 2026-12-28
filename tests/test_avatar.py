@@ -236,10 +236,10 @@ def test_asking_whether_the_app_is_open_takes_no_time(home):
 @only_windows
 def test_the_app_sits_next_to_the_program_that_came_with_it(monkeypatch, tmp_path):
     monkeypatch.delenv("ASSISTANT_ARTHUR_APP", raising=False)
-    monkeypatch.setattr(state, "REPO", tmp_path / "助教 阿蛇" / "backend")
+    monkeypatch.setattr(state, "REPO", tmp_path / "語音 助教" / "backend")
     monkeypatch.setattr(state, "packaged", lambda: {"version": "1"})
-    assert avatar.app_path() == tmp_path / "助教 阿蛇" / "assistant-arthur-desktop.exe"
-    assert avatar._plugin() == tmp_path / "助教 阿蛇" / "mod"
+    assert avatar.app_path() == tmp_path / "語音 助教" / "assistant-arthur-desktop.exe"
+    assert avatar._plugin() == tmp_path / "語音 助教" / "mod"
     monkeypatch.setattr(install, "_git_bash", lambda: True)
     command = avatar._ask_command()  # 由 Git Bash 執行：不能有反斜線，路徑有空白也要能用
     assert "\\" not in command and command.startswith('"') and command.endswith('assistant-arthur-desktop.exe" --ask || true')

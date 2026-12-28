@@ -15,7 +15,7 @@ APP=desktop
 (cd "$APP" && ./scripts/bundle-mac.sh) | tail -1
 APP_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' "$APP/Cargo.toml" | head -1)
 mkdir "$WORK/dmg"
-BUNDLE="$WORK/dmg/助教阿蛇.app" # 裝好之後看到的名稱；App 裡和背景程式都照這個路徑找
+BUNDLE="$WORK/dmg/語音助教.app" # 裝好之後看到的名稱；App 裡和背景程式都照這個路徑找
 cp -R "$APP/dist/assistant-arthur-desktop-$APP_VERSION.app" "$BUNDLE"
 
 # 程式本體。放成跟 repo 一樣的樣子，裡面的路徑就不用另外處理
@@ -79,5 +79,5 @@ codesign --verify --strict "$BUNDLE"
 ln -s /Applications "$WORK/dmg/Applications"
 mkdir -p dist
 DMG="$ROOT/dist/assistant-arthur-$VERSION-mac-$ARCH.dmg"
-hdiutil create -quiet -ov -volname "助教阿蛇" -srcfolder "$WORK/dmg" -fs HFS+ -format ULFO "$DMG"
+hdiutil create -quiet -ov -volname "語音助教" -srcfolder "$WORK/dmg" -fs HFS+ -format ULFO "$DMG"
 du -h "$DMG"

@@ -113,7 +113,7 @@ sealed class Performer
         catch (Exception error)
         {
             rig?.Dispose();
-            Failed(error is DllNotFoundException ? "人物引擎的檔案不見了，請重新安裝助教阿蛇。" : $"無法載入「{avatar.Name}」：{error.Message}");
+            Failed(error is DllNotFoundException ? "人物引擎的檔案不見了，請重新安裝語音助教。" : $"無法載入「{avatar.Name}」：{error.Message}");
         }
     });
 
@@ -139,7 +139,7 @@ sealed class Performer
         {
             if (ended)
             {
-                done.SetResult("助教阿蛇正在結束");
+                done.SetResult("語音助教正在結束");
                 return;
             }
             Finish(); // 被打斷不是失敗，對方不需要重播

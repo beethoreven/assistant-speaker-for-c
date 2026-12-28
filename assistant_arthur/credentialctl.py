@@ -16,7 +16,7 @@ from assistant_arthur import credential_guard, features
 
 def status() -> str:
     if not features.switched_on(features.GUARD):
-        return "金鑰檔防護沒有打開。要打開的話，用 /arthur on 金鑰檔防護，或在助教阿蛇的總覽頁打開。"
+        return "金鑰檔防護沒有打開。要打開的話，用 /arthur on 金鑰檔防護，或在語音助教的總覽頁打開。"
     if until := credential_guard.open_until():
         return f"暫時開放到 {time.strftime('%m/%d %H:%M', time.localtime(until))}，這段時間 Claude 要打開金鑰檔會先問你。"
     return "防護開著：Claude 可以找金鑰檔，不能打開。"
@@ -42,7 +42,7 @@ def main(argv: list[str]) -> int:
             print(error)
             return 1
         if command == "off":
-            print("金鑰檔防護關掉了，Claude 打開金鑰檔不會再被擋。要再打開，用 /arthur on 金鑰檔防護，或在助教阿蛇的總覽頁打開。")
+            print("金鑰檔防護關掉了，Claude 打開金鑰檔不會再被擋。要再打開，用 /arthur on 金鑰檔防護，或在語音助教的總覽頁打開。")
             return 0
         print(status() + credential_guard.TURNED_ON)
         return 0

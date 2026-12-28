@@ -1,4 +1,4 @@
-"""安裝檔裝好的 App 第一次打開時，把助教阿蛇掛到這台電腦上；移除時全部拿掉。由 App 呼叫，結果是給畫面看的文字。
+"""安裝檔裝好的 App 第一次打開時，把語音助教掛到這台電腦上；移除時全部拿掉。由 App 呼叫，結果是給畫面看的文字。
 
 用法：python -m assistant_arthur.app_setup [install|uninstall|stop|claude|fresh]
   install    連結 skill、掛 hook、裝好儀表板服務與備份排程。可以重複執行，更新 App 之後也是跑這個

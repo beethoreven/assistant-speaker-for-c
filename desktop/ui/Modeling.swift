@@ -648,7 +648,7 @@ private struct BackupCard: View {
     let backup: ModelingState.Backup
 
     var body: some View {
-        Card("人物備份", note: "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。"
+        Card("人物備份", note: "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和語音助教的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。"
             + (Service.shared.on("global_backup") ? "設定每天中午也會自動備份。" : "設定要每天中午自動備份的話，到「總覽」打開「全域備份」。")) {
             if !backup.pending.isEmpty {
                 Label("還沒備份：\(backup.pending.joined(separator: "、"))", systemImage: "exclamationmark.circle.fill").foregroundStyle(.orange)

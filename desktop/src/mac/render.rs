@@ -271,7 +271,7 @@ pub fn run(surface: Surface, metal: Retained<ProtocolObject<dyn MTLDevice>>, mes
                     }
                     Message::Play { path, face, text, done } => {
                         if ended {
-                            let _ = done.send(Err("助教阿蛇正在結束".into()));
+                            let _ = done.send(Err("語音助教正在結束".into()));
                             continue;
                         }
                         finish(&mut speaking, Ok(())); // 被打斷不是失敗，對方不需要重播

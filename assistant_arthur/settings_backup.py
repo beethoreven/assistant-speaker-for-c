@@ -1,4 +1,4 @@
-"""助教阿蛇自己的設定與紀錄：哪些要備份、怎麼放回來。推到 GitHub 和拿回來由 modeling/vault.py 做。
+"""語音助教自己的設定與紀錄：哪些要備份、怎麼放回來。推到 GitHub 和拿回來由 modeling/vault.py 做。
 
 狀態資料夾裡的東西分成四種：
 - 設定（SETTINGS）：開關、聲音、語速、人物視窗、風格等。備份在主分支的 settings/<平台>/，留著每次的變更。
@@ -29,7 +29,7 @@ DATED = ("handoffs/*/*.md", "speak/*")  # 看檔案時間的紀錄：交接、�
 TOO_BIG = 90_000_000  # GitHub 單一檔案上限是 100 MB
 UNFINISHED = "從備份拿回來的，備份時正做到一半。按「再試一次」接著做；如果是切圖，會用掉一次額度"
 
-README = """# 助教阿蛇的設定備份
+README = """# 語音助教的設定備份
 
 由 assistant-arthur 的 `assistant_arthur/settings_backup.py` 產生，不要手改。每台電腦一個資料夾（mac、windows，同一種系統的第二台是 mac-2、windows-2），只放回同一種系統。哪個是哪一台的，記在 `machines/`。
 

@@ -142,7 +142,7 @@ sealed class OwnService(HttpMessageHandler line, string place) : DelegatingHandl
             throw new StrangerError($"背景服務是舊版，請重新啟動它。重新啟動之後還是這樣，就是 {service.Port} 這個埠被另一個帳號或別的程式用了。");
         // 沒有權杖：自己的服務第一次回答之前就會產生，所以在回答的一定是別人
         if (Token() is { Length: > 0 } token && answer.Contains($"\"{Proof(token, challenge)}\"")) return new(token, Environment.TickCount64 + Keep);
-        throw new StrangerError($"{service.Port} 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。");
+        throw new StrangerError($"{service.Port} 這個埠被這台電腦上另一個帳號的語音助教用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。");
     }
 
     private string? Token()

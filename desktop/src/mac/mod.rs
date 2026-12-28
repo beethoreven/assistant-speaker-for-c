@@ -942,7 +942,7 @@ pub fn run() {
             icon.setSize(NSSize::new(20.0, 20.0));
         }
         button.setImage(icon.as_deref());
-        button.setToolTip(Some(&NSString::from_str("助教阿蛇")));
+        button.setToolTip(Some(&NSString::from_str("語音助教")));
     }
     CONTROLLER.with(|slot| *slot.borrow_mut() = Some(controller.clone()));
     ui::start(&stage);

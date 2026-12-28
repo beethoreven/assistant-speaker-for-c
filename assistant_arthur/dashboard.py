@@ -1,4 +1,4 @@
-"""助教阿蛇的背景服務，只聽 127.0.0.1。App 的控制台從這裡讀寫總開關、備份、朗讀、待辦、用量和建模；
+"""語音助教的背景服務，只聽 127.0.0.1。App 的控制台從這裡讀寫總開關、備份、朗讀、待辦、用量和建模；
 定時的清理、每週總結、分類同步也在這裡做。
 
 用法：python -m assistant_arthur.dashboard [install-service] [--port 47321]
@@ -667,7 +667,7 @@ _token = {"value": "", "written": (0, 0, 0)}
 _token_lock = threading.Lock()
 # 現在的 App 會自己重新讀權杖；一直看到這句的是不會帶權杖的舊版，重開也沒用
 NO_TOKEN = f"背景服務認不出這是誰送的。一直看到這句的話，到 https://github.com/{updates.REPO}/releases/latest 下載最新版。"
-NO_PAGE = f"這裡沒有網頁，控制台在助教阿蛇的 App 裡。還沒裝的話，到 https://github.com/{updates.REPO}/releases/latest 下載。"  # 書籤裡可能還存著這個網址
+NO_PAGE = f"這裡沒有網頁，控制台在語音助教的 App 裡。還沒裝的話，到 https://github.com/{updates.REPO}/releases/latest 下載。"  # 書籤裡可能還存著這個網址
 
 
 def token() -> str:
@@ -708,7 +708,7 @@ def stranger(port: int) -> str:
     key = saved_token()  # 自己的服務回答之前就會寫好，所以現在才讀；沒有的話，在回答的一定是別人
     if key and hmac.compare_digest(str(answer).encode(), proof(challenge, key).encode()):
         return ""
-    return f"{port} 這個埠被這台電腦上另一個帳號的助教阿蛇用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。"
+    return f"{port} 這個埠被這台電腦上另一個帳號的語音助教用了，連不到你自己的背景服務。登出那個帳號，半分鐘內就會接上。"
 
 
 def ask(path: str, body: dict, port: int) -> dict:
@@ -882,7 +882,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(500, {"error": str(error)})
             said = [f"有 {len(skipped)} 個檔案沒有放進去"] * bool(skipped) + [f"有 {len(personal)} 個檔案含有信箱、電腦位址這類個人資訊"] * bool(personal)
             if said:  # 通知要開 PowerShell，不能讓下載等它
-                threading.Thread(target=state.notify, args=("助教阿蛇：skill 安裝包", "；".join(said) + "。傳給別人之前，先看安裝包裡的「安裝說明.md」。"), daemon=True).start()
+                threading.Thread(target=state.notify, args=("語音助教：skill 安裝包", "；".join(said) + "。傳給別人之前，先看安裝包裡的「安裝說明.md」。"), daemon=True).start()
             return self._file(content, "application/zip", str(body.get("file") or ""), ".zip")
         if self.path.split("?", 1)[0] == "/api/characters/export":
             try:

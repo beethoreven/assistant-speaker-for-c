@@ -166,7 +166,7 @@ public func arthurUpdate(_ json: UnsafePointer<CChar>) {
     }
     let window = NSMenu(title: "視窗")
     window.addItem(withTitle: "關閉", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-    for submenu in [NSMenu(title: "助教阿蛇"), edit, window] {
+    for submenu in [NSMenu(title: "語音助教"), edit, window] {
         let item = NSMenuItem()
         item.submenu = submenu
         menu.addItem(item)

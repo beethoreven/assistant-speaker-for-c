@@ -427,7 +427,7 @@ def _rig(data: dict, folder: Path) -> dict:
         characters.add(data["id"], data["name"], model, portrait)
     said = finished.tell(data["id"], data.get("notes", ""), data.get("before"))
     name = next((item["name"] for item in characters.listing() if item["id"] == data["id"]), data["name"])  # 做好之後可能改過名字
-    state.notify("助教阿蛇：建模", f"「{name}」{said['title'].split('。')[0]}。")
+    state.notify("語音助教：建模", f"「{name}」{said['title'].split('。')[0]}。")
     return {"step": "done", "message": "做好了", "finished": said, "before": None}
 
 

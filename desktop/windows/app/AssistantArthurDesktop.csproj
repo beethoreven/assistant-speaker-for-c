@@ -4,8 +4,8 @@
     <OutputType>WinExe</OutputType>
     <!-- 檔名和路徑只用英文：hook 由 Git Bash 執行；看得到的名稱在 AssemblyTitle -->
     <AssemblyName>assistant-arthur-desktop</AssemblyName>
-    <AssemblyTitle>助教阿蛇</AssemblyTitle>
-    <Product>助教阿蛇</Product>
+    <AssemblyTitle>語音助教</AssemblyTitle>
+    <Product>語音助教</Product>
     <StartupObject>AssistantArthurDesktop.Program</StartupObject>
     <UseWPF>true</UseWPF>
     <!-- 只借用右下角通知區的圖示，WPF 沒有內建 -->

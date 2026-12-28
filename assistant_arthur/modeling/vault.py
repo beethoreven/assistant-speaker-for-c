@@ -1,7 +1,7 @@
 """人物與設定的備份：推到使用者自己 GitHub 上的私人 repo，也能從那裡拿回來。放在哪個 repo 見 github.py。
 
 人物圖和個人設定不進程式的 repo，程式公開時才不會一起出去。
-- 主分支：做好的角色、畫風規格（使用者按了才備份）、助教阿蛇的設定（按了會備份，每天中午也會）、
+- 主分支：做好的角色、畫風規格（使用者按了才備份）、語音助教的設定（按了會備份，每天中午也會）、
   每台電腦共用的 skill 分類（shared/，有變更就在背景同步，見 category_sync.py）。
 - records-<平台> 分支：做到一半的角色和紀錄，永遠只有最新一份（內容見 settings_backup.py）。
 平台是 mac 或 windows；同一種系統的第二台是 mac-2、windows-2，由 github.slot() 決定。
@@ -286,10 +286,10 @@ def daily() -> str:
         state.log_error("settings-backup", error)
         busy = isinstance(error, PermissionError)  # Windows：檔案正被別的程式開著
         result = f"備份失敗：{'有檔案正被別的程式使用，沒有全部做完，明天會再試。' if busy else error}"
-        state.notify("助教阿蛇：設定備份", result)
+        state.notify("語音助教：設定備份", result)
     else:
         if NOT_SAVED in result:  # 紀錄只留最新一份，沒放進去的在 GitHub 上就沒有了
-            state.notify("助教阿蛇：設定備份", result)
+            state.notify("語音助教：設定備份", result)
     return f"設定：{result}"
 
 

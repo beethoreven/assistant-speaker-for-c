@@ -382,7 +382,7 @@ struct SkillsPage: View {
     }
 
     private static let icons = ["開發": "hammer.fill", "測試": "checkmark.seal.fill", "除錯": "ant.fill", "建置": "shippingbox.fill", "功能": "sparkles",
-                                "文件": "doc.text.fill", "助教阿蛇": "person.wave.2.fill", "參考別人": "books.vertical.fill", "外面抓的": "arrow.down.circle.fill"]
+                                "文件": "doc.text.fill", "語音助教": "person.wave.2.fill", "參考別人": "books.vertical.fill", "外面抓的": "arrow.down.circle.fill"]
 
     private func row(_ skill: Skill) -> some View {
         let picked = selected.contains(skill.name)

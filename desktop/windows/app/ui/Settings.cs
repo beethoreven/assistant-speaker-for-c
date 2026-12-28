@@ -84,10 +84,10 @@ static class SettingsPage
         });
     }
 
-    private static UIElement Restore() => Kit.Card("從備份拿回來", "人物、助教阿蛇的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，原本的會另外留一份。", null,
+    private static UIElement Restore() => Kit.Card("從備份拿回來", "人物、語音助教的設定和紀錄，還有自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。會先列出來給你看，原本的會另外留一份。", null,
         new Live(() => new { Setup.Step, Setup.Waiting }, () => Kit.Row(10,
             Kit.Button("看看有什麼可以拿回來…", () => { Setup.Open(Setup.Stage.Listing); Ui.Run(Setup.List); }).With(b => b.IsEnabled = Setup.Step is not (Setup.Stage.Working or Setup.Stage.Connecting or Setup.Stage.Restoring)),
-            Setup.Waiting ? Kit.Button("設定助教阿蛇…", Setup.Open) : null)),
+            Setup.Waiting ? Kit.Button("設定語音助教…", Setup.Open) : null)),
         new Live(() => Directory.Exists(Store.Replaced), () => Replaced(Store.Replaced)));
 
     internal static UIElement? Replaced(string folder) => !Directory.Exists(folder) ? null
@@ -103,7 +103,7 @@ static class SettingsPage
     }
 
     private static UIElement Remove() => Kit.Card("從這台電腦移除", "拿掉 Claude Code 裡的 skill 和 hook、背景服務和排程，再解除安裝這個 App。金鑰會留著。", null,
-        Kit.Danger("移除助教阿蛇…", () => Dashboard.Ask("移除助教阿蛇？", Lost() is { Length: > 0 } lost ? lost : "人物、設定和紀錄都備份好了，重新安裝之後可以拿回來。",
+        Kit.Danger("移除語音助教…", () => Dashboard.Ask("移除語音助教？", Lost() is { Length: > 0 } lost ? lost : "人物、設定和紀錄都備份好了，重新安裝之後可以拿回來。",
             ("移除，資料留著", true, () => Setup.Remove(false)), ("移除，資料也移到資源回收筒", true, () => Setup.Remove(true)))).Left().Unless(() => Modeling.State is null),
         new Live(Lost, () => Lost() is { Length: > 0 } lost ? Kit.Callout(lost).Ink("Warn") : null),
         Kit.Callout("用 GitHub 登入過的話，登入會留在這台電腦上。不要的話，到 GitHub 設定的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。").Muted(),

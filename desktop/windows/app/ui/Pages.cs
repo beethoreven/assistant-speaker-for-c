@@ -239,7 +239,7 @@ static class SkillsPage
     private static readonly Dictionary<string, string> Icons = new()
     {
         ["開發"] = Sign.Tool, ["測試"] = Sign.Check, ["除錯"] = Sign.Bug, ["建置"] = Sign.Box, ["功能"] = Sign.Star, ["文件"] = Sign.Document,
-        ["助教阿蛇"] = Sign.Chat, ["參考別人"] = Sign.Books, ["外面抓的"] = Sign.Download,
+        ["語音助教"] = Sign.Chat, ["參考別人"] = Sign.Books, ["外面抓的"] = Sign.Download,
     };
 
     public static UIElement Build()

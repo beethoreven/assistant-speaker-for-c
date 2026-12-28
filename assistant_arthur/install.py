@@ -326,7 +326,7 @@ def sync_skills() -> list[str]:
 
 
 def _is_ours(link: Path) -> bool:
-    """連結指向助教阿蛇的 skills 資料夾，不管是哪一份。"""
+    """連結指向語音助教的 skills 資料夾，不管是哪一份。"""
     folder = Path(os.path.realpath(link)).parent
     return folder.name == "skills" and (folder.parent / "assistant_arthur").is_dir()
 

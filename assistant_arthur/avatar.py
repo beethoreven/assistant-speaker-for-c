@@ -27,7 +27,7 @@ def app_path() -> Path:
     if chosen := os.environ.get("ASSISTANT_ARTHUR_APP"):  # 給測試用
         return Path(chosen)
     if not state.IS_WINDOWS:
-        return Path("/Applications/助教阿蛇.app")
+        return Path("/Applications/語音助教.app")
     # 從安裝檔裝的，這份程式就在 App 的資料夾裡；從 repo 執行的，看安裝程式留下的紀錄
     return (state.REPO.parent if state.packaged() else _installed_in()) / f"{NAME}.exe"
 
@@ -275,7 +275,7 @@ def apply(on: bool) -> str:
     if not app_path().exists():
         return f"還沒安裝桌面人物：找不到 {app_path()}"
     if not _open():
-        return "桌面人物打開失敗：背景服務沒有回應。請從開始功能表打開「助教阿蛇」。"
+        return "桌面人物打開失敗：背景服務沒有回應。請從開始功能表打開「語音助教」。"
     return "桌面人物已打開。" if _wait(True) else "桌面人物打開失敗：App 沒有回應。"
 
 
@@ -285,13 +285,13 @@ def open_dashboard() -> str:
         if not app_path().exists():
             from assistant_arthur import updates
 
-            return f"控制台在助教阿蛇的 App 裡，這台還沒裝。到 https://github.com/{updates.REPO}/releases/latest 下載。"
+            return f"控制台在語音助教的 App 裡，這台還沒裝。到 https://github.com/{updates.REPO}/releases/latest 下載。"
         said = apply(True)
         if not running():
             return said or "這是開發或測試用的狀態資料夾，不會打開 App。"
     if (_ask({"cmd": "open", "window": "dashboard"}, QUICK) or {}).get("ok"):
         return ""
-    return "控制台沒有打開：App 沒有回應。請結束助教阿蛇，再打開一次。"
+    return "控制台沒有打開：App 沒有回應。請結束語音助教，再打開一次。"
 
 
 # ---- 跟人物對話：把 App 裡附的外掛和 hook 掛到 Claude Code ----

@@ -1,7 +1,7 @@
-; 助教阿蛇的 Windows 安裝程式（Inno Setup 7）。由 package-windows.sh 編譯：要裝的東西它會先放進 Stage，精靈的圖放在 Art。
+; 語音助教的 Windows 安裝程式（Inno Setup 7）。由 package-windows.sh 編譯：要裝的東西它會先放進 Stage，精靈的圖放在 Art。
 ; 只裝給目前的使用者，不需要系統管理員。設定、紀錄和金鑰都不在安裝資料夾裡，更新和移除都不會動到。
 
-#define Name "助教阿蛇"
+#define Name "語音助教"
 #define Id "assistant-arthur-desktop"
 #define Exe Id + ".exe"
 ; 角色存成的檔案（.asfcm）在系統裡的代號

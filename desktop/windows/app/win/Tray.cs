@@ -14,7 +14,7 @@ sealed class Tray : IDisposable
     public Tray()
     {
         using var stream = Application.GetResourceStream(new Uri("pack://application:,,,/assistant-arthur-desktop;component/icon.ico")).Stream;
-        icon = new() { Icon = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize), Text = "助教阿蛇", Visible = true };
+        icon = new() { Icon = new System.Drawing.Icon(stream, Forms.SystemInformation.SmallIconSize), Text = "語音助教", Visible = true };
         icon.MouseUp += (_, e) =>
         {
             if (e.Button == Forms.MouseButtons.Left) Dashboard.Open();

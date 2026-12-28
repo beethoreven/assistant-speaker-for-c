@@ -45,7 +45,7 @@ def back(icon: Image.Image, version: str, scale: float) -> Image.Image:
     size = round(88 * scale)
     side.paste(icon.convert("RGB").resize((size, size), Image.Resampling.LANCZOS), ((panel - size) // 2, round(112 * scale)), rounded(size, size, 20 * scale))
     pen = ImageDraw.Draw(side)
-    pen.text((panel / 2, 236 * scale), "助教阿蛇", (255, 255, 255), font(21 * scale, True), "mm")
+    pen.text((panel / 2, 236 * scale), "語音助教", (255, 255, 255), font(21 * scale, True), "mm")
     pen.text((panel / 2, 264 * scale), f"版本 {version}", (226, 224, 255), font(12.5 * scale), "mm")
     image.paste(side, (0, 0))
     return image

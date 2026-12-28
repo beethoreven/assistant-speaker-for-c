@@ -16,7 +16,7 @@ import SwiftUI
         if window == nil {
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 740),
                                   styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-            window.title = "助教阿蛇"
+            window.title = "語音助教"
             window.titleVisibility = .hidden
             window.titlebarAppearsTransparent = true
             window.isMovableByWindowBackground = true
@@ -134,7 +134,7 @@ private struct DashboardView: View {
             HStack(spacing: 10) {
                 Orb().frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("助教阿蛇").font(.system(size: 16, weight: .bold))
+                    Text("語音助教").font(.system(size: 16, weight: .bold))
                     Text("版本 \(App.shared.state.version)").font(.caption2).foregroundStyle(look.theme.muted)
                 }
             }

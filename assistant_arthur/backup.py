@@ -493,7 +493,7 @@ def _write_readme(out: Path, done: list[Item]) -> None:
         if state.IS_WINDOWS else "打開 Mac 的安裝檔，把 App 拖進「應用程式」再打開"
     )
     ctl = "skills/arthur/backupctl"
-    text = f"""# 全域設定備份：{machine}（助教阿蛇 assistant-arthur）
+    text = f"""# 全域設定備份：{machine}（語音助教 assistant-arthur）
 
 這個資料夾是 **{machine}** 那台的 Claude Code 全域設定備份，由 `assistant_arthur/backup.py` 產生，**不要手動修改**：每次備份都會整個重建。
 其他電腦的備份在旁邊的資料夾（`global_backup/` 底下每台一份：mac、windows，同一種系統的第二台是 mac-2、windows-2），各寫各的，互不覆蓋。
@@ -577,7 +577,7 @@ def _require_private(url: str) -> None:
         raise BackupError(str(error)) from None
 
 
-NO_PLACE = "還沒選備份要放哪裡。打開助教阿蛇，到「設定」頁的「備份位置」登入 GitHub；沒有用 App 的話，登入 gh 之後執行 backupctl place。"
+NO_PLACE = "還沒選備份要放哪裡。打開語音助教，到「設定」頁的「備份位置」登入 GitHub；沒有用 App 的話，登入 gh 之後執行 backupctl place。"
 
 
 def choose_place() -> dict:
@@ -725,7 +725,7 @@ def _backup_lock(wait: float = 0):
 
 
 def _notify(message: str) -> None:
-    state.notify("助教阿蛇：全域備份", message)
+    state.notify("語音助教：全域備份", message)
 
 
 def run(push: bool = True, wait: float = 0) -> str:
@@ -1081,7 +1081,7 @@ def _place_for(entry: dict, home: Path) -> Path | None:
 
 
 def _linked(path: Path, home: Path) -> bool:
-    """在連結的 skill 裡（例如助教阿蛇自己的，指到程式）：跟著寫過去，改到的是別的地方的檔案。"""
+    """在連結的 skill 裡（例如語音助教自己的，指到程式）：跟著寫過去，改到的是別的地方的檔案。"""
     skills = home / ".claude" / "skills"
     return any(_is_link(part) for part in (path, *path.parents) if part != skills and part.is_relative_to(skills))
 

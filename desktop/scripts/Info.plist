@@ -3,8 +3,8 @@
 <plist version="1.0">
 <dict>
     <key>CFBundleIdentifier</key><string>com.assistant-arthur.desktop</string>
-    <key>CFBundleName</key><string>助教阿蛇</string>
-    <key>CFBundleDisplayName</key><string>助教阿蛇</string>
+    <key>CFBundleName</key><string>語音助教</string>
+    <key>CFBundleDisplayName</key><string>語音助教</string>
     <key>CFBundleExecutable</key><string>assistant-arthur-desktop</string>
     <key>CFBundleIconFile</key><string>AppIcon</string>
     <key>CFBundlePackageType</key><string>APPL</string>
@@ -13,12 +13,12 @@
     <!-- 角色存成的檔案：點兩下就匯入 -->
     <key>UTExportedTypeDeclarations</key><array><dict>
         <key>UTTypeIdentifier</key><string>com.assistant-arthur.model</string>
-        <key>UTTypeDescription</key><string>助教阿蛇的模型</string>
+        <key>UTTypeDescription</key><string>語音助教的模型</string>
         <key>UTTypeConformsTo</key><array><string>public.data</string></array>
         <key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>asfcm</string></array></dict>
     </dict></array>
     <key>CFBundleDocumentTypes</key><array><dict>
-        <key>CFBundleTypeName</key><string>助教阿蛇的模型</string>
+        <key>CFBundleTypeName</key><string>語音助教的模型</string>
         <key>CFBundleTypeRole</key><string>Viewer</string>
         <key>LSHandlerRank</key><string>Owner</string>
         <key>LSItemContentTypes</key><array><string>com.assistant-arthur.model</string></array>

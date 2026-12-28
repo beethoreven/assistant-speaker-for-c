@@ -139,7 +139,7 @@ def test_a_new_user_gets_one_private_repo_that_holds_everything(hub, tmp_path, m
     places = {item["name"]: item["place"] for item in shown["new"]}
     assert places["mine"] == "~/.claude/skills/mine" and places["全域 CLAUDE.md"] == "~/.claude/CLAUDE.md"
     assert places["demo"].startswith("~/.claude/projects/") and all(places.values()) and shown["place"]
-    # 助教阿蛇自己的 hook 會換成現在這一份的，不用列
+    # 語音助教自己的 hook 會換成現在這一份的，不用列
     assert [line for item in shown["new"] for line in item["runs"]] == ["python3 ~/.claude/hooks/guard.py"]
     result = full_restore.run(True, [])
     claude = Path.home() / ".claude"
@@ -575,7 +575,7 @@ def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkey
 
     move(tmp_path, monkeypatch, "new")
     found, names = shown()  # 還沒再備份之前，那個位置的設定是別台的
-    assert names == ["這台，只有 Claude Code 的）", "另一台，只有助教阿蛇的設定）"] and not found["settings"]
+    assert names == ["這台，只有 Claude Code 的）", "另一台，只有語音助教的設定）"] and not found["settings"]
     with monkeypatch.context() as patch:  # 推不上去就沒有搬成，不能說搬了
         patch.setattr(vault, "_push", lambda tree, message: "被拒絕")
         with pytest.raises(backup.BackupError):
@@ -583,7 +583,7 @@ def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkey
     assert not told and shown()[1] == names
     write(backup.output_root() / "global_backup" / SECOND / "claude" / "CLAUDE.md", "搬到一半就中斷")  # 不清掉的話，會以為那個位置有人用
     fleet.use("new")
-    assert shown()[1] == ["這台）", "另一台，只有助教阿蛇的設定）"] and len(told) == 1
+    assert shown()[1] == ["這台）", "另一台，只有語音助教的設定）"] and len(told) == 1
     assert backup.project_changes(str(novel))["state"] == "same"  # 專案的備份跟著搬了
 
     fleet.use("old")  # 更新之後認領原本的位置，裡面只有自己的東西
@@ -655,7 +655,7 @@ def test_a_backup_of_only_one_kind_says_so(fleet, tmp_path, monkeypatch):
     github.connect()
     vault.backup()  # 只備份了人物和設定
     shown = full_restore.preview()
-    assert [computer["name"].partition(" 備份")[2] for computer in shown["computers"]] == ["，只有助教阿蛇的設定）", "）"]
+    assert [computer["name"].partition(" 備份")[2] for computer in shown["computers"]] == ["，只有語音助教的設定）", "）"]
     assert not shown["new"] and "claude-md" in {item["key"] for item in full_restore.preview(shown["computers"][1]["key"])["new"]}
 
 
@@ -827,5 +827,5 @@ def test_only_one_restore_at_a_time(hub, monkeypatch):
 
 def test_a_broken_category_file_falls_back(hub):
     (state.state_dir() / skills.CATEGORIES_FILE).write_text("[", encoding="utf-8")
-    assert skills.category_of("speak")[0] == "助教阿蛇"
+    assert skills.category_of("speak")[0] == "語音助教"
     assert {p.name for p in (skills.REPO / "skills").iterdir() if (p / "SKILL.md").exists()} == {n for subs in skills.DEFAULT_CATEGORIES.values() for names in subs.values() for n in names}

@@ -55,7 +55,7 @@ sealed class Dashboard : Window
 
     private Dashboard()
     {
-        Title = "助教阿蛇";
+        Title = "語音助教";
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         Dress(this, 34);
         Remember();
@@ -117,7 +117,7 @@ sealed class Dashboard : Window
 
     private UIElement Sidebar()
     {
-        var list = Kit.Column(5, Kit.Row(10, new Orb { Width = 30, Height = 30 }, Kit.Column(0, Kit.Text("助教阿蛇", 16, true), Kit.Small($"版本 {App.State.Version}").Muted())).Space(8, 22, 8, 18));
+        var list = Kit.Column(5, Kit.Row(10, new Orb { Width = 30, Height = 30 }, Kit.Column(0, Kit.Text("語音助教", 16, true), Kit.Small($"版本 {App.State.Version}").Muted())).Space(8, 22, 8, 18));
         foreach (var (target, name, icon) in Pages)
         {
             list.Children.Add(new Live(() => new { on = page == target, shown = Has(target) }, () =>

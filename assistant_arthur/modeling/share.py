@@ -32,7 +32,7 @@ FORMAT = 1  # 舊版讀不懂的改動才加一
 KIND = "assistant-speaker-for-c character"
 MODEL, PROFILE, PORTRAIT, MANIFEST = "character.p2lrt", "profile.json", "portrait.jpg", "manifest.json"
 LIMITS = {MODEL: 200_000_000, PORTRAIT: 10_000_000, PROFILE: 1_000_000, MANIFEST: 100_000}
-BROKEN = "這個檔案壞掉了，或不是助教阿蛇匯出的模型，沒有匯入。"
+BROKEN = "這個檔案壞掉了，或不是語音助教匯出的模型，沒有匯入。"
 TOO_BIG = "這個檔案太大了，沒有匯入。"
 SIDE, PIXELS = 8192, 4 * 8192 * 8192  # 一張貼圖最長的邊、全部貼圖加起來的大小。自動綁定做出來的是幾張 4096 見方
 FACE_SIDE, FACE_KEPT = 4096, 600  # 頭像最長的邊：收多大的、存成多大。自己做的就是 600
@@ -74,7 +74,7 @@ def bring_in(file: str) -> dict:
             if manifest.get("kind") != KIND:
                 raise ValueError(BROKEN)
             if not isinstance(manifest.get("format"), int) or manifest["format"] > FORMAT:
-                raise ValueError("這個檔案是比較新的版本匯出的，請先更新助教阿蛇再匯入。")
+                raise ValueError("這個檔案是比較新的版本匯出的，請先更新語音助教再匯入。")
             model, profile = _read(archive, MODEL), _json(_read(archive, PROFILE))
             portrait = _read(archive, PORTRAIT) if PORTRAIT in archive.namelist() else b""
     except (zipfile.BadZipFile, KeyError, RuntimeError, NotImplementedError, EOFError, UnicodeDecodeError, zlib.error) as error:

@@ -1018,7 +1018,7 @@ def test_restore_ignores_places_the_backup_never_uses(home, tmp_path, monkeypatc
 
 
 def test_restore_never_writes_into_a_linked_skill(home, tmp_path, monkeypatch, capsys):
-    """skill 是連結的（例如助教阿蛇自己的，指到程式）：跟著寫過去，改到的是別的地方的檔案。"""
+    """skill 是連結的（例如語音助教自己的，指到程式）：跟著寫過去，改到的是別的地方的檔案。"""
     out = tmp_path / "global_backup" / PLAT
     out.parent.mkdir()
     backup.build(home, out)

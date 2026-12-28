@@ -101,7 +101,7 @@ struct Restorable: Decodable, Equatable {
     /// 同一種系統、備份過的每一台，和現在列的是哪一台。
     let computers: [Computer]
     let from: String
-    /// 人物和助教阿蛇的設定放在哪裡。
+    /// 人物和語音助教的設定放在哪裡。
     let place: String
     let characters: [String]
     let settings, empty: Bool
@@ -159,7 +159,7 @@ struct PlaceView: View {
             }
         } else if state.login.isEmpty {
             Button("用 GitHub 登入") { Task { await place.logIn() } }.buttonStyle(.main)
-            Text("這個登入可以讀寫你帳號裡所有的 repo，助教阿蛇只用來放備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
+            Text("這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
             Link("還沒有帳號的話，先免費註冊一個", destination: URL(string: "https://github.com/signup")!).font(.callout)
         } else {
             let names = state.found.map { "\(state.login)/\($0)" }.joined(separator: "、")
@@ -199,7 +199,7 @@ struct RestoreList: View {
                     Text("勾起來的會換成備份的，原本的另外留一份。沒勾的不動。").font(.callout).foregroundStyle(look.theme.muted)
                     if found.settings {
                         VStack(alignment: .leading, spacing: 4) {
-                            Toggle("助教阿蛇的開關、聲音、外觀", isOn: $settings)
+                            Toggle("語音助教的開關、聲音、外觀", isOn: $settings)
                             small(found.place)
                         }
                     }

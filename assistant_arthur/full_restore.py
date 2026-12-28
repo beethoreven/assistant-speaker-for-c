@@ -1,8 +1,8 @@
-"""從備份一次拿回全部：Claude Code 的全域設定、自己寫的 skill、記憶，加上人物和助教阿蛇的設定。
+"""從備份一次拿回全部：Claude Code 的全域設定、自己寫的 skill、記憶，加上人物和語音助教的設定。
 
 先用 preview() 列出會新增、會改到什麼給使用者看，再由 run() 做。
 - 這台沒有的檔案直接補上。這台有、內容不同的預設不動，使用者勾了才換，原本的留在狀態資料夾的 before-restore/。
-- settings.json 裡助教阿蛇自己的 hook 記著備份那時程式的位置，一律換成現在這一份的。
+- settings.json 裡語音助教自己的 hook 記著備份那時程式的位置，一律換成現在這一份的。
 - 只還原同一種系統的備份：另一種系統的路徑和 hook 寫法不同，放回來會壞。這台自己的優先，這台還沒備份過就用最近更新的。
 """
 
@@ -62,7 +62,7 @@ def _label(key: str) -> tuple[str, str]:
 
 
 def _without_ours(settings: dict) -> dict:
-    """拿掉助教阿蛇自己的 hook，剩下的才是使用者的設定。"""
+    """拿掉語音助教自己的 hook，剩下的才是使用者的設定。"""
     settings = json.loads(json.dumps(settings))
     hooks = install.hook_events(settings)
     for event in list(hooks):
@@ -116,7 +116,7 @@ def _source(wanted: str) -> tuple[Path | None, float]:
     return folder, github.saved_at(root, backup.BACKUP_ROOT, name)
 
 
-ONLY = {"global": "，只有 Claude Code 的", "characters": "，只有助教阿蛇的設定"}
+ONLY = {"global": "，只有 Claude Code 的", "characters": "，只有語音助教的設定"}
 
 
 def _computers() -> list[dict]:
@@ -175,7 +175,7 @@ def preview(wanted: str = "") -> dict:
             new, changed = [_shown(unit) for unit in items if unit.missing], [_shown(unit) for unit in items if unit.different]
     except TimeoutError as error:
         raise backup.BackupError("另一個備份正在執行，稍後再試。") from error
-    found = {"new": new, "changed": changed, "place": _short(state.state_dir()), "settings_problem": _settings_problem(), **vault.preview(wanted)}  # place：人物和助教阿蛇的設定放在這裡
+    found = {"new": new, "changed": changed, "place": _short(state.state_dir()), "settings_problem": _settings_problem(), **vault.preview(wanted)}  # place：人物和語音助教的設定放在這裡
     computers = _computers()  # 上面兩個都對齊過 GitHub 了才看
     if not wanted and len(computers) > 1:  # 每一種備份各自挑的話，清單裡可能混著兩台的
         return preview(computers[0]["key"])
@@ -220,7 +220,7 @@ def _short(path: Path) -> str:
 
 
 def _hooks(text: str) -> list[tuple[str, str, dict]]:
-    """settings.json 裡會自動執行的東西：（什麼時候, 哪些工具, 內容）。助教阿蛇自己的不算。"""
+    """settings.json 裡會自動執行的東西：（什麼時候, 哪些工具, 內容）。語音助教自己的不算。"""
     events = (_own(text) or {}).get("hooks", {})
     return [(event, entry.get("matcher") or "", hook) for event, entries in events.items() for entry in entries for hook in install._hooks_in(entry)]
 
@@ -263,7 +263,7 @@ def _told(lines: list[str]) -> list[str]:
 
 
 def _diff(unit: Unit) -> list[str]:
-    """完整的差異，每個檔案前面一行是檔名。settings.json 排成同一種樣子再比，也不含助教阿蛇自己的 hook。"""
+    """完整的差異，每個檔案前面一行是檔名。settings.json 排成同一種樣子再比，也不含語音助教自己的 hook。"""
     home, found = backup._home(), []
     for source, target in unit.missing + unit.different:
         old, new = backup._hide_home(backup._text(target) or "", home), source.read_text(encoding="utf-8")
@@ -305,7 +305,7 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
     result = vault.restore(settings_too=settings_too, wanted=wanted)
     if "設定" in counts and not settings_too:  # 換過 settings.json，跟人物對話的 hook 要照目前的開關補回去
         avatar.apply_chat(features.switched_on("avatar_chat"))
-    if guarded and not features.switched_on(credential_guard.KEY):  # 這個開關不在助教阿蛇的設定檔裡，要自己拿回來
+    if guarded and not features.switched_on(credential_guard.KEY):  # 這個開關不在語音助教的設定檔裡，要自己拿回來
         try:
             features.set_enabled(credential_guard.KEY, True)
         except ValueError as error:

@@ -33,18 +33,18 @@ TIMEOUT = 60
 _login: dict = {"running": False, "code": "", "error": ""}
 _login_lock = threading.Lock()
 
-README = """# 助教阿蛇的備份
+README = """# 語音助教的備份
 
-由助教阿蛇自動建立和更新，不要手改。這個 repo 要保持私人：裡面有你的設定、Claude 的記憶和角色圖。Claude Code 的設定、記憶、專案的 CLAUDE.md、交接與用量紀錄備份前會掃描，看起來有金鑰的檔案會跳過。
+由語音助教自動建立和更新，不要手改。這個 repo 要保持私人：裡面有你的設定、Claude 的記憶和角色圖。Claude Code 的設定、記憶、專案的 CLAUDE.md、交接與用量紀錄備份前會掃描，看起來有金鑰的檔案會跳過。
 
 - `global_backup/<平台>/`：Claude Code 的全域設定、自己寫的 skill、記憶
 - `project_backup/<平台>/`：各專案的 CLAUDE.md 和專案 skill
 - `characters/`、`style-dna/`：做好的角色和畫風規格
-- `settings/<平台>/`：助教阿蛇的開關、聲音、外觀等設定
+- `settings/<平台>/`：語音助教的開關、聲音、外觀等設定
 - `records-<平台>` 分支：做到一半的角色，以及打開開關才有的交接和用量紀錄，只留最新一份
 - `machines/`：每個 `<平台>` 是哪一台電腦的。平台是 mac 或 windows，同一種系統的第二台是 mac-2、windows-2
 
-還原：裝好助教阿蛇，在第一次設定時按「從備份拿回來」。
+還原：裝好語音助教，在第一次設定時按「從備份拿回來」。
 """
 
 
@@ -108,7 +108,7 @@ def install_git() -> None:
 def _run(*args: str) -> subprocess.CompletedProcess:
     program = gh()
     if not program:
-        raise GitHubError("找不到 gh（GitHub 的登入工具）。請重新安裝助教阿蛇。")
+        raise GitHubError("找不到 gh（GitHub 的登入工具）。請重新安裝語音助教。")
     try:
         return state.run_limited([program, *args], timeout=TIMEOUT, env={**os.environ, "GH_PROMPT_DISABLED": "1"})
     except subprocess.TimeoutExpired:
@@ -365,7 +365,7 @@ def tell_moved(left: str, name: str) -> None:
     told = state.state_dir() / "backup-moved.txt"
     if not left or told.exists() and state.read_text(told) == f"{left} {name}":
         return
-    state.notify("助教阿蛇：備份換了位置", f"有一台電腦用舊版把備份也放進 {left}，這台改放 {name}，不會再互相蓋掉。請確認每一台都更新到最新版。")
+    state.notify("語音助教：備份換了位置", f"有一台電腦用舊版把備份也放進 {left}，這台改放 {name}，不會再互相蓋掉。請確認每一台都更新到最新版。")
     state.write_atomic(told, f"{left} {name}")
 
 
@@ -446,7 +446,7 @@ def require_private(url: str) -> None:
 def login() -> None:
     program = gh()
     if not program:
-        raise GitHubError("找不到 gh（GitHub 的登入工具）。請重新安裝助教阿蛇。")
+        raise GitHubError("找不到 gh（GitHub 的登入工具）。請重新安裝語音助教。")
     with _login_lock:
         if _login["running"]:
             return
@@ -523,7 +523,7 @@ def connect() -> dict:
     owner = user["login"]
     found = _find(owner)
     if found["create"]:
-        done = _run("repo", "create", f"{owner}/{NAME}", "--private", "--description", "助教阿蛇的備份，請保持私人")
+        done = _run("repo", "create", f"{owner}/{NAME}", "--private", "--description", "語音助教的備份，請保持私人")
         if done.returncode != 0:
             raise GitHubError(f"建立 {owner}/{NAME} 失敗：{done.stderr.strip()[-160:]}")
         if not _private(owner, NAME):

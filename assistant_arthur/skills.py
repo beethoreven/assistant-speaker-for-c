@@ -29,7 +29,7 @@ BINARY = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".ico", ".icns", ".ttf", ".o
 # 第一層 → 第二層 → skill 名稱。順序就是儀表板上的順序。
 CATEGORIES_FILE = "skill-categories.json"  # 狀態資料夾裡，使用者自己的分類；有這個檔就整份用它，不跟下面的混在一起
 DEFAULT_CATEGORIES: dict[str, dict[str, list[str]]] = {
-    "助教阿蛇": {
+    "語音助教": {
         "控制與說話": ["arthur", "speak", "auto-block-credential"],
         "備份與交接": ["arthur-backup", "handoff", "work-journal"],
         "用量": ["start-record-token", "stop-record-token"],
@@ -289,7 +289,7 @@ def package(names: list[str]) -> tuple[bytes, list[str], list[str]]:
         arthur = [n for n in chosen if available[n]["needs_repo"]]
         if arthur:
             listing += ("\n\n注意：" + "、".join(f"`{n}`" for n in arthur) +
-                        " 是助教阿蛇（assistant-arthur）的 skill，要先照 assistant-arthur 的 README 安裝好，才執行得了裡面的指令。")
+                        " 是語音助教（assistant-arthur）的 skill，要先照 assistant-arthur 的 README 安裝好，才執行得了裡面的指令。")
         skipped_text = "\n".join(f"- {s}" for s in skipped) or "- （無）"
         personal_text = "\n".join(f"- {s}" for s in personal) or "- （無）"
         zf.writestr("安裝說明.md", f"""# Claude Code skill 安裝包

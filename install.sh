@@ -1,5 +1,5 @@
 #!/bin/bash
-# 助教阿蛇（assistant-arthur）一鍵安裝：可以重複執行。
+# 語音助教（assistant-arthur）一鍵安裝：可以重複執行。
 # 1. 安裝 Python 與套件（uv sync）
 # 2. 把 skills/ 底下的 skill 連結到 ~/.claude/skills/
 # 3. 把 hook 合併進 ~/.claude/settings.json（先備份原檔）

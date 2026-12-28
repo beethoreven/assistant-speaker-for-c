@@ -1,4 +1,4 @@
-﻿# 助教阿蛇（assistant-arthur）Windows 一鍵安裝：可以重複執行。對應 Mac 的 install.sh。
+﻿# 語音助教（assistant-arthur）Windows 一鍵安裝：可以重複執行。對應 Mac 的 install.sh。
 # 1. 安裝 Python 與套件（uv sync，venv 建在 repo 底下的 .venv）
 # 2. 把 skills/ 底下的 skill 用目錄連結掛到 ~/.claude/skills/
 # 3. 把 hook 合併進 ~/.claude/settings.json（先備份原檔）

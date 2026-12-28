@@ -1,8 +1,8 @@
 # 中文
 
-## assistant-speaker-for-c（助教阿蛇）— 幫 Claude Code 說話的桌面小助手
+## assistant-speaker-for-c（語音助教）— 幫 Claude Code 說話的桌面小助手
 
-助教阿蛇是一個浮在桌面上的 2D 人物，會把 Claude Code 的回覆說出來、對嘴、換表情，也可以在它旁邊對 Claude 說話、回答問題。人物自己做：給一張參考圖，照著步驟就能變成會動的角色。另外還有可以自己選要不要開的功能：備份自己的設定、專案和 skill，交接紀錄，用量統計，語言檢查。
+語音助教是一個浮在桌面上的 2D 人物，會把 Claude Code 的回覆說出來、對嘴、換表情，也可以在它旁邊對 Claude 說話、回答問題。人物自己做：給一張參考圖，照著步驟就能變成會動的角色。另外還有可以自己選要不要開的功能：備份自己的設定、專案和 skill，交接紀錄，用量統計，語言檢查。
 
 需要能用的 [Claude Code](https://code.claude.com/docs/en/setup)（終端機或桌面版的 Code 頁）；只有 Claude 的聊天不能用。這是個人做的獨立工具，跟 Anthropic 沒有關係。
 
@@ -27,7 +27,7 @@
 
 ### 這是什麼
 
-助教阿蛇不是另外包一層的 agent。它的每個功能都直接做成 Claude Code 本身的擴充：hook（Claude 回完話、使用者送出訊息、用了某個工具時自動執行的程式）、skill（說到特定的話或打 `/指令` 才會執行），以及系統排程（Mac 的 launchd、Windows 的工作排程器）。這是刻意的：就算之後外面再包一層介面，底層仍然是 Claude Code，這些功能可以直接沿用。
+語音助教不是另外包一層的 agent。它的每個功能都直接做成 Claude Code 本身的擴充：hook（Claude 回完話、使用者送出訊息、用了某個工具時自動執行的程式）、skill（說到特定的話或打 `/指令` 才會執行），以及系統排程（Mac 的 launchd、Windows 的工作排程器）。這是刻意的：就算之後外面再包一層介面，底層仍然是 Claude Code，這些功能可以直接沿用。
 
 | 功能 | 形式 | 做什麼 |
 |---|---|---|
@@ -39,7 +39,7 @@
 | 桌面人物 | Mac 與 Windows 的 App（[desktop/](desktop)） | 浮在畫面上的 2D 角色：把回覆說出來、對嘴、換表情，可以在旁邊對 Claude 說話、回答它的問題；控制台是同一個 App 的原生視窗 |
 | 建模 | 控制台的「建模」頁 | 給一張參考圖，照著提示詞到 ChatGPT 生圖，再把圖放回來，就自動切成圖層、綁定成桌面人物。切圖漏掉或畫錯的部分會照原圖補回來。可以再給第二張（同一張、閉著眼睛和嘴巴），眨眼和閉嘴就照那張；做好之後才補也行，不用重新切圖 |
 | 匯出、匯入模型 | 控制台的「建模」頁；匯出在角色的「管理」裡 | 把一個角色存成一個 `.asfcm` 檔案傳給別人，裡面有模型、頭像、名字、個性與表情設定、配的是哪個聲音。對方點兩下、或拖進「匯入模型」就能用，不用建模；重名會在後面加編號，不會蓋掉原本的。參考圖、提示詞、畫風規格、金鑰都不在裡面；語音檔也不在，對方用自己的金鑰或自己下載 |
-| 人物與設定備份 | 控制台的「建模」頁；打開「全域備份」後，設定每天中午也會自動備份 | 把做好的角色、畫風規格和助教阿蛇的設定推到你自己 GitHub 上的私人 repo，換電腦時拿得回來。做到一半的角色放在 `records-<平台>` 分支，只留最新一份；交接與用量紀錄含有對話內容，打開「備份交接與用量紀錄」才會備份 |
+| 人物與設定備份 | 控制台的「建模」頁；打開「全域備份」後，設定每天中午也會自動備份 | 把做好的角色、畫風規格和語音助教的設定推到你自己 GitHub 上的私人 repo，換電腦時拿得回來。做到一半的角色放在 `records-<平台>` 分支，只留最新一份；交接與用量紀錄含有對話內容，打開「備份交接與用量紀錄」才會備份 |
 | 總開關 | `/arthur` | 列出所有功能（開關、用途、檔案、上次執行時間），開關單一功能或全部。全新安裝只開小助手（人物、朗讀、建模），備份、交接、用量、語言檢查自己選 |
 | 工作日誌 | `/work-journal` | 叫了才跑，讀某一天所有專案的交接紀錄，整理成工作日誌 |
 | 金鑰檔防護 | PreToolUse hook＋`/auto-block-credential` | 預設關。Claude 可以找 `.env`、簽章檔、SSH 私鑰這些檔案（檔名、在不在、哪裡提到），不能打開、複製或修改；真的需要時由你暫時開放一段時間 |
@@ -238,13 +238,13 @@ Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有�
 ### Mac
 
 1. 打開 `assistant-arthur-<版本>-mac-<晶片>.dmg`，把裡面的 App 拖到「應用程式」。
-2. 從「應用程式」打開「助教阿蛇」。安裝檔沒有經過 Apple 公證，如果是下載來的，系統會擋下：到「系統設定」→「隱私權與安全性」按「仍要打開」。
+2. 從「應用程式」打開「語音助教」。安裝檔沒有經過 Apple 公證，如果是下載來的，系統會擋下：到「系統設定」→「隱私權與安全性」按「仍要打開」。
 3. 在設定視窗按「開始設定」。這台沒有 Claude Code、或還沒登入的話，App 會先鎖住並說明怎麼弄，弄好按「再檢查一次」。只有 Claude 的聊天、沒有 Claude Code 是不能用的。
-4. 選備份放在哪裡：按「用 GitHub 登入」，在瀏覽器輸入畫面上的代碼。這個登入可以讀寫你帳號裡所有的 repo，助教阿蛇只用來放備份。第一次用會在你的帳號建立私人的 `assistant-arthur-backup`，全部的備份都放在裡面；以前備份過就沿用原本的。不想備份可以跳過，之後到控制台「設定」頁的「備份位置」再選。
+4. 選備份放在哪裡：按「用 GitHub 登入」，在瀏覽器輸入畫面上的代碼。這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。第一次用會在你的帳號建立私人的 `assistant-arthur-backup`，全部的備份都放在裡面；以前備份過就沿用原本的。不想備份可以跳過，之後到控制台「設定」頁的「備份位置」再選。
 5. 以前備份過的話，按「從備份拿回來」：先列出會補上和會改到什麼，還原後會自動執行、改變連線或放行權限的設定會另外標出來，也可以展開看會改到哪幾行，確認後一次拿回人物、設定、紀錄、自己寫的 skill、全域 CLAUDE.md 和 Claude 的記憶。這台已經有、內容不同的，勾起來才會換掉。微軟語音、Claude API 和 Hugging Face 的金鑰沒有備份，不在這台的話要重新填；看起來有金鑰的檔案也沒有備份。
 6. 第一次裝的話，選還要打開哪些功能，再到「建模」頁做自己的人物。
 
-更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除助教阿蛇…」。你填的金鑰會留著，不要的話刪掉 `~/.config/assistant-arthur`。
+更新時用新的安裝檔蓋掉舊的 App 再打開一次。要移除，用控制台「設定」頁最下面的「移除語音助教…」。你填的金鑰會留著，不要的話刪掉 `~/.config/assistant-arthur`。
 
 用 GitHub 登入過的話，移除之後登入會留在這台電腦上。不要的話，到 https://github.com/settings/applications 的「Authorized OAuth Apps」撤銷「GitHub CLI」；其他電腦上用它登入的，可能也要重新登入。
 
@@ -255,7 +255,7 @@ Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有�
 3. 裝完會自動打開，在設定視窗按「開始設定」。
 4. 以前備份過的話，按「從備份拿回來」。
 
-更新時直接執行新的安裝檔，會裝到原本的位置。要移除，到「設定」→「應用程式」→「助教阿蛇」按「解除安裝」；人物、設定、紀錄和你填的金鑰會留著，重裝可以接著用；不要金鑰的話，刪掉 `%USERPROFILE%\.config\assistant-arthur`。GitHub 的登入也會留著，取消的方法跟上面 Mac 的一樣。
+更新時直接執行新的安裝檔，會裝到原本的位置。要移除，到「設定」→「應用程式」→「語音助教」按「解除安裝」；人物、設定、紀錄和你填的金鑰會留著，重裝可以接著用；不要金鑰的話，刪掉 `%USERPROFILE%\.config\assistant-arthur`。GitHub 的登入也會留著，取消的方法跟上面 Mac 的一樣。
 
 ### 自己做安裝檔
 
@@ -421,9 +421,9 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 
 # English
 
-## assistant-speaker-for-c (助教阿蛇) — a desktop character that speaks for Claude Code
+## assistant-speaker-for-c (語音助教) — a desktop character that speaks for Claude Code
 
-助教阿蛇 is a 2D character that floats on your desktop, speaks Claude Code's replies aloud with lip sync and expressions, and lets you talk to Claude and answer its questions beside it. You make your own character from a single reference picture. Optional features you can switch on: backups of your own settings, projects and skills, session handoff notes, usage statistics and a reply-language check.
+語音助教 is a 2D character that floats on your desktop, speaks Claude Code's replies aloud with lip sync and expressions, and lets you talk to Claude and answer its questions beside it. You make your own character from a single reference picture. Optional features you can switch on: backups of your own settings, projects and skills, session handoff notes, usage statistics and a reply-language check.
 
 It needs a working [Claude Code](https://code.claude.com/docs/en/setup) (terminal or the Code tab of the desktop app); Claude chat alone is not enough. This is an independent personal project, not affiliated with Anthropic. The interface is in Traditional Chinese.
 
@@ -659,13 +659,13 @@ On Windows, install [Git for Windows](https://git-scm.com/downloads/win) first. 
 ### Mac
 
 1. Open `assistant-arthur-<version>-mac-<arch>.dmg` and drag the app to Applications.
-2. Open 「助教阿蛇」 from Applications. The image is not notarized by Apple, so a downloaded copy is blocked at first: choose Open Anyway in System Settings → Privacy & Security.
+2. Open 「語音助教」 from Applications. The image is not notarized by Apple, so a downloaded copy is blocked at first: choose Open Anyway in System Settings → Privacy & Security.
 3. Click 「開始設定」 in the setup window. If Claude Code is missing or not signed in, the app stays locked and explains what to do; click 「再檢查一次」 afterwards. Claude chat alone, without Claude Code, is not enough.
-4. Choose where backups go: click 「用 GitHub 登入」 and enter the code shown on screen in your browser. This sign-in can read and write every repo in your account; 助教阿蛇 only uses it to store backups. The first time, a private `assistant-arthur-backup` repo is created in your account and holds every backup; an existing backup is reused. You can skip this and choose later under 「備份位置」 on the settings page.
+4. Choose where backups go: click 「用 GitHub 登入」 and enter the code shown on screen in your browser. This sign-in can read and write every repo in your account; 語音助教 only uses it to store backups. The first time, a private `assistant-arthur-backup` repo is created in your account and holds every backup; an existing backup is reused. You can skip this and choose later under 「備份位置」 on the settings page.
 5. If you have a backup, click 「從備份拿回來」. It first lists what will be added or changed, points out settings that will run by themselves, change where things connect or allow more, and can show every changed line; then it brings back characters, settings, records, your own skills, the global CLAUDE.md and Claude's memory. Files that already exist with different content are only replaced if you tick them. The Microsoft speech, Claude API and Hugging Face keys are not backed up, so enter them again if this computer does not have them; files that look like they hold a key are not backed up either.
 6. On a first install, choose which other features to turn on, then make your own character on the 「建模」 page.
 
-To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除助教阿蛇…」 at the bottom of the settings page. The keys you entered stay; delete `~/.config/assistant-arthur` if you do not want them.
+To update, replace the app with the one from a newer image and open it once. To remove it, use 「移除語音助教…」 at the bottom of the settings page. The keys you entered stay; delete `~/.config/assistant-arthur` if you do not want them.
 
 If you signed in with GitHub, that sign-in stays on the computer after removal. To cancel it, revoke "GitHub CLI" under "Authorized OAuth Apps" at https://github.com/settings/applications ; other computers signed in with it may have to sign in again.
 
@@ -676,7 +676,7 @@ If you signed in with GitHub, that sign-in stays on the computer after removal. 
 3. The app opens when the installer finishes. Click 「開始設定」 in the setup window.
 4. If you have a backup, click 「從備份拿回來」.
 
-To update, run a newer installer; it installs to the same place. To remove it, choose 「助教阿蛇」 in Settings → Apps and uninstall. Characters, settings, records and the keys you entered stay, so a later install picks them up again; to drop the keys, delete `%USERPROFILE%\.config\assistant-arthur`. The GitHub sign-in stays too; cancel it the same way as on Mac, above.
+To update, run a newer installer; it installs to the same place. To remove it, choose 「語音助教」 in Settings → Apps and uninstall. Characters, settings, records and the keys you entered stay, so a later install picks them up again; to drop the keys, delete `%USERPROFILE%\.config\assistant-arthur`. The GitHub sign-in stays too; cancel it the same way as on Mac, above.
 
 ### Build the installer yourself
 

@@ -54,7 +54,7 @@ sealed class Figure
         procedure = Handled;
         var kind = new Kind { Size = Marshal.SizeOf<Kind>(), Procedure = Marshal.GetFunctionPointerForDelegate(procedure), Instance = GetModuleHandle(null), Cursor = LoadCursor(0, 32512), Name = Name };
         RegisterClassEx(kind);
-        Handle = CreateWindowEx(Layered | ToolWindow | NoActivate | (top ? Topmost : 0), Name, "助教阿蛇", Popup, box.Left, box.Top, box.Width, box.Height, 0, 0, kind.Instance, 0);
+        Handle = CreateWindowEx(Layered | ToolWindow | NoActivate | (top ? Topmost : 0), Name, "語音助教", Popup, box.Left, box.Top, box.Width, box.Height, 0, 0, kind.Instance, 0);
         if (Handle == 0) throw new System.ComponentModel.Win32Exception();
         RegisterPowerSettingNotification(Handle, DisplayState, 0);
         WTSRegisterSessionNotification(Handle, 0);

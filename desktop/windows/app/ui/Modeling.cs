@@ -106,7 +106,7 @@ static class Modeling
 
     /// <summary>角色存成的檔案。</summary>
     public const string Kind = ".asfcm";
-    private const string Filter = "助教阿蛇的模型|*" + Kind;
+    private const string Filter = "語音助教的模型|*" + Kind;
 
     private record Arrival(string Id, string Name, string Note);
 
@@ -420,7 +420,7 @@ static class ModelingPage
     {
         var backup = Now.Backup;
         void Act(string action) => Ui.Run(() => Modeling.Act(action, new { }));
-        return Kit.Card("人物備份", "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和助教阿蛇的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。" + (Service.On("global_backup") ? "設定每天中午也會自動備份。" : "設定要每天中午自動備份的話，到「總覽」打開「全域備份」。"), null,
+        return Kit.Card("人物備份", "做好的角色（連同個性和配的聲音）、做到一半的角色、畫風 DNA 和語音助教的設定，備份到你 GitHub 上單獨的私人 repo，跟程式分開。" + (Service.On("global_backup") ? "設定每天中午也會自動備份。" : "設定要每天中午自動備份的話，到「總覽」打開「全域備份」。"), null,
             backup.Pending.Length > 0 ? Kit.Warn($"還沒備份：{string.Join("、", backup.Pending)}")
                 : backup.Time is not { } time ? Kit.Text("這台還沒有做好的角色。").Muted()
                 : backup.Newer.Length + backup.Apart.Length == 0 ? Kit.Label($"都備份好了，上次備份是{Show.Ago(time)}", Sign.Done, "Good") : null,
