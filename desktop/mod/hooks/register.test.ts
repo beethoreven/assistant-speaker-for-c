@@ -15,7 +15,8 @@ function pretend(on: Parameters<TestBody>[1], platform: string, pieces: { stream
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: `s${session}` }))
   on('session.load', (_, e) => {
-    if (e.id === undefined) session++ // 帶著編號的是回到同一個對話的前面，或換不過去
+    if (e.id === undefined) session++ // 帶著編號的是回到同一個對話的前面、換不過去，或接回以前的對話
+    else if (e.id === 's9') session = 9
     return { skip: '測試裡不能真的換' } // 換成功的回答只有 Claude Code 自己能給，所以外掛看的是編號
   })
   on('session.root', () => ({ value: '/code/a' }))
@@ -85,10 +86,11 @@ test('switching to another conversation in the same window moves the line to it'
   await opens[0]
   await $.session.load({ messages: [] })
   await opens[1]
-  await $.session.load({ messages: [] })
+  await $.session.load({ id: 's9' })
   await opens[2]
 
-  expect(seen.opened.map((argv) => argv[2])).toEqual(['s1', 's2', 's3'])
+  expect(seen.opened.map((argv) => argv[2])).toEqual(['s1', 's2', 's9'])
+  expect(seen.opened.map((argv) => argv.slice(7))).toEqual([[], ['--from', 's1'], ['--from', 's2']]) // App 正對著舊的說話，要知道換到哪裡
   expect(seen.closed[0]).toBe('s1')
   expect(seen.retries).toBe(0) // 舊的那條結束了不用再接，不然會同時有兩條
 })

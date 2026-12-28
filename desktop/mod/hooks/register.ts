@@ -59,13 +59,13 @@ async function listen($: EngineInterface, token: Child) {
   }
 }
 
-async function connect($: EngineInterface) {
+/** from 是換過來之前的對話：App 的對話框正對著它時，要跟著換過去。 */
+async function connect($: EngineInterface, from?: string) {
   const mine = ++round
   try {
     const [session, cwd, info] = [await $.session.id(), await $.session.root(), await $.session.info()]
-    const { token } = await $.process.open({
-      argv: [await program($), '--bridge', session, '--cwd', cwd, '--transcript', info.transcriptPath],
-    })
+    const argv = [await program($), '--bridge', session, '--cwd', cwd, '--transcript', info.transcriptPath]
+    const { token } = await $.process.open({ argv: from === undefined ? argv : [...argv, '--from', from] })
     if (mine === round) {
       bridge = token
       await listen($, token)
@@ -95,7 +95,7 @@ export const register: Register = (on) => {
     if ((await $.session.id()) !== before) {
       const old = bridge
       bridge = undefined
-      void connect($)
+      void connect($, before)
       if (old !== undefined) await $.process.close({ token: old }).catch(() => {})
     }
     return loaded

@@ -49,6 +49,9 @@ pub struct SessionInfo {
     pub cwd: String,
     #[serde(default)]
     pub title: String,
+    /// 同一個視窗換過對話（例如 `/clear`）：換之前是哪一個。第一次連上時說一次。
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -148,6 +151,15 @@ mod tests {
             Request::Work { session: "s1".into(), state: WorkState::Thinking, prompt: None }
         );
         assert!(parse("不是 JSON").is_err());
+    }
+
+    #[test]
+    fn a_conversation_says_which_one_it_replaced_only_when_it_did() {
+        let mut info = SessionInfo { session: "s".into(), cwd: "/a".into(), title: "標題".into(), from: String::new() };
+        assert_eq!(parse(r#"{"cmd":"session","session":"s","cwd":"/a","title":"標題"}"#).unwrap(), Request::Session(info.clone()));
+        assert!(!serde_json::to_string(&info).unwrap().contains("from"));
+        info.from = "old".into();
+        assert_eq!(parse(r#"{"cmd":"session","session":"s","cwd":"/a","title":"標題","from":"old"}"#).unwrap(), Request::Session(info));
     }
 
     #[test]

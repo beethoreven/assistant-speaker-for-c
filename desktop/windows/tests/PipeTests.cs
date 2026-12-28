@@ -45,6 +45,7 @@ public class PipeTests
         Assert.IsNull(reply["from_app"]);
         Assert.AreEqual("""{"ok":true,"from_app":true}""", Wire.Write(new Reply(true) { FromApp = true }));
         Assert.AreEqual("""{"cmd":"session","session":"s","cwd":"/a","title":"標題"}""", Wire.Write<Request>(new Request.Connect("s", "/a", "標題")));
+        Assert.AreEqual(new Request.Connect("s", "/a", From: "old"), Wire.Read<Request>("""{"cmd":"session","session":"s","cwd":"/a","from":"old"}"""));
     }
 
     // ---- 通道 ----

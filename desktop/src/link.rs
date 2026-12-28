@@ -48,14 +48,18 @@ fn connect() -> Option<UnixStream> {
     UnixStream::connect(socket_path(&store::state_dir())).ok().filter(same_program)
 }
 
-/// App 更新後，還在執行的舊程式要換成新的那一份，才會被認得。
-fn restart_if_replaced() {
+/// App 更新後，還在執行的舊程式要換成新的那一份，才會被認得。from 是還沒說的換對話之前是哪一個，說過就是空的。
+fn restart_if_replaced(from: &str) {
     let current = env::current_exe().ok();
     let running = program(process::id() as i32);
     if running.as_ref().is_none_or(|path| !path.exists() || current.as_ref() != Some(path))
         && let Some(path) = env::args_os().next()
     {
-        let _ = process::Command::new(path).args(env::args_os().skip(1)).exec();
+        let mut arguments: Vec<_> = env::args_os().skip(1).collect();
+        if from.is_empty() {
+            arguments.truncate(arguments.iter().position(|argument| argument == "--from").unwrap_or(arguments.len())); // 外掛放在最後面
+        }
+        let _ = process::Command::new(path).args(arguments).exec();
     }
 }
 
@@ -67,7 +71,7 @@ pub fn bridge() {
     let transcript = PathBuf::from(argument("--transcript"));
     let app: Arc<Mutex<Option<UnixStream>>> = Arc::default();
     let status = Arc::new(Mutex::new("idle".to_string()));
-    let hello = SessionInfo { session: argument("--bridge"), cwd: argument("--cwd"), title: title(&transcript) };
+    let mut hello = SessionInfo { session: argument("--bridge"), cwd: argument("--cwd"), title: title(&transcript), from: argument("--from") };
 
     // 對話 → App。標準輸入關閉代表對話結束了
     let (outgoing, last, shown, file) = (app.clone(), status.clone(), Mutex::new(hello.title.clone()), transcript.clone());
@@ -100,6 +104,7 @@ pub fn bridge() {
             if let Ok(reading) = stream.try_clone() {
                 if writeln!(&stream, "{line}").is_ok() {
                     *app.lock().unwrap() = Some(stream); // 先報上名字，才開始轉送消息
+                    hello.from.clear(); // 只說一次：之後舊的那個可能在別的視窗又打開了，對它說的話不能搬過來
                 }
                 send(&app, &SessionEvent::State { status: status.lock().unwrap().clone() });
                 for line in BufReader::new(reading).lines().map_while(Result::ok) {
@@ -109,7 +114,7 @@ pub fn bridge() {
             *app.lock().unwrap() = None;
         }
         thread::sleep(RETRY);
-        restart_if_replaced();
+        restart_if_replaced(&hello.from);
     }
 }
 

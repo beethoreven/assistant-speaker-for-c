@@ -89,8 +89,8 @@ pub struct Chat {
     started: Option<String>,
     /// 正在處理的這一輪是從 App 問的。
     mine: HashSet<String>,
-    /// 有話要送、還沒接上的對話，從什麼時候開始等。
-    since: HashMap<String, Instant>,
+    /// 有話要送、還沒接上的對話，從什麼時候開始等。照時鐘算，電腦睡著的時間也算在裡面。
+    since: HashMap<String, SystemTime>,
     clock: u64,
 }
 
@@ -102,6 +102,12 @@ impl Chat {
 
     pub fn open(&mut self, connection: u64, info: SessionInfo, send: Sender<String>) {
         let used = self.tick();
+        for session in self.late(SystemTime::now()) {
+            self.give_up(&session); // 電腦剛睡醒時，對話可能比定時的整理先接上
+        }
+        if !info.from.is_empty() {
+            self.follow(&info.from, &info.session);
+        }
         self.sessions.retain(|session| session.info.session != info.session); // 同一個對話重新連進來
         self.retry(&info.session);
         // 對方馬上會說自己忙不忙，知道之前先不送
@@ -112,6 +118,21 @@ impl Chat {
         if let Some(at) = self.sessions.iter().position(|session| session.connection == connection) {
             let id = self.sessions.remove(at).info.session;
             self.put_back(&id, "");
+            self.wait(&id);
+        }
+    }
+
+    /// 同一個視窗換了對話（例如 `/clear`）：還沒送到的跟過去，但是先停著。那是對著換掉之前的內容說的，要不要再送由使用者決定。
+    fn follow(&mut self, old: &str, new: &str) {
+        for item in self.queue.iter_mut().filter(|item| item.session == old && item.state != Delivery::Delivered) {
+            item.session = new.into();
+            if item.state == Delivery::Waiting {
+                item.problem = "這句是換對話之前說的，先停著沒有送".into();
+            }
+            item.state = Delivery::Unsure;
+        }
+        for one in &mut self.fresh {
+            one.known.insert(new.into()); // 編號雖然是新的，不是從這裡開的
         }
     }
 
@@ -148,16 +169,22 @@ impl Chat {
         self.queue.iter().map(|item| item.id + 1).max().unwrap_or(0).max(now)
     }
 
+    /// 從現在開始等這個對話接上。
+    fn wait(&mut self, session: &str) {
+        self.since.insert(session.into(), SystemTime::now());
+    }
+
     /// 使用者在 App 裡對某個對話說話：先排進去，能送的時候才送。
     pub fn say(&mut self, session: &str, text: &str) {
         let id = self.next();
-        self.since.remove(session); // 使用者剛說了話，重新等
+        self.wait(session); // 使用者剛說了話，重新等
         let (session, text) = (session.to_string(), text.trim().to_string());
         self.queue.push(Queued { id, session, text, state: Delivery::Waiting, problem: String::new(), delivered: None });
     }
 
     /// 開新對話：第一句話放進 Claude 的輸入框，由使用者在那裡送出。回傳先用的代號。
-    pub fn start(&mut self, text: &str, known: HashSet<String>) -> String {
+    pub fn start(&mut self, text: &str, mut known: HashSet<String>) -> String {
+        known.extend(self.sessions.iter().map(|session| session.info.session.clone()));
         let session = format!("{NEW}{}", self.next());
         self.say(&session, text);
         let text = self.take(&session).unwrap_or_default();
@@ -200,7 +227,7 @@ impl Chat {
         for item in self.queue.iter_mut().filter(|item| item.id == id && item.state == Delivery::Unsure) {
             item.state = Delivery::Waiting;
             item.problem.clear();
-            self.since.remove(&item.session);
+            self.since.insert(item.session.clone(), SystemTime::now());
         }
     }
 
@@ -235,7 +262,7 @@ impl Chat {
     }
 
     pub fn retry(&mut self, session: &str) {
-        self.since.remove(session);
+        self.wait(session);
         for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Waiting) {
             item.problem.clear();
         }
@@ -270,17 +297,23 @@ impl Chat {
         self.status(session).is_none() && self.queue.iter().any(|item| item.session == session && item.state == Delivery::Waiting && item.problem.is_empty())
     }
 
-    /// 等太久、還沒接上的對話。
-    pub fn late(&mut self, now: Instant) -> Vec<String> {
-        let waiting: HashSet<String> = self.queue.iter().filter(|item| self.asleep(&item.session)).map(|item| item.session.clone()).collect();
+    /// 等太久、還沒接上的對話。有原因停著的也算：不然哪天對話接上了，還是會自己送出去。
+    pub fn late(&mut self, now: SystemTime) -> Vec<String> {
+        let stuck = |item: &&Queued| item.state == Delivery::Waiting && !item.session.starts_with(NEW) && self.status(&item.session).is_none();
+        let waiting: HashSet<String> = self.queue.iter().filter(stuck).map(|item| item.session.clone()).collect();
         self.since.retain(|session, _| waiting.contains(session));
-        waiting.into_iter().filter(|session| now.saturating_duration_since(*self.since.entry(session.clone()).or_insert(now)) >= PATIENCE).collect()
+        let mut waited = |session: &String| {
+            let since = self.since.entry(session.clone()).or_insert(now);
+            *since = now.min(*since); // 時鐘往回調過，就從現在重新算
+            now.duration_since(*since).unwrap_or_default()
+        };
+        waiting.into_iter().filter(|session| waited(session) >= PATIENCE).collect()
     }
 
     /// 不再等它接上：排著的話停下來，由使用者決定要不要再送。
     pub fn give_up(&mut self, session: &str) {
         self.since.remove(session);
-        for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Waiting && item.problem.is_empty()) {
+        for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Waiting) {
             item.state = Delivery::Unsure;
             item.problem = "等了 10 分鐘，對話都沒有接上，這句先停著沒有送".into();
         }
@@ -583,7 +616,7 @@ mod tests {
     use std::sync::mpsc::channel;
 
     fn info(id: &str) -> SessionInfo {
-        SessionInfo { session: id.into(), cwd: format!("/code/{id}"), title: format!("標題 {id}") }
+        SessionInfo { session: id.into(), cwd: format!("/code/{id}"), title: format!("標題 {id}"), from: String::new() }
     }
 
     fn ask(tool: &str, input: Value) -> AskInfo {
@@ -722,11 +755,12 @@ mod tests {
     fn old_words_do_not_suddenly_go_out_when_the_conversation_wakes_much_later() {
         let mut chat = Chat::default();
         let (send, sent) = channel();
-        let start = Instant::now();
+        let start = SystemTime::now();
         chat.say("a", "一句話");
         assert!(chat.late(start).is_empty());
+        chat.since.insert("a".into(), start - PATIENCE);
         chat.say("a", "第二句"); // 又說了一句，重新等
-        assert!(chat.late(start + PATIENCE).is_empty());
+        assert!(chat.late(start).is_empty());
         assert_eq!(chat.late(start + PATIENCE * 2), ["a"]);
         chat.give_up("a");
         assert!(states(&chat) == [Delivery::Unsure, Delivery::Unsure] && chat.queue()[0].problem.contains("沒有接上"));
@@ -741,6 +775,79 @@ mod tests {
         status(&mut chat, 1, "busy"); // 接上了只是在忙的，等多久都可以
         chat.say("a", "忙完再說");
         assert!(chat.late(start).is_empty() && chat.late(start + PATIENCE * 9).is_empty());
+    }
+
+    /// 睡著的時候沒有人整理，醒來之後對話可能先接上。
+    #[test]
+    fn words_from_before_the_computer_slept_do_not_go_out_when_it_wakes() {
+        let mut chat = Chat::default();
+        let (send, sent) = channel();
+        let sleep = |chat: &mut Chat| chat.since.values_mut().for_each(|since| *since -= PATIENCE);
+        chat.say("a", "睡著之前說的");
+        sleep(&mut chat);
+        chat.open(1, info("a"), send.clone());
+        status(&mut chat, 1, "idle");
+        assert!(sent.try_recv().is_err() && states(&chat) == [Delivery::Unsure]);
+
+        let mut chat = Chat::default();
+        chat.open(1, info("a"), send.clone());
+        chat.say("a", "忙完再說"); // 接著線的時候排的，斷線之後才開始算
+        sleep(&mut chat);
+        chat.close(1);
+        chat.open(2, info("a"), send);
+        status(&mut chat, 2, "idle");
+        assert!(sent.try_recv().unwrap().contains("忙完再說"));
+    }
+
+    #[test]
+    fn words_stopped_for_a_reason_wait_no_longer_than_the_others() {
+        let mut chat = Chat::default();
+        let (send, sent) = channel();
+        chat.open(1, info("a"), send.clone());
+        chat.say("a", "按過停止");
+        status(&mut chat, 1, "idle");
+        sent.recv().unwrap();
+        chat.event(1, SessionEvent::Sent { id: 1, error: Some("the session was stopped".into()) });
+        chat.close(1);
+        chat.say("b", "打不開");
+        chat.could_not_open("b", "打不開");
+        let first = chat.start("開新對話", HashSet::new());
+        chat.could_not_open(&first, "打不開");
+        let now = SystemTime::now();
+        assert!(chat.late(now).is_empty());
+        assert!(chat.late(now - PATIENCE).is_empty()); // 時鐘往回調過，從那時候重新算
+        let mut late = chat.late(now);
+        late.sort();
+        assert_eq!(late, ["a", "b"]);
+        late.iter().for_each(|session| chat.give_up(session));
+        assert_eq!(states(&chat), [Delivery::Unsure, Delivery::Unsure, Delivery::Waiting]); // 新對話的第一句沒有地方可以自己送
+        chat.open(2, info("a"), send);
+        status(&mut chat, 2, "idle");
+        assert!(sent.try_recv().is_err());
+    }
+
+    #[test]
+    fn clearing_a_conversation_takes_the_words_along_but_does_not_send_them() {
+        let mut chat = Chat::default();
+        let (send, sent) = channel();
+        let first = chat.start("開始吧", HashSet::new());
+        chat.open(1, info("old"), send.clone());
+        for text in ["正在送", "排著"] {
+            chat.say("old", text);
+            status(&mut chat, 1, "idle");
+        }
+        sent.recv().unwrap();
+        chat.open(2, SessionInfo { from: "old".into(), ..info("new") }, send);
+        chat.close(1);
+        status(&mut chat, 2, "idle");
+        assert!(sent.try_recv().is_err());
+        let now: Vec<_> = chat.queue().iter().map(|item| (item.session.as_str(), item.state, item.problem.as_str())).collect();
+        assert_eq!(now, [(first.as_str(), Delivery::Sending, ""), ("new", Delivery::Unsure, ""), ("new", Delivery::Unsure, "這句是換對話之前說的，先停著沒有送")]);
+        assert!(!chat.work("new", WorkState::Thinking, Some("開始吧"))); // 換過去的不是從這裡開的新對話
+        let id = chat.queue()[2].id;
+        chat.again(id);
+        chat.pump();
+        assert!(sent.try_recv().unwrap().contains("排著"));
     }
 
     #[test]
@@ -798,11 +905,14 @@ mod tests {
     #[test]
     fn a_new_conversation_is_recognised_when_the_person_sends_it_in_claude() {
         let mut chat = Chat::default();
+        chat.open(1, info("linked"), channel().0); // 接著線，但是不在清單上
         let session = chat.start("開始吧", set(&["known"]));
         chat.placed(&session, "按 Enter");
         assert_eq!((states(&chat), chat.queue()[0].problem.as_str()), (vec![Delivery::Sending], "按 Enter"));
         assert!(!chat.work("other", WorkState::Thinking, Some("別的話")));
-        assert!(!chat.work("known", WorkState::Thinking, Some("開始吧"))); // 早就有的對話剛好說了同一句
+        for id in ["known", "linked"] {
+            assert!(!chat.work(id, WorkState::Thinking, Some("開始吧"))); // 早就有的對話剛好說了同一句
+        }
         assert!(chat.work("new", WorkState::Thinking, Some("開始吧")));
         assert_eq!(chat.take_started().as_deref(), Some("new"));
         let item = &chat.queue()[0];

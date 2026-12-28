@@ -29,6 +29,8 @@ static class App
     /// <summary>新對話的第一句由使用者在 Claude 送出：連結只能填好輸入框，不能替他按。</summary>
     private const string Placed = "放在 Claude 的輸入框裡了，在那裡確認資料夾、按 Enter 才會送出。";
     private const string Copied = "這句話太長，放不進 Claude 的輸入框，已經幫你複製。在 Claude 的新對話貼上、按 Enter 才會送出。";
+    /// <summary>不在桌面版清單上的對話（在終端機開的、封存或刪掉的），沒有連結可以打開。</summary>
+    private const string NotListed = "這個對話不在 Claude 的清單上，沒辦法從這裡打開。";
     private static Loading loading = new(null);
     private static Preferences preferences = new();
     private static List<Avatar> avatars = [];
@@ -42,16 +44,26 @@ static class App
     public static AppState State { get; private set; } = new();
     /// <summary>這台電腦上的對話，最近用過的排前面。</summary>
     public static List<Conversation> Library { get; private set; } = [];
+    /// <summary>原本在清單上，後來不見的：換掉、封存或刪掉了，說了也送不到。</summary>
+    private static readonly HashSet<string> left = [];
     /// <summary>清單讀完過一次。在那之前找不到對話，不代表它不在了。</summary>
     public static bool Browsed { get; private set; }
 
-    private static double Now => Environment.TickCount64 / 1000.0;
+    private static double Now => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000.0;
+
+    private static void Relist(List<Conversation> all, bool browsed = true)
+    {
+        left.UnionWith(Library.Select(c => c.Id));
+        left.ExceptWith(all.Select(c => c.Id));
+        (Library, Browsed) = (all, browsed);
+    }
 
 #if DEBUG
     /// <summary>截圖用的假資料。</summary>
     public static void Pretend(AppState state, List<Conversation> library, bool browsed = true)
     {
-        (State, Library, Browsed) = (state, library, browsed);
+        State = state;
+        Relist(library, browsed);
         Ui.Refresh();
     }
 #endif
@@ -303,8 +315,9 @@ static class App
 
     // ---- 對話 ----
 
-    /// <summary>接上的看對話自己回報的狀態；沒接上的只分得出有沒有人開著。</summary>
-    public static string Status(string session) => chat.Status(session) ?? (Library.Find(c => c.Id == session)?.Live == true ? "elsewhere" : "asleep");
+    /// <summary>接上的看對話自己回報的狀態；沒接上的只分得出有沒有人開著、還在不在。</summary>
+    public static string Status(string session) => chat.Status(session)
+        ?? (left.Contains(session) ? "gone" : Library.Find(c => c.Id == session)?.Live == true ? "elsewhere" : "asleep");
 
     public static string Name(string session) => Library.Find(c => c.Id == session)?.Name ?? State.Sessions.FirstOrDefault(s => s.Id == session)?.Name ?? "對話";
 
@@ -358,13 +371,19 @@ static class App
     /// 只在使用者按了之後叫：Claude 的視窗會跑到前面，不能自己一直跳出來。</summary>
     private static void Wake(string session)
     {
-        if (chat.Asleep(session) && !Conversations.Running(Store.Home).Contains(session)) Reveal(session);
+        if (!chat.Asleep(session)) return;
+        if (!Conversations.Running(Store.Home).Contains(session)) Reveal(session);
+        Browse(); // 清單可能是很久以前讀的，這個對話說不定已經不在了
     }
 
     /// <summary>在 Claude 裡打開。</summary>
     public static void Reveal(string id)
     {
-        if (Library.Find(c => c.Id == id) is not { } conversation) return;
+        if (Library.Find(c => c.Id == id) is not { } conversation)
+        {
+            Stage.Note(NotListed);
+            return;
+        }
         try { Claude.Open(Claude.Existing(conversation)); }
         catch (ServiceError problem)
         {
@@ -376,13 +395,13 @@ static class App
     /// <summary>在 Claude 開一個新對話，話放在輸入框裡，由使用者在那裡送出；打不開就告訴使用者，並把那句話還給他。</summary>
     public static void Start(string folder, string text)
     {
-        var known = Library.Select(c => c.Id).ToHashSet();
+        var known = Library.Select(c => c.Id).Concat(Conversations.Running(Store.Home)).ToHashSet();
         var session = With(c => c.Start(text, known));
         var (link, whole) = Claude.Begin(folder, text);
         try
         {
-            if (!whole && !Ui.Copy(text)) throw new ServiceError("這句話太長，要先複製，可是剪貼簿被別的程式占著。請再試一次。");
             Claude.Open(link);
+            if (!whole && !Ui.Copy(text)) throw new ServiceError("Claude 打開了，可是這句話太長，要用複製的，剪貼簿卻被別的程式占著。請再送一次。");
             var how = whole ? Placed : Copied;
             With(c => c.Placed(session, how));
             Stage.Note(how);
@@ -424,7 +443,7 @@ static class App
             {
                 again = false;
                 var (all, archived) = await Task.Run(() => Conversations.Read(Store.Home, Store.Folder));
-                (Library, Browsed) = (all, true);
+                Relist(all);
                 With(c => c.Shelve(archived)); // 介面也在這裡更新：「跟人物對話」剛打開時，畫面也要跟著變
             }
         }
@@ -482,7 +501,13 @@ static class App
             await using (left.Register(() => main.BeginInvoke(() => With(c => c.Dismiss(id))))) return await answer.Task;
         }
 
-        public void Open(long connection, Request.Connect info, Func<string, bool> send) => main.BeginInvoke(() => With(c => c.Open(connection, info, send)));
+        public void Open(long connection, Request.Connect info, Func<string, bool> send) => main.BeginInvoke(() =>
+        {
+            With(c => c.Open(connection, info, send));
+            if (info.From is not { } old) return;
+            Talk.Moved(old, info.Session);
+            Browse();
+        });
         public void Event(long connection, SessionEvent what) => main.BeginInvoke(() => With(c => c.Event(connection, what)));
 
         public void Close(long connection) => main.BeginInvoke(() =>

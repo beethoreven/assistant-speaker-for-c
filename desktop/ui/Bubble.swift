@@ -57,6 +57,7 @@ struct StatusDot: View {
         case "waiting": (.red, "在等你")
         case "asleep": (Color.secondary.opacity(0.45), "休息中")
         case "elsewhere": (.yellow, "在 Claude 裡開著，還沒接上")
+        case "gone": (Color.secondary.opacity(0.45), "已經不在清單上")
         default: (.green, "已接上")
         }
     }

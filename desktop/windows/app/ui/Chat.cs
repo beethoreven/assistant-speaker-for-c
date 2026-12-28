@@ -33,6 +33,7 @@ static class Talk
         set
         {
             (place, Note, Sent) = (value, "", null);
+            if (value is Place.Inside) App.Browse(); // 對話框可能已經開很久了
             Ui.Refresh();
         }
     }
@@ -80,12 +81,26 @@ static class Talk
                 (Sent, Text, Note) = (words, "", "正在打開 Claude……");
                 App.Start(folder, words);
                 break;
+            case Place.Existing(var session, _) when App.Status(session) == "gone":
+                Note = Gone + "打好的字會留著。";
+                App.Browse();
+                break;
             case Place.Existing(var session, _): // 先排進去，由主程式保管到確定送到為止
                 (Text, Note) = ("", "");
                 App.Say(session, words);
                 break;
         }
         Ui.Refresh();
+    }
+
+    internal const string Gone = "這個對話已經換掉、封存或刪掉了，請回上一步重新選。";
+
+    /// <summary>Claude 的視窗換了對話（例如 /clear）。正對著舊的那一個，就跟過去。</summary>
+    public static void Moved(string old, string session)
+    {
+        if (place is not Place.Existing(var at, var from) || at != old) return;
+        Where = new Place.Existing(session, from);
+        Note = "Claude 那邊換了對話，接下來的話會送到換過去的那一個。";
     }
 
     /// <summary>使用者在 Claude 送出，新對話開始了。是剛才寫的那一個，之後就對著它說。</summary>
@@ -155,7 +170,7 @@ static class ChatView
 
     /// <summary>不在任何對話裡的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。</summary>
     private static UIElement? Stranded(Queued[] items) => items.Length == 0 ? null : Kit.Column(6, Kit.Line(),
-        Kit.Column(1, Kit.Callout("還沒送到的話"), Kit.Caption("新對話還沒有開始，或對話封存、刪掉了。").Muted()),
+        Kit.Column(1, Kit.Callout("還沒送到的話"), Kit.Caption("新對話還沒有開始，或對話封存、刪掉了。在 Claude 改過內容才送出的，這裡認不出來，按「不送了」就好。").Muted()),
         Scroll(items.Select(item => (UIElement)Kit.Row(10,
             Kit.Column(1, Kit.Caption(item.Text.ReplaceLineEndings(" ")).One(), Reason(item) is { Length: > 0 } reason ? Kit.Small(reason).Ink("Warn").One() : null).Fill().Tip($"{item.Text}\n\n{Reason(item)}".Trim()),
             Small("複製", () =>
@@ -272,6 +287,7 @@ static class ChatView
     {
         "asleep" => "這個對話還沒醒，醒了就會自動送過去。沒有動靜時，在 Claude 打開它，在輸入框打一個字就會醒。",
         "elsewhere" => "這個對話在 Claude 裡開著，還沒接上。等一下還是沒接上的話，把 Claude 結束再重新打開一次。",
+        "gone" => Talk.Gone,
         _ => null,
     };
 

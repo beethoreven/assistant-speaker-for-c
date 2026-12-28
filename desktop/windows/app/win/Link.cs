@@ -43,7 +43,7 @@ static class Link
     public static async Task Bridge(string[] args)
     {
         var transcript = Argument(args, "--transcript");
-        var hello = new Request.Connect(Argument(args, "--bridge"), Argument(args, "--cwd"));
+        var hello = new Request.Connect(Argument(args, "--bridge"), Argument(args, "--cwd"), From: Argument(args, "--from") is { Length: > 0 } old ? old : null);
         NamedPipeClientStream? app = null;
         var sending = new SemaphoreSlim(1, 1);
         var (status, shown) = ("idle", "");
@@ -88,6 +88,7 @@ static class Link
                         shown = Title(transcript);
                         await pipe.WriteAsync(Utf8.GetBytes(Wire.Write<Request>(hello with { Title = shown }) + "\n"));
                         app = pipe; // 先報上名字，才開始轉送消息
+                        hello = hello with { From = null }; // 只說一次：之後舊的那個可能在別的視窗又打開了，對它說的話不能搬過來
                         await Send(new SessionEvent.State(status));
                         using var reader = new StreamReader(pipe, Utf8, leaveOpen: true);
                         while (await reader.ReadLineAsync() is { } line) Output(line); // 由對話裡的那一端讀取

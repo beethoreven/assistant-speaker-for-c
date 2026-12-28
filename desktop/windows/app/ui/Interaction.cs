@@ -65,6 +65,7 @@ static class StatusDot
         "waiting" => ("Bad", "在等你"),
         "asleep" => ("Track", "休息中"),
         "elsewhere" => ("Warn", "在 Claude 裡開著，還沒接上"),
+        "gone" => ("Track", "已經不在清單上"),
         _ => ("Good", "已接上"),
     };
 

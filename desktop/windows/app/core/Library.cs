@@ -39,7 +39,6 @@ static class Conversations
     {
         var live = Running(home);
         var found = new Dictionary<string, Conversation>();
-        foreach (var own in Remembered(state)) found[own.Id] = new(own.Id, own.Title, Project(own.Folder), false, own.Used, live.Contains(own.Id));
         var archived = new HashSet<string>();
         var files = (places ?? Places()).SelectMany(Children).SelectMany(Children).SelectMany(Children).Where(f => Path.GetFileName(f).StartsWith("local_") && f.EndsWith(".json"));
         foreach (var file in files)
@@ -49,6 +48,8 @@ static class Conversations
             else found[one.Id] = one with { Live = live.Contains(one.Id) };
         }
         archived.ExceptWith(found.Keys);
+        foreach (var own in Remembered(state).Where(own => !archived.Contains(own.Id))) // 在 Claude 裡打開過的，以那邊的為準
+            found.TryAdd(own.Id, new(own.Id, own.Title, Project(own.Folder), false, own.Used, live.Contains(own.Id)));
         return ([.. found.Values.OrderByDescending(c => c.Used).ThenBy(c => c.Id, StringComparer.Ordinal)], archived);
     }
 

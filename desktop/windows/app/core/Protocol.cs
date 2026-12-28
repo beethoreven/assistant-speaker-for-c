@@ -49,7 +49,8 @@ abstract record Request
     public sealed record Quit : Request;
     public sealed record Look : Request;
     /// <summary>一個對話連進來，之後這條連線雙向使用：App 送 Prompt，對方送 SessionEvent。</summary>
-    public sealed record Connect(string Session, string Cwd, string Title = "") : Request;
+    /// <param name="From">同一個視窗換過對話（例如 /clear）：換之前是哪一個。第一次連上時說一次。</param>
+    public sealed record Connect(string Session, string Cwd, string Title = "", string? From = null) : Request;
     /// <summary>Claude 在等使用者選擇或允許；使用者回答後才回覆。</summary>
     /// <param name="Unattended">Claude Code 說這個對話沒有人在看。</param>
     public sealed record Ask(string Session, string Tool, JsonNode? Input = null, string Cwd = "", bool Unattended = false) : Request;

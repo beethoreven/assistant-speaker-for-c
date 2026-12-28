@@ -144,10 +144,11 @@ public class ChatTests
     {
         chat.Say("a", "一句話");
         Assert.IsEmpty(chat.Late());
+        time = 300;
         chat.Say("a", "第二句"); // 又說了一句，重新等
         time = 600;
         Assert.IsEmpty(chat.Late());
-        time = 1200;
+        time = 900;
         CollectionAssert.AreEqual(new[] { "a" }, chat.Late());
         chat.GiveUp("a");
         CollectionAssert.AreEqual(new[] { Delivery.Unsure, Delivery.Unsure }, States);
@@ -164,6 +165,76 @@ public class ChatTests
         Assert.IsEmpty(chat.Late());
         time = 9999;
         Assert.IsEmpty(chat.Late());
+    }
+
+    /// <summary>睡著的時候沒有人整理，醒來之後對話可能先接上。</summary>
+    [TestMethod]
+    public void Words_from_before_the_computer_slept_do_not_go_out_when_it_wakes()
+    {
+        chat.Say("a", "睡著之前說的");
+        time = 600;
+        chat.Open(1, Info("a"), Send);
+        Status(1, "idle");
+        Assert.IsEmpty(sent);
+        CollectionAssert.AreEqual(new[] { Delivery.Unsure }, States);
+
+        chat = new(() => time);
+        chat.Open(1, Info("a"), Send);
+        chat.Say("a", "忙完再說"); // 接著線的時候排的，斷線之後才開始算
+        time = 1200;
+        chat.Close(1);
+        chat.Open(2, Info("a"), Send);
+        Status(2, "idle");
+        Assert.Contains("忙完再說", sent.Single());
+    }
+
+    [TestMethod]
+    public void Words_stopped_for_a_reason_wait_no_longer_than_the_others()
+    {
+        time = 1000;
+        chat.Open(1, Info("a"), Send);
+        chat.Say("a", "按過停止");
+        Status(1, "idle");
+        chat.Event(1, new SessionEvent.Sent(1, "the session was stopped"));
+        chat.Close(1);
+        chat.Say("b", "打不開");
+        chat.CouldNotOpen("b", "打不開");
+        chat.CouldNotOpen(chat.Start("開新對話", Nobody), "打不開");
+        Assert.IsEmpty(chat.Late());
+        time = 400;
+        Assert.IsEmpty(chat.Late()); // 時鐘往回調過，從那時候重新算
+        time = 1000;
+        var late = chat.Late();
+        CollectionAssert.AreEquivalent(new[] { "a", "b" }, late);
+        foreach (var session in late) chat.GiveUp(session);
+        CollectionAssert.AreEqual(new[] { Delivery.Unsure, Delivery.Unsure, Delivery.Waiting }, States); // 新對話的第一句沒有地方可以自己送
+        sent.Clear();
+        chat.Open(2, Info("a"), Send);
+        Status(2, "idle");
+        Assert.IsEmpty(sent);
+    }
+
+    [TestMethod]
+    public void Clearing_a_conversation_takes_the_words_along_but_does_not_send_them()
+    {
+        var first = chat.Start("開始吧", Nobody);
+        chat.Open(1, Info("old"), Send);
+        foreach (var text in new[] { "正在送", "排著" })
+        {
+            chat.Say("old", text);
+            Status(1, "idle");
+        }
+        sent.Clear();
+        chat.Open(2, Info("new") with { From = "old" }, Send);
+        chat.Close(1);
+        Status(2, "idle");
+        Assert.IsEmpty(sent);
+        CollectionAssert.AreEqual(new[] { (first, Delivery.Sending, ""), ("new", Delivery.Unsure, ""), ("new", Delivery.Unsure, "這句是換對話之前說的，先停著沒有送") },
+            chat.Queue.Select(q => (q.Session, q.State, q.Problem)).ToArray());
+        Assert.IsFalse(chat.Work("new", Work.Thinking, "開始吧")); // 換過去的不是從這裡開的新對話
+        chat.Again(chat.Queue[2].Id);
+        chat.Pump();
+        Assert.Contains("排著", sent.Single());
     }
 
     [TestMethod]
@@ -258,16 +329,42 @@ public class ChatTests
         CollectionAssert.AreEqual(new[] { 1L, 4L, 5L }, Talk.Stranded().Select(q => q.Id).ToArray());
         App.Pretend(new(), []);
     }
+
+    [TestMethod]
+    public void The_view_follows_a_cleared_conversation_and_says_when_one_is_gone()
+    {
+        static Conversation One(string id) => new(id, "", "", false, 0, false);
+        App.Pretend(new(), [One("a"), One("b")]);
+        (Talk.Where, Talk.Text) = (new Place.Existing("a", "c"), "打到一半");
+        Talk.Moved("other", "new"); // 別的視窗換的
+        Assert.AreEqual(new Place.Existing("a", "c"), Talk.Where);
+        Talk.Moved("a", "new");
+        Assert.AreEqual(new Place.Existing("new", "c"), Talk.Where);
+        Assert.AreEqual("打到一半", Talk.Text);
+        Assert.Contains("換了對話", Talk.Note);
+        Assert.AreEqual("asleep", App.Status("new")); // 清單上還沒有，不代表不在了
+
+        App.Pretend(new(), [One("a")]);
+        Talk.Where = new Place.Existing("b", "c");
+        Talk.Send();
+        Assert.AreEqual(("gone", "打到一半"), (App.Status("b"), Talk.Text)); // 送不到的不收走
+        Assert.Contains("請回上一步重新選", Talk.Note);
+        App.Pretend(new(), [One("a"), One("b")]);
+        Assert.AreEqual("asleep", App.Status("b"));
+        App.Pretend(new(), []);
+        (Talk.Where, Talk.Text) = (new Place.Categories(), "");
+    }
 #endif
 
     [TestMethod]
     public void A_new_conversation_is_recognised_when_the_person_sends_it_in_claude()
     {
+        chat.Open(1, Info("linked"), Send); // 接著線，但是不在清單上
         var session = chat.Start("開始吧", new HashSet<string> { "known" });
         chat.Placed(session, "按 Enter");
         Assert.AreEqual((Delivery.Sending, "按 Enter"), (chat.Unsent().Single().State, chat.Queue[0].Problem)); // 開始之前也留著
         Assert.IsFalse(chat.Work("other", Work.Thinking, "別的話"));
-        Assert.IsFalse(chat.Work("known", Work.Thinking, "開始吧")); // 早就有的對話剛好說了同一句
+        foreach (var id in new[] { "known", "linked" }) Assert.IsFalse(chat.Work(id, Work.Thinking, "開始吧")); // 早就有的對話剛好說了同一句
         Assert.IsTrue(chat.Work("new", Work.Thinking, "開始吧"));
         Assert.AreEqual("new", chat.TakeStarted());
         Assert.AreEqual(("new", Delivery.Delivered, ""), (chat.Queue[0].Session, chat.Queue[0].State, chat.Queue[0].Problem));

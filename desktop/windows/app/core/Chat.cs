@@ -64,7 +64,7 @@ sealed class Chat(Func<double> now)
     }
 
     /// <summary>從 App 開的新對話，使用者還沒在 Claude 送出第一句。Session 是先用的代號；Known 是那時候已經有的對話。</summary>
-    private sealed record Fresh(string Session, string Text, IReadOnlySet<string> Known);
+    private sealed record Fresh(string Session, string Text, HashSet<string> Known);
 
     private sealed record Asked(long Id, Request.Ask Info, TaskCompletionSource<JsonNode?> Answer);
 
@@ -74,7 +74,7 @@ sealed class Chat(Func<double> now)
     private readonly List<Fresh> fresh = [];
     /// <summary>正在處理的這一輪是從 App 問的。</summary>
     private readonly HashSet<string> mine = [];
-    /// <summary>有話要送、還沒接上的對話，從什麼時候開始等。</summary>
+    /// <summary>有話要送、還沒接上的對話，從什麼時候開始等。照時鐘算，電腦睡著的時間也算在裡面。</summary>
     private readonly Dictionary<string, double> since = [];
     /// <summary>剛認出來、還沒處理的那一個。</summary>
     private string? started;
@@ -89,6 +89,8 @@ sealed class Chat(Func<double> now)
 
     public void Open(long connection, Request.Connect info, Func<string, bool> send)
     {
+        foreach (var session in Late()) GiveUp(session); // 電腦剛睡醒時，對話可能比定時的整理先接上
+        if (info.From is { } old) Follow(old, info.Session);
         sessions.RemoveAll(s => s.Id == info.Session); // 同一個對話重新連進來
         Retry(info.Session);
         sessions.Add(new(connection, info, ++clock, send)); // 對方馬上會說自己忙不忙，知道之前先不送
@@ -99,6 +101,17 @@ sealed class Chat(Func<double> now)
         if (sessions.Find(s => s.Connection == connection) is not { } session) return;
         sessions.Remove(session);
         PutBack(session.Id, "");
+        since[session.Id] = now();
+    }
+
+    /// <summary>同一個視窗換了對話（例如 /clear）：還沒送到的跟過去，但是先停著。那是對著換掉之前的內容說的，要不要再送由使用者決定。</summary>
+    private void Follow(string old, string session)
+    {
+        Change(q => q.Session == old && q.State != Delivery.Delivered, q => q with
+        {
+            Session = session, State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "這句是換對話之前說的，先停著沒有送" : q.Problem,
+        });
+        foreach (var one in fresh) one.Known.Add(session); // 編號雖然是新的，不是從這裡開的
     }
 
     /// <summary>收到對話的消息。</summary>
@@ -133,7 +146,7 @@ sealed class Chat(Func<double> now)
     /// <summary>使用者在 App 裡對某個對話說話：先排進去，能送的時候才送。</summary>
     public void Say(string session, string text)
     {
-        since.Remove(session); // 使用者剛說了話，重新等
+        since[session] = now(); // 使用者剛說了話，重新等
         queue.Add(new(Math.Max(queue.Count == 0 ? 0 : queue.Max(q => q.Id) + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), session, text.Trim()));
     }
 
@@ -142,7 +155,7 @@ sealed class Chat(Func<double> now)
     {
         var session = Queued.New + Guid.NewGuid().ToString("N");
         Say(session, text);
-        fresh.Add(new(session, Take(session) ?? "", known));
+        fresh.Add(new(session, Take(session) ?? "", [.. known, .. sessions.Select(s => s.Id)]));
         return session;
     }
 
@@ -168,7 +181,7 @@ sealed class Chat(Func<double> now)
     public void Again(long id)
     {
         if (queue.Find(q => q.Id == id && q.State == Delivery.Unsure) is not { } item) return;
-        since.Remove(item.Session);
+        since[item.Session] = now();
         Change(q => q.Id == id, q => q with { State = Delivery.Waiting, Problem = "" });
     }
 
@@ -190,7 +203,7 @@ sealed class Chat(Func<double> now)
 
     public void Retry(string session)
     {
-        since.Remove(session);
+        since[session] = now();
         Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { Problem = "" });
     }
 
@@ -214,12 +227,12 @@ sealed class Chat(Func<double> now)
     /// <summary>有話要送，對話卻沒有接上。</summary>
     public bool Asleep(string session) => Status(session) is null && queue.Any(q => q.Session == session && q.State == Delivery.Waiting && q.Problem.Length == 0);
 
-    /// <summary>等太久、還沒接上的對話。</summary>
+    /// <summary>等太久、還沒接上的對話。有原因停著的也算：不然哪天對話接上了，還是會自己送出去。</summary>
     public string[] Late()
     {
-        var waiting = queue.Select(q => q.Session).Distinct().Where(Asleep).ToArray();
+        var waiting = queue.Where(q => q.State == Delivery.Waiting && !q.First && Status(q.Session) is null).Select(q => q.Session).ToHashSet();
         foreach (var gone in since.Keys.Except(waiting).ToArray()) since.Remove(gone);
-        foreach (var session in waiting) since.TryAdd(session, now());
+        foreach (var session in waiting) since[session] = Math.Min(since.GetValueOrDefault(session, now()), now()); // 時鐘往回調過，就從現在重新算
         return [.. waiting.Where(s => now() - since[s] >= Patience)];
     }
 
@@ -227,7 +240,7 @@ sealed class Chat(Func<double> now)
     public void GiveUp(string session)
     {
         since.Remove(session);
-        Change(q => q.Session == session && q.State == Delivery.Waiting && q.Problem.Length == 0, q => q with { State = Delivery.Unsure, Problem = "等了 10 分鐘，對話都沒有接上，這句先停著沒有送" });
+        Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { State = Delivery.Unsure, Problem = "等了 10 分鐘，對話都沒有接上，這句先停著沒有送" });
     }
 
     private void PutBack(string session, string problem) =>

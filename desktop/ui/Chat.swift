@@ -51,11 +51,20 @@ extension QueueItem {
         didSet {
             note = ""
             sent = nil
+            if case .list = place { App.shared.send("browse") } // 對話框可能已經開很久了
         }
     }
-    var library: [Conversation] = [] { didSet { browsed = true } }
+    var library: [Conversation] = [] {
+        didSet {
+            browsed = true
+            left.formUnion(oldValue.map(\.id))
+            left.subtract(library.map(\.id))
+        }
+    }
     /// 清單讀完過一次。在那之前找不到對話，不代表它不在了。
     private var browsed = false
+    /// 原本在清單上，後來不見的：換掉、封存或刪掉了，說了也送不到。
+    private var left: Set<String> = []
     /// Claude Code 已經信任的資料夾。還沒有對話的也要列出來，才能在那裡開新對話。
     private(set) var trusted: Set<String> = []
     /// 剛才開新對話送出的那句話。離開那個畫面就清掉：之後才開始或沒開成，都不能動到使用者現在的畫面。
@@ -88,9 +97,10 @@ extension QueueItem {
 
     func conversation(_ id: String) -> Conversation? { library.first { $0.id == id } }
 
-    /// 接上的看對話自己回報的狀態；沒接上的只分得出有沒有人開著。
+    /// 接上的看對話自己回報的狀態；沒接上的只分得出有沒有人開著、還在不在。
     func status(_ id: String) -> String {
         if let session = App.shared.state.sessions.first(where: { $0.id == id }) { return session.status }
+        if left.contains(id) { return "gone" }
         return conversation(id)?.live == true ? "elsewhere" : "asleep"
     }
 
@@ -135,11 +145,23 @@ extension QueueItem {
             sent = words
             text = ""
             note = "正在打開 Claude……"
+        case .existing(let id) where status(id) == "gone":
+            note = Self.gone + "打好的字會留著。"
+            App.shared.send("browse")
         case .existing(let id): // 先排進去，由主程式保管到確定送到為止
             App.shared.send("say", ["session": id, "text": words])
             text = ""
             note = ""
         }
+    }
+
+    static let gone = "這個對話已經換掉、封存或刪掉了，請回上一步重新選。"
+
+    /// Claude 的視窗換了對話（例如 /clear）。正對著舊的那一個，就跟過去。
+    func moved(from old: String, to new: String) {
+        guard case .compose(.existing(old), let category) = place else { return }
+        place = .compose(.existing(new), from: category)
+        note = "Claude 那邊換了對話，接下來的話會送到換過去的那一個。"
     }
 
     /// 使用者在 Claude 送出，新對話開始了。是剛才寫的那一個，之後就對著它說。
@@ -313,7 +335,8 @@ private struct Stranded: View {
         Divider()
         VStack(alignment: .leading, spacing: 1) {
             Text("還沒送到的話").font(.callout)
-            Text("新對話還沒有開始，或對話封存、刪掉了。").font(.caption).foregroundStyle(.secondary)
+            Text("新對話還沒有開始，或對話封存、刪掉了。在 Claude 改過內容才送出的，這裡認不出來，按「不送了」就好。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         Scrolling(limit: 150) {
             ForEach(items) { item in
@@ -437,6 +460,7 @@ private struct QueueList: View {
         switch talk.status(session) {
         case "asleep": "這個對話還沒醒，醒了就會自動送過去。沒有動靜時，在 Claude 打開它，在輸入框打一個字就會醒。"
         case "elsewhere": "這個對話在 Claude 裡開著，還沒接上。等一下還是沒接上的話，把 Claude 結束再重新打開一次。"
+        case "gone": Talk.gone
         default: nil
         }
     }

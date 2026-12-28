@@ -54,21 +54,6 @@ pub fn read(home: &Path, state: &Path) -> (Vec<Conversation>, HashSet<String>) {
     let live = running(home);
     let mut found: HashMap<String, Conversation> = HashMap::new();
     let mut archived: HashSet<String> = HashSet::new();
-    for own in own(state) {
-        found.insert(
-            own.id.clone(),
-            Conversation {
-                live: live.contains(&own.id),
-                folder: project(&own.folder),
-                title: own.title,
-                starred: false,
-                used: own.used,
-                desktop: None,
-                archived: false,
-                id: own.id,
-            },
-        );
-    }
     for account in children(&home.join(DESKTOP)) {
         for organisation in children(&account) {
             for file in children(&organisation) {
@@ -86,6 +71,24 @@ pub fn read(home: &Path, state: &Path) -> (Vec<Conversation>, HashSet<String>) {
         }
     }
     archived.retain(|id| !found.contains_key(id));
+    for own in own(state) {
+        if archived.contains(&own.id) || found.contains_key(&own.id) {
+            continue; // 在 Claude 裡打開過，以那邊的為準
+        }
+        found.insert(
+            own.id.clone(),
+            Conversation {
+                live: live.contains(&own.id),
+                folder: project(&own.folder),
+                title: own.title,
+                starred: false,
+                used: own.used,
+                desktop: None,
+                archived: false,
+                id: own.id,
+            },
+        );
+    }
     let mut all: Vec<Conversation> = found.into_values().collect();
     all.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.id.cmp(&b.id)));
     (all, archived)
@@ -193,7 +196,8 @@ mod tests {
         put(&home, "3", &json!({"cliSessionId": "three", "title": "封存的", "cwd": a, "isArchived": true}));
         put(&home, "4", &json!({"title": "還沒開始的", "cwd": a}));
         fs::write(home.join(DESKTOP).join("account/organisation/local_5.json"), "壞掉").unwrap();
-        fs::write(state.join(OWN), json!([{"id": "own", "title": "以前在背景開的", "folder": a, "used": 2}]).to_string()).unwrap();
+        let own = |id: &str| json!({"id": id, "title": "以前在背景開的", "folder": a, "used": 2});
+        fs::write(state.join(OWN), json!([own("own"), own("one"), own("three")]).to_string()).unwrap(); // 後兩個在 Claude 裡打開過，以那邊的為準
         fs::write(home.join(LIVE).join("1.json"), json!({"pid": std::process::id(), "sessionId": "one", "entrypoint": "claude-desktop"}).to_string()).unwrap();
         fs::write(home.join(LIVE).join("2.json"), json!({"pid": 99_999_999, "sessionId": "two"}).to_string()).unwrap(); // 已經不在的程式
         let left = home.join(LIVE).join("3.json"); // 編號被別的程式拿去用了：檔案比那支程式還舊

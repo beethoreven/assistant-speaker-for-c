@@ -108,7 +108,8 @@ public class StoreTests
         Listed("3", new() { ["cliSessionId"] = "three", ["title"] = "封存的", ["cwd"] = a, ["isArchived"] = true });
         Listed("4", new() { ["title"] = "還沒開始的", ["cwd"] = a });
         Put("list/account/organisation/local_5.json", "壞掉");
-        Put("state/desktop-chats.json", new JsonArray(new JsonObject { ["id"] = "own", ["title"] = "以前在背景開的", ["folder"] = a, ["used"] = 2 }).ToJsonString());
+        JsonObject Own(string id) => new() { ["id"] = id, ["title"] = "以前在背景開的", ["folder"] = a, ["used"] = 2 };
+        Put("state/desktop-chats.json", new JsonArray(Own("own"), Own("one"), Own("three")).ToJsonString()); // 後兩個在 Claude 裡打開過，以那邊的為準
         Put(".claude/sessions/1.json", $$"""{"pid": {{Environment.ProcessId}}, "sessionId": "one", "entrypoint": "claude-desktop"}""");
         Put(".claude/sessions/2.json", """{"pid": 99999999, "sessionId": "two"}"""); // 已經不在的程式
         Put(".claude/sessions/3.json", $$"""{"pid": {{Environment.ProcessId}}, "procStart": "123", "sessionId": "own"}"""); // 編號被別的程式拿去用了

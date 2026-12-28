@@ -37,7 +37,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 const PIXELS_PER_POINT: f64 = 2.0;
 const HEIGHT_RATIO: f64 = 1.32;
@@ -47,6 +47,8 @@ const ICON: &[u8] = include_bytes!("../../assets/menubar.png");
 /// 新對話的第一句由使用者在 Claude 送出：連結只能填好輸入框，不能替他按。
 const PLACED: &str = "放在 Claude 的輸入框裡了，在那裡確認資料夾、按 Enter 才會送出。";
 const COPIED: &str = "這句話太長，放不進 Claude 的輸入框，已經幫你複製。在 Claude 的新對話貼上、按 Enter 才會送出。";
+/// 不在桌面版清單上的對話（在終端機開的、封存或刪掉的），沒有連結可以打開。
+const NOT_LISTED: &str = "這個對話不在 Claude 的清單上，沒辦法從這裡打開。";
 /// 拖動人物時，停下來這麼久才存位置。
 const SETTLED: Duration = Duration::from_millis(500);
 /// 螢幕的配置變了之後，這段時間裡的移動當成系統搬的，不是使用者擺的。
@@ -318,9 +320,13 @@ impl Controller {
     /// 有話要送、對話卻在休息：在 Claude 裡打開它，醒了就會接上，話自己送過去。
     /// 只在使用者按了之後叫：Claude 的視窗會跑到前面，不能自己一直跳出來。
     fn wake(&self, session: &str) {
-        if self.ivars().state.borrow().chat.asleep(session) && !library::running(&library::home()).contains(session) {
+        if !self.ivars().state.borrow().chat.asleep(session) {
+            return;
+        }
+        if !library::running(&library::home()).contains(session) {
             self.reveal(session);
         }
+        browse(); // 清單可能是很久以前讀的，這個對話說不定已經不在了
     }
 
     fn act(&self, action: Action) {
@@ -366,7 +372,8 @@ impl Controller {
 
     /// 在 Claude 開一個新對話，話放在輸入框裡，由使用者在那裡送出；打不開就告訴使用者，並把那句話還給他。
     fn start(&self, folder: PathBuf, text: String) {
-        let known = self.ivars().state.borrow().library.iter().map(|conversation| conversation.id.clone()).collect();
+        let mut known = library::running(&library::home());
+        known.extend(self.ivars().state.borrow().library.iter().map(|conversation| conversation.id.clone()));
         let session = self.chat(|chat| chat.start(&text, known));
         let (link, whole) = claude::begin(&folder, &text);
         thread::spawn(move || {
@@ -410,7 +417,7 @@ impl Controller {
         if self.ivars().state.borrow_mut().chat.forget_delivered() {
             self.show_state();
         }
-        let late = self.ivars().state.borrow_mut().chat.late(Instant::now());
+        let late = self.ivars().state.borrow_mut().chat.late(SystemTime::now());
         for session in late {
             self.chat(|chat| chat.give_up(&session));
         }
@@ -418,7 +425,10 @@ impl Controller {
 
     /// 在 Claude 裡打開。
     fn reveal(&self, id: &str) {
-        let Some(conversation) = self.conversation(id) else { return };
+        let Some(conversation) = self.conversation(id) else {
+            ui::update(&json!({"note": NOT_LISTED}));
+            return;
+        };
         thread::spawn(move || {
             if let Err(error) = claude::open(&claude::existing(&conversation)) {
                 on_main(move |controller| {
@@ -582,7 +592,14 @@ impl Controller {
                 self.began();
                 self.send(Message::Work { session, state });
             }
-            Command::Open(connection, info, send) => self.chat(|chat| chat.open(connection, info, send)),
+            Command::Open(connection, info, send) => {
+                let moved = (!info.from.is_empty()).then(|| json!({"moved": {"from": info.from, "to": info.session}}));
+                self.chat(|chat| chat.open(connection, info, send));
+                if let Some(moved) = moved {
+                    ui::update(&moved);
+                    browse();
+                }
+            }
             Command::Event(connection, event) => {
                 self.chat(|chat| chat.event(connection, event));
             }
