@@ -288,6 +288,22 @@ def test_unlisted_folder_can_be_added(desk):
     assert not tokenctl.unlisted() and len(report(clock)["sessions"]) == 2
 
 
+@pytest.mark.parametrize("later", ["/work/old-name", "/work/new/sub"])  # 紀錄裡有舊的路徑；只剩新的路徑
+def test_renamed_folder_can_be_added(desk, later):
+    tmp_path, _, clock = desk
+    entries = [json.loads(line("x", 1)), json.loads(line("y", 2)), json.loads(line("z", 3))]
+    for entry, cwd in zip(entries, ["/work/new", "/work", later]):
+        entry["cwd"] = cwd
+    name = tu.encode("/work/old-name")
+    path = write(tmp_path / ".claude" / "projects" / name / "x.jsonl", *map(json.dumps, entries))
+    tokenctl.add_projects(["/work/demo", "/work/new"])
+    tokenctl.state.remember_transcript("x", str(path))
+    assert list(tokenctl.unlisted()) == [name]
+    added = tokenctl.add_unlisted(name)
+    assert added and tu.encode(added) == name
+    assert not tokenctl.unlisted() and len(report(clock)["sessions"]) == 2
+
+
 def test_week_rolls_forward_after_reset(desk):
     book = token_report.Ledger([], [obs(1, 5, 0)], tokenctl.folder() / "index.json")
     assert book.week_start(tu.parse_time("2026-12-27T00:00:00Z")) == tu.parse_time(RESET)

@@ -108,13 +108,45 @@ def unlisted() -> dict[str, Path]:
     return found
 
 
+def _covers(folder_path: str, name: str) -> bool:
+    """把這個資料夾列入名單後，projects 底下叫這個名稱的資料夾算不算在內。"""
+    encoded = tu.encode(folder_path)
+    return name == encoded or name.startswith(encoded + "-")
+
+
+def _folder_named(name: str, path: Path) -> str:
+    """projects 底下這個名稱的資料夾，原本是哪個專案資料夾。找不到就回傳空字串。
+
+    專案改過名時，紀錄開頭寫的可能已經是新的路徑，但紀錄還留在舊名稱底下。列入新的路徑對不上，
+    所以要找對得上名稱的那一個；整份紀錄都沒有，就用新路徑旁邊的舊名稱。"""
+    first = tu.parse_file(path).cwd
+    if not first or state.is_off_limits(first):
+        return ""
+    current = state.project_folder(first)
+    if _covers(current, name):
+        return current
+    with path.open(encoding="utf-8", errors="replace") as fh:
+        for line in fh:
+            if '"cwd"' not in line:
+                continue
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            cwd = entry.get("cwd") if isinstance(entry, dict) else None
+            # 要完全一致：上層資料夾也是名稱的開頭，列入它會把底下所有專案都算進來
+            if isinstance(cwd, str) and tu.encode(cwd) == name:
+                return state.project_folder(cwd)
+    beside = tu.encode(str(Path(current).parent)).rstrip("-") + "-"
+    return str(Path(current).parent / name[len(beside):]) if name.startswith(beside) and name != beside else ""
+
+
 def add_unlisted(name: str) -> str | None:
     """把 unlisted() 裡的一個資料夾加進名單，回傳它的路徑。"""
     path = unlisted().get(name)
-    cwd = tu.parse_file(path).cwd if path else ""
-    if not cwd:
+    folder_path = _folder_named(name, path) if path and path.is_file() else ""
+    if not folder_path:
         return None
-    folder_path = state.project_folder(cwd)
     return None if add_projects([folder_path]) else folder_path
 
 
