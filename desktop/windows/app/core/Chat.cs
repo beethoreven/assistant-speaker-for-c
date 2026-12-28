@@ -50,6 +50,8 @@ sealed class Chat(Func<double> now)
     private const double ShowDelivered = 5 * 60;
     /// <summary>比對「剛送出的話」時只看開頭這麼多字，太長的內容不用整份傳來傳去。</summary>
     private const int Compare = 2000;
+    /// <summary>對話一直沒有接上，排著的話最多等這麼久。放久的話不能哪天突然自己送出去。</summary>
+    private const double Patience = 10 * 60;
 
     private sealed class Session(long connection, Request.Connect info, long used, Func<string, bool> send)
     {
@@ -72,6 +74,8 @@ sealed class Chat(Func<double> now)
     private readonly List<Fresh> fresh = [];
     /// <summary>正在處理的這一輪是從 App 問的。</summary>
     private readonly HashSet<string> mine = [];
+    /// <summary>有話要送、還沒接上的對話，從什麼時候開始等。</summary>
+    private readonly Dictionary<string, double> since = [];
     /// <summary>剛認出來、還沒處理的那一個。</summary>
     private string? started;
     private long clock;
@@ -127,8 +131,11 @@ sealed class Chat(Func<double> now)
     // ---- 排隊 ----
 
     /// <summary>使用者在 App 裡對某個對話說話：先排進去，能送的時候才送。</summary>
-    public void Say(string session, string text) =>
+    public void Say(string session, string text)
+    {
+        since.Remove(session); // 使用者剛說了話，重新等
         queue.Add(new(Math.Max(queue.Count == 0 ? 0 : queue.Max(q => q.Id) + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), session, text.Trim()));
+    }
 
     /// <summary>開新對話：第一句話放進 Claude 的輸入框，由使用者在那裡送出。回傳先用的代號。</summary>
     public string Start(string text, IReadOnlySet<string> known)
@@ -158,7 +165,12 @@ sealed class Chat(Func<double> now)
     }
 
     /// <summary>不確定的那一句，使用者說再送一次。</summary>
-    public void Again(long id) => Change(q => q.Id == id && q.State == Delivery.Unsure, q => q with { State = Delivery.Waiting, Problem = "" });
+    public void Again(long id)
+    {
+        if (queue.Find(q => q.Id == id && q.State == Delivery.Unsure) is not { } item) return;
+        since.Remove(item.Session);
+        Change(q => q.Id == id, q => q with { State = Delivery.Waiting, Problem = "" });
+    }
 
     /// <summary>對話封存了，還沒送的就停著：之後取消封存，過時的話才不會自己送出去。</summary>
     public void Shelve(IReadOnlySet<string> archived) =>
@@ -170,13 +182,17 @@ sealed class Chat(Func<double> now)
     {
         queue.Clear();
         queue.AddRange(saved.Where(q => q.State != Delivery.Delivered)
-            .Select(q => q with { State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "App 重開過，這句還沒有送" : q.Problem }));
+            .Select(q => q with { State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "App 重開過，這句還沒有送" : q.First ? "App 重開過，認不出這個新對話開始了沒有" : q.Problem }));
     }
 
     /// <summary>要存起來的：還沒確定送到的。</summary>
     public Queued[] Unsent() => [.. queue.Where(q => q.State != Delivery.Delivered)];
 
-    public void Retry(string session) => Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { Problem = "" });
+    public void Retry(string session)
+    {
+        since.Remove(session);
+        Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { Problem = "" });
+    }
 
     /// <summary>把某個對話正在排隊的合成一段，標成正在送。同一時間只送一批，才知道哪些真的到了。</summary>
     private string? Take(string session)
@@ -197,6 +213,22 @@ sealed class Chat(Func<double> now)
 
     /// <summary>有話要送，對話卻沒有接上。</summary>
     public bool Asleep(string session) => Status(session) is null && queue.Any(q => q.Session == session && q.State == Delivery.Waiting && q.Problem.Length == 0);
+
+    /// <summary>等太久、還沒接上的對話。</summary>
+    public string[] Late()
+    {
+        var waiting = queue.Select(q => q.Session).Distinct().Where(Asleep).ToArray();
+        foreach (var gone in since.Keys.Except(waiting).ToArray()) since.Remove(gone);
+        foreach (var session in waiting) since.TryAdd(session, now());
+        return [.. waiting.Where(s => now() - since[s] >= Patience)];
+    }
+
+    /// <summary>不再等它接上：排著的話停下來，由使用者決定要不要再送。</summary>
+    public void GiveUp(string session)
+    {
+        since.Remove(session);
+        Change(q => q.Session == session && q.State == Delivery.Waiting && q.Problem.Length == 0, q => q with { State = Delivery.Unsure, Problem = "等了 10 分鐘，對話都沒有接上，這句先停著沒有送" });
+    }
 
     private void PutBack(string session, string problem) =>
         Change(q => q.Session == session && q.State == Delivery.Sending, q => q with { State = Delivery.Waiting, Problem = problem });

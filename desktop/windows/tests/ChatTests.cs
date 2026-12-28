@@ -140,6 +140,33 @@ public class ChatTests
     }
 
     [TestMethod]
+    public void Old_words_do_not_suddenly_go_out_when_the_conversation_wakes_much_later()
+    {
+        chat.Say("a", "一句話");
+        Assert.IsEmpty(chat.Late());
+        chat.Say("a", "第二句"); // 又說了一句，重新等
+        time = 600;
+        Assert.IsEmpty(chat.Late());
+        time = 1200;
+        CollectionAssert.AreEqual(new[] { "a" }, chat.Late());
+        chat.GiveUp("a");
+        CollectionAssert.AreEqual(new[] { Delivery.Unsure, Delivery.Unsure }, States);
+        Assert.Contains("沒有接上", chat.Queue[0].Problem);
+        chat.Open(1, Info("a"), Send);
+        Status(1, "idle");
+        Assert.IsEmpty(sent);
+        chat.Again(chat.Queue[0].Id);
+        chat.Pump();
+        Assert.Contains("一句話", sent.Single());
+
+        Status(1, "busy"); // 接上了只是在忙的，等多久都可以
+        chat.Say("a", "忙完再說");
+        Assert.IsEmpty(chat.Late());
+        time = 9999;
+        Assert.IsEmpty(chat.Late());
+    }
+
+    [TestMethod]
     public void Words_the_person_already_said_in_claude_are_not_sent_again()
     {
         chat.Say("a", "一句話");
@@ -268,7 +295,7 @@ public class ChatTests
 
         chat.Placed(chat.Start("還沒按 Enter", Nobody), "按 Enter");
         chat.Restore(Saved()); // 重開之後認不出來了，留著讓使用者決定
-        Assert.AreEqual((Delivery.Unsure, "按 Enter"), (chat.Queue.Single().State, chat.Queue[0].Problem));
+        Assert.AreEqual((Delivery.Unsure, "App 重開過，認不出這個新對話開始了沒有"), (chat.Queue.Single().State, chat.Queue[0].Problem));
     }
 
     /// <summary>src/mac/claude.rs 有同一組；能放多長，兩個平台不一樣。</summary>

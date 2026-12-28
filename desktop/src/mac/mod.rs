@@ -404,10 +404,14 @@ impl Controller {
         }
     }
 
-    /// 整理：送到一陣子的不再顯示。
+    /// 整理：送到一陣子的不再顯示，對話一直沒接上的讓使用者決定。
     fn tidy(&self) {
         if self.ivars().state.borrow_mut().chat.forget_delivered() {
             self.show_state();
+        }
+        let late = self.ivars().state.borrow_mut().chat.late(Instant::now());
+        for session in late {
+            self.chat(|chat| chat.give_up(&session));
         }
     }
 

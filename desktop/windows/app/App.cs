@@ -434,10 +434,11 @@ static class App
         }
     }
 
-    /// <summary>整理：送到一陣子的不再顯示。</summary>
+    /// <summary>整理：送到一陣子的不再顯示，對話一直沒接上的讓使用者決定。</summary>
     private static void Tidy()
     {
         if (chat.ForgetDelivered()) Refresh();
+        foreach (var session in chat.Late()) With(c => c.GiveUp(session));
     }
 
     // ---- 其他程式要它做的事 ----

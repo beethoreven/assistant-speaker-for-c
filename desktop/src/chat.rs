@@ -5,7 +5,7 @@
 use crate::protocol::{AskInfo, Prompt, SessionEvent, SessionInfo, WorkState};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -14,6 +14,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 const SHOW_DELIVERED: Duration = Duration::from_secs(5 * 60);
 /// 比對「剛送出的話」時只看開頭這麼多字，太長的內容不用整份傳來傳去。
 const COMPARE: usize = 2000;
+/// 對話一直沒有接上，排著的話最多等這麼久。放久的話不能哪天突然自己送出去。
+const PATIENCE: Duration = Duration::from_secs(10 * 60);
 /// 新對話的編號由 Claude Code 決定，認出來之前 `session` 先用這個開頭的代號。
 pub const NEW: &str = "new-";
 
@@ -87,6 +89,8 @@ pub struct Chat {
     started: Option<String>,
     /// 正在處理的這一輪是從 App 問的。
     mine: HashSet<String>,
+    /// 有話要送、還沒接上的對話，從什麼時候開始等。
+    since: HashMap<String, Instant>,
     clock: u64,
 }
 
@@ -147,6 +151,7 @@ impl Chat {
     /// 使用者在 App 裡對某個對話說話：先排進去，能送的時候才送。
     pub fn say(&mut self, session: &str, text: &str) {
         let id = self.next();
+        self.since.remove(session); // 使用者剛說了話，重新等
         let (session, text) = (session.to_string(), text.trim().to_string());
         self.queue.push(Queued { id, session, text, state: Delivery::Waiting, problem: String::new(), delivered: None });
     }
@@ -195,6 +200,7 @@ impl Chat {
         for item in self.queue.iter_mut().filter(|item| item.id == id && item.state == Delivery::Unsure) {
             item.state = Delivery::Waiting;
             item.problem.clear();
+            self.since.remove(&item.session);
         }
     }
 
@@ -216,6 +222,8 @@ impl Chat {
         for item in &mut self.queue {
             if item.state == Delivery::Waiting {
                 item.problem = "App 重開過，這句還沒有送".into();
+            } else if item.session.starts_with(NEW) {
+                item.problem = "App 重開過，認不出這個新對話開始了沒有".into();
             }
             item.state = Delivery::Unsure;
         }
@@ -227,6 +235,7 @@ impl Chat {
     }
 
     pub fn retry(&mut self, session: &str) {
+        self.since.remove(session);
         for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Waiting) {
             item.problem.clear();
         }
@@ -259,6 +268,22 @@ impl Chat {
     /// 有話要送，對話卻沒有接上。
     pub fn asleep(&self, session: &str) -> bool {
         self.status(session).is_none() && self.queue.iter().any(|item| item.session == session && item.state == Delivery::Waiting && item.problem.is_empty())
+    }
+
+    /// 等太久、還沒接上的對話。
+    pub fn late(&mut self, now: Instant) -> Vec<String> {
+        let waiting: HashSet<String> = self.queue.iter().filter(|item| self.asleep(&item.session)).map(|item| item.session.clone()).collect();
+        self.since.retain(|session, _| waiting.contains(session));
+        waiting.into_iter().filter(|session| now.saturating_duration_since(*self.since.entry(session.clone()).or_insert(now)) >= PATIENCE).collect()
+    }
+
+    /// 不再等它接上：排著的話停下來，由使用者決定要不要再送。
+    pub fn give_up(&mut self, session: &str) {
+        self.since.remove(session);
+        for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Waiting && item.problem.is_empty()) {
+            item.state = Delivery::Unsure;
+            item.problem = "等了 10 分鐘，對話都沒有接上，這句先停著沒有送".into();
+        }
     }
 
     fn put_back(&mut self, session: &str, problem: &str) {
@@ -694,6 +719,31 @@ mod tests {
     }
 
     #[test]
+    fn old_words_do_not_suddenly_go_out_when_the_conversation_wakes_much_later() {
+        let mut chat = Chat::default();
+        let (send, sent) = channel();
+        let start = Instant::now();
+        chat.say("a", "一句話");
+        assert!(chat.late(start).is_empty());
+        chat.say("a", "第二句"); // 又說了一句，重新等
+        assert!(chat.late(start + PATIENCE).is_empty());
+        assert_eq!(chat.late(start + PATIENCE * 2), ["a"]);
+        chat.give_up("a");
+        assert!(states(&chat) == [Delivery::Unsure, Delivery::Unsure] && chat.queue()[0].problem.contains("沒有接上"));
+        chat.open(1, info("a"), send);
+        status(&mut chat, 1, "idle");
+        assert!(sent.try_recv().is_err());
+        let id = chat.queue()[0].id;
+        chat.again(id);
+        chat.pump();
+        assert!(sent.try_recv().unwrap().contains("一句話"));
+
+        status(&mut chat, 1, "busy"); // 接上了只是在忙的，等多久都可以
+        chat.say("a", "忙完再說");
+        assert!(chat.late(start).is_empty() && chat.late(start + PATIENCE * 9).is_empty());
+    }
+
+    #[test]
     fn words_the_person_already_said_in_claude_are_not_sent_again() {
         let mut chat = Chat::default();
         let (send, sent) = channel();
@@ -787,7 +837,7 @@ mod tests {
         let session = chat.start("還沒按 Enter", HashSet::new());
         chat.placed(&session, "按 Enter");
         chat.restore(saved(&chat)); // 重開之後認不出來了，留著讓使用者決定
-        assert_eq!((states(&chat), chat.queue()[0].problem.as_str()), (vec![Delivery::Unsure], "按 Enter"));
+        assert_eq!((states(&chat), chat.queue()[0].problem.as_str()), (vec![Delivery::Unsure], "App 重開過，認不出這個新對話開始了沒有"));
     }
 
     #[test]

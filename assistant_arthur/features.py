@@ -78,7 +78,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "avatar_chat",
         "跟人物對話",
-        "在人物旁邊對 Claude 說話、回答 Claude 的問題和權限詢問，不用切到 Claude。打開之後新開的對話才有",
+        "在人物旁邊對 Claude 說話、回答 Claude 的問題和權限詢問；開新對話會打開 Claude 桌面版，在那裡按 Enter 送出。打開之後新開的對話才有",
         "assistant_arthur/avatar.py、desktop/mod、~/.claude/settings.json 的 PermissionRequest hook",
         False,
         parent="avatar",
