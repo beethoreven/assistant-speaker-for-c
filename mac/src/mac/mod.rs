@@ -659,7 +659,7 @@ fn browse() {
     }
     thread::spawn(|| {
         catch_up(&BROWSING, || {
-            let (all, archived) = library::read(&library::home(), &store::state_dir());
+            let (all, archived) = library::read(&library::home());
             on_main(move |controller| {
                 ui::update(&json!({"library": all}));
                 controller.ivars().state.borrow_mut().library = all;

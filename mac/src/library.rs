@@ -1,8 +1,8 @@
-//! 這台電腦上已經有的對話：Claude 桌面版的清單，加上這個 App 以前在背景開的。
+//! 這台電腦上已經有的對話，讀 Claude 桌面版的清單。
 //!
 //! 桌面版的清單檔沒有公開的格式說明，所以每個欄位都可能不見；讀不到就少列一個，不能影響其他功能。
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -11,7 +11,6 @@ use std::{env, fs};
 
 const DESKTOP: &str = "Library/Application Support/Claude/claude-code-sessions";
 const LIVE: &str = ".claude/sessions";
-const OWN: &str = "desktop-chats.json";
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Conversation {
@@ -31,15 +30,6 @@ pub struct Conversation {
     pub archived: bool,
 }
 
-/// 以前的版本在背景開的對話，桌面版的清單裡沒有。在 Claude 裡打開過一次，就會進那個清單。
-#[derive(Deserialize)]
-struct Own {
-    id: String,
-    title: String,
-    folder: PathBuf,
-    used: u64,
-}
-
 /// 看起來是不是對話的編號。編號會放進打開 Claude 的連結，而它是從檔案讀來的。
 fn proper(id: &str) -> bool {
     id.len() <= 64 && id.starts_with(|letter: char| letter.is_ascii_alphanumeric()) && id.chars().all(|letter| letter.is_ascii_alphanumeric() || "-_".contains(letter))
@@ -50,7 +40,7 @@ pub fn home() -> PathBuf {
 }
 
 /// 所有沒封存的對話，最近用過的排前面；以及已經封存、不在清單上的。
-pub fn read(home: &Path, state: &Path) -> (Vec<Conversation>, HashSet<String>) {
+pub fn read(home: &Path) -> (Vec<Conversation>, HashSet<String>) {
     let live = running(home);
     let mut found: HashMap<String, Conversation> = HashMap::new();
     let mut archived: HashSet<String> = HashSet::new();
@@ -71,24 +61,6 @@ pub fn read(home: &Path, state: &Path) -> (Vec<Conversation>, HashSet<String>) {
         }
     }
     archived.retain(|id| !found.contains_key(id));
-    for own in own(state) {
-        if archived.contains(&own.id) || found.contains_key(&own.id) {
-            continue; // 在 Claude 裡打開過，以那邊的為準
-        }
-        found.insert(
-            own.id.clone(),
-            Conversation {
-                live: live.contains(&own.id),
-                folder: project(&own.folder),
-                title: own.title,
-                starred: false,
-                used: own.used,
-                desktop: None,
-                archived: false,
-                id: own.id,
-            },
-        );
-    }
     let mut all: Vec<Conversation> = found.into_values().collect();
     all.sort_by(|a, b| b.used.cmp(&a.used).then_with(|| a.id.cmp(&b.id)));
     (all, archived)
@@ -155,11 +127,6 @@ fn began(_pid: i32) -> Option<Duration> {
     None
 }
 
-fn own(state: &Path) -> Vec<Own> {
-    let all: Vec<Own> = fs::read_to_string(state.join(OWN)).ok().and_then(|text| serde_json::from_str(&text).ok()).unwrap_or_default();
-    all.into_iter().filter(|own| proper(&own.id)).collect()
-}
-
 fn children(folder: &Path) -> Vec<PathBuf> {
     fs::read_dir(folder).map(|entries| entries.flatten().map(|entry| entry.path()).collect()).unwrap_or_default()
 }
@@ -173,14 +140,13 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn setup(name: &str) -> (PathBuf, PathBuf) {
+    fn setup(name: &str) -> PathBuf {
         let home = env::temp_dir().join(format!("desktop-library-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
-        let state = home.join("state");
-        for folder in [home.join(DESKTOP).join("account/organisation"), home.join(LIVE), home.join("code/a"), state.clone()] {
+        for folder in [home.join(DESKTOP).join("account/organisation"), home.join(LIVE), home.join("code/a")] {
             fs::create_dir_all(folder).unwrap();
         }
-        (home, state)
+        home
     }
 
     fn put(home: &Path, name: &str, data: &Value) {
@@ -189,26 +155,25 @@ mod tests {
 
     #[test]
     fn lists_what_the_sidebar_shows() {
-        let (home, state) = setup("list");
+        let home = setup("list");
         let a = home.join("code/a").to_string_lossy().into_owned();
         put(&home, "1", &json!({"sessionId": "local_1", "cliSessionId": "one", "title": "舊的", "cwd": a, "originCwd": a, "lastActivityAt": 1, "isStarred": true}));
         put(&home, "2", &json!({"cliSessionId": "two", "title": "臨時的", "cwd": "/x/scratch-workspaces/y", "lastActivityAt": 3}));
         put(&home, "3", &json!({"cliSessionId": "three", "title": "封存的", "cwd": a, "isArchived": true}));
         put(&home, "4", &json!({"title": "還沒開始的", "cwd": a}));
         fs::write(home.join(DESKTOP).join("account/organisation/local_5.json"), "壞掉").unwrap();
-        let own = |id: &str| json!({"id": id, "title": "以前在背景開的", "folder": a, "used": 2});
-        fs::write(state.join(OWN), json!([own("own"), own("one"), own("three")]).to_string()).unwrap(); // 後兩個在 Claude 裡打開過，以那邊的為準
         fs::write(home.join(LIVE).join("1.json"), json!({"pid": std::process::id(), "sessionId": "one", "entrypoint": "claude-desktop"}).to_string()).unwrap();
         fs::write(home.join(LIVE).join("2.json"), json!({"pid": 99_999_999, "sessionId": "two"}).to_string()).unwrap(); // 已經不在的程式
         let left = home.join(LIVE).join("3.json"); // 編號被別的程式拿去用了：檔案比那支程式還舊
-        fs::write(&left, json!({"pid": std::process::id(), "sessionId": "own"}).to_string()).unwrap();
+        fs::write(&left, json!({"pid": std::process::id(), "sessionId": "seven"}).to_string()).unwrap();
         fs::File::options().write(true).open(&left).unwrap().set_modified(UNIX_EPOCH + Duration::from_secs(1)).unwrap();
         put(&home, "6", &json!({"cliSessionId": "one", "cwd": a, "isArchived": true})); // 同一個對話還有一份沒封存
+        put(&home, "7", &json!({"cliSessionId": "seven", "title": "已經結束的", "cwd": a, "lastActivityAt": 2}));
 
-        let (all, archived) = read(&home, &state);
+        let (all, archived) = read(&home);
         assert_eq!(archived.into_iter().collect::<Vec<_>>(), ["three"]);
         assert!(!all[1].live);
-        assert_eq!(all.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["two", "own", "one"]);
+        assert_eq!(all.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), ["two", "seven", "one"]);
         assert_eq!((all[0].folder.as_str(), all[0].live, all[0].desktop.as_deref()), ("", false, None));
         assert_eq!((all[2].folder.as_str(), all[2].live, all[2].starred), (a.as_str(), true, true));
         assert_eq!(all[2].desktop.as_deref(), Some("local_1"));
@@ -225,10 +190,10 @@ mod tests {
         for id in ["", "-", "--model", "-p", "a b", "a\n", "a=b", "a/b", "一", &"a".repeat(65)] {
             assert!(!proper(id), "{id}");
         }
-        let (home, state) = setup("proper");
-        put(&home, "1", &json!({"cliSessionId": "--model", "title": "桌面版的"}));
-        fs::write(state.join(OWN), r#"[{"id": "--model", "title": "a", "folder": "/a", "used": 1}, {"id": "own", "title": "b", "folder": "/a", "used": 2}]"#).unwrap();
-        assert_eq!(read(&home, &state).0.into_iter().map(|c| c.id).collect::<Vec<_>>(), ["own"]);
+        let home = setup("proper");
+        put(&home, "1", &json!({"cliSessionId": "--model", "title": "a"}));
+        put(&home, "2", &json!({"cliSessionId": "one", "title": "b"}));
+        assert_eq!(read(&home).0.into_iter().map(|c| c.id).collect::<Vec<_>>(), ["one"]);
         fs::remove_dir_all(home).unwrap();
     }
 }

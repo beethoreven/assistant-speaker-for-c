@@ -442,7 +442,7 @@ static class App
             while (again)
             {
                 again = false;
-                var (all, archived) = await Task.Run(() => Conversations.Read(Store.Home, Store.Folder));
+                var (all, archived) = await Task.Run(() => Conversations.Read(Store.Home));
                 Relist(all);
                 With(c => c.Shelve(archived)); // 介面也在這裡更新：「跟人物對話」剛打開時，畫面也要跟著變
             }

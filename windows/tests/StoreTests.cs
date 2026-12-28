@@ -108,16 +108,15 @@ public class StoreTests
         Listed("3", new() { ["cliSessionId"] = "three", ["title"] = "封存的", ["cwd"] = a, ["isArchived"] = true });
         Listed("4", new() { ["title"] = "還沒開始的", ["cwd"] = a });
         Put("list/account/organisation/local_5.json", "壞掉");
-        JsonObject Own(string id) => new() { ["id"] = id, ["title"] = "以前在背景開的", ["folder"] = a, ["used"] = 2 };
-        Put("state/desktop-chats.json", new JsonArray(Own("own"), Own("one"), Own("three")).ToJsonString()); // 後兩個在 Claude 裡打開過，以那邊的為準
         Put(".claude/sessions/1.json", $$"""{"pid": {{Environment.ProcessId}}, "sessionId": "one", "entrypoint": "claude-desktop"}""");
         Put(".claude/sessions/2.json", """{"pid": 99999999, "sessionId": "two"}"""); // 已經不在的程式
-        Put(".claude/sessions/3.json", $$"""{"pid": {{Environment.ProcessId}}, "procStart": "123", "sessionId": "own"}"""); // 編號被別的程式拿去用了
+        Put(".claude/sessions/3.json", $$"""{"pid": {{Environment.ProcessId}}, "procStart": "123", "sessionId": "seven"}"""); // 編號被別的程式拿去用了
 
         Listed("6", new() { ["cliSessionId"] = "one", ["cwd"] = a, ["isArchived"] = true }); // 同一個對話還有一份沒封存
-        var (all, archived) = Conversations.Read(home, state, [list]);
+        Listed("7", new() { ["cliSessionId"] = "seven", ["title"] = "已經結束的", ["cwd"] = a, ["lastActivityAt"] = 2 });
+        var (all, archived) = Conversations.Read(home, [list]);
         CollectionAssert.AreEqual(new[] { "three" }, archived.ToArray());
-        CollectionAssert.AreEqual(new[] { "two", "own", "one" }, all.Select(c => c.Id).ToArray());
+        CollectionAssert.AreEqual(new[] { "two", "seven", "one" }, all.Select(c => c.Id).ToArray());
         Assert.AreEqual(("", false, (string?)null), (all[0].Folder, all[0].Live, all[0].Desktop));
         Assert.IsFalse(all[1].Live);
         Assert.AreEqual((Conversations.Tidy(a), true, true, "local_1"), (all[2].Folder, all[2].Live, all[2].Starred, all[2].Desktop));
@@ -130,9 +129,9 @@ public class StoreTests
     {
         foreach (var id in new[] { "3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815", "one", "a_1" }) Assert.IsTrue(Conversations.Proper(id), id);
         foreach (var id in new[] { null, "", "-", "--model", "-p", "a b", "a\n", "a=b", "a/b", "一", new string('a', 65) }) Assert.IsFalse(Conversations.Proper(id), id);
-        Put("list/account/organisation/local_1.json", """{"cliSessionId": "--model", "title": "桌面版的"}""");
-        Put("state/desktop-chats.json", """[{"id": "--model", "title": "a", "folder": "/a", "used": 1}, null, {"id": "own", "title": "b", "folder": "/a", "used": 2}]""");
-        CollectionAssert.AreEqual(new[] { "own" }, Conversations.Read(home, state, [list]).All.Select(c => c.Id).ToArray());
+        Put("list/account/organisation/local_1.json", """{"cliSessionId": "--model", "title": "a"}""");
+        Put("list/account/organisation/local_2.json", """{"cliSessionId": "one", "title": "b"}""");
+        CollectionAssert.AreEqual(new[] { "one" }, Conversations.Read(home, [list]).All.Select(c => c.Id).ToArray());
     }
 
     /// <summary>src/store.rs 有同一組。</summary>

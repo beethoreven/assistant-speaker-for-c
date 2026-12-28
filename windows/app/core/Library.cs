@@ -1,4 +1,4 @@
-// 這台電腦上已經有的對話：Claude 桌面版的清單，加上這個 App 以前在背景開的。對應 src/library.rs。
+// 這台電腦上已經有的對話，讀 Claude 桌面版的清單。對應 src/library.rs。
 //
 // 桌面版的清單檔沒有公開的格式說明，所以每個欄位都可能不見；讀不到就少列一個，不能影響其他功能。
 using System.ComponentModel;
@@ -21,9 +21,6 @@ record Conversation(string Id, string Title, string Folder, bool Starred, long U
 
 static class Conversations
 {
-    /// <summary>以前的版本在背景開的對話，桌面版的清單裡沒有。在 Claude 裡打開過一次，就會進那個清單。</summary>
-    private record Own(string Id, string Title, string Folder, long Used);
-
     /// <summary>看起來是不是對話的編號。編號會放進打開 Claude 的連結，而它是從檔案讀來的。</summary>
     internal static bool Proper(string? id) => id is { Length: > 0 and <= 64 } && char.IsAsciiLetterOrDigit(id[0]) && id.All(letter => char.IsAsciiLetterOrDigit(letter) || letter is '-' or '_');
 
@@ -35,7 +32,7 @@ static class Conversations
     }
 
     /// <summary>所有沒封存的對話，最近用過的排前面；以及已經封存、不在清單上的。</summary>
-    public static (List<Conversation> All, HashSet<string> Archived) Read(string home, string state, IEnumerable<string>? places = null)
+    public static (List<Conversation> All, HashSet<string> Archived) Read(string home, IEnumerable<string>? places = null)
     {
         var live = Running(home);
         var found = new Dictionary<string, Conversation>();
@@ -48,8 +45,6 @@ static class Conversations
             else found[one.Id] = one with { Live = live.Contains(one.Id) };
         }
         archived.ExceptWith(found.Keys);
-        foreach (var own in Remembered(state).Where(own => !archived.Contains(own.Id))) // 在 Claude 裡打開過的，以那邊的為準
-            found.TryAdd(own.Id, new(own.Id, own.Title, Project(own.Folder), false, own.Used, live.Contains(own.Id)));
         return ([.. found.Values.OrderByDescending(c => c.Used).ThenBy(c => c.Id, StringComparer.Ordinal)], archived);
     }
 
@@ -105,12 +100,6 @@ static class Conversations
         {
             return true;
         }
-    }
-
-    private static List<Own> Remembered(string state)
-    {
-        try { return [.. (JsonSerializer.Deserialize<List<Own>>(File.ReadAllText(Path.Combine(state, "desktop-chats.json")), Store.Snake) ?? []).Where(own => Proper(own?.Id))]; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return []; }
     }
 
     /// <summary>Claude Code 已經信任的資料夾。</summary>

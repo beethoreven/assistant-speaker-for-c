@@ -164,7 +164,7 @@ def _record_files() -> list[tuple[Path, str]]:
     if features.enabled("records_backup"):
         for pattern in DATED:
             found += [(path, path.relative_to(root).as_posix()) for path in sorted(root.glob(pattern)) if path.is_file()]
-        for name in (*TOKEN_LINES, "token/weekly.json", "desktop-chats.json", "runs.json"):
+        for name in (*TOKEN_LINES, "token/weekly.json", "runs.json"):
             if (root / name).is_file():
                 found.append((root / name, name))
         if tokenctl.record_file().is_file():
@@ -226,8 +226,6 @@ def restore_records(source: Path) -> list[str]:
         _merge_lines(source / "token_record.md", tokenctl.record_file())
         _merge_weeks(source / "token/weekly.json", root / "token/weekly.json")
         back.append("用量紀錄")
-    if (source / "desktop-chats.json").is_file() and not (root / "desktop-chats.json").exists():
-        shutil.copyfile(source / "desktop-chats.json", root / "desktop-chats.json")
     if (source / "runs.json").is_file():
         features.merge_runs(json.loads((source / "runs.json").read_text(encoding="utf-8")))
     return back

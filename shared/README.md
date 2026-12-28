@@ -16,7 +16,7 @@
 | `mac/src/store.rs` | 角色列表與 App 設定 |
 | `mac/src/control.rs`、`mac/src/protocol.rs` | 讓其他程式連進來的通道與指令格式 |
 | `mac/src/chat.rs` | 連著的對話、等使用者回答的問題 |
-| `mac/src/library.rs` | 這台電腦上已經有的對話：Claude 桌面版的清單，加上舊版 App 在背景開的 |
+| `mac/src/library.rs` | 這台電腦上已經有的對話，讀 Claude 桌面版的清單 |
 | `mac/src/link.rs` | 由 Claude Code 啟動的兩種用法：把話帶進對話（`--bridge`）、等使用者回答（`--ask`） |
 | `shared/mod/` | Claude Code 的外掛（mod），把每個對話接到 App |
 | `mac/ui/` | Mac 的原生介面（SwiftUI）：角落按鈕、字幕、對話框、控制台 |
