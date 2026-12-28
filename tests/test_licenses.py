@@ -161,6 +161,14 @@ def test_an_update_stops_before_deleting_when_a_program_cannot_be_written():
     assert missing < prepare.index("if not Replacing then Exit") < stop < present  # 還沒停服務就先看；全新安裝也要看
 
 
+def test_an_update_removes_the_shortcut_with_the_old_name():
+    """App 換過名稱，新的捷徑不會蓋掉舊的，開始功能表會有兩個。"""
+    script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
+    name = re.search(r'^#define Name "(.+)"', script, re.M)[1]
+    removed = re.findall(r'^Type: files; Name: "\{autoprograms\}\\(.+)\.lnk"', script.split("[InstallDelete]")[1].split("[Files]")[0], re.M)
+    assert removed == ["助教阿蛇"] and name not in removed
+
+
 def test_choosing_a_folder_warns_about_shared_computers():
     script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
     assert re.search(r"^zh\.SelectDirBrowseLabel=多人共用.*預設位置", script, re.M) and "SelectDirBrowseLabel.Hide" not in script
