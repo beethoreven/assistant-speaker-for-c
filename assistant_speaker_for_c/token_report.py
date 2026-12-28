@@ -15,7 +15,7 @@ INDEX_VERSION = 3  # 價目或解析方式改了就加一，讓快取重建
 KEEP_DAYS = 31
 # 每個人的額度重設時間不同，查到過官方重設時間就以官方的為準，再來是使用者自己寫在 WEEK_RESET_FILE 的，都沒有才從每週一開始算。
 DEFAULT_WEEK_RESET = datetime(2026, 1, 5).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-WEEK_RESET_FILE = "token/week-reset.txt"  # 狀態資料夾裡：任何一次重設的時間，例如 2026-12-26T08:00:00+08:00
+WEEK_RESET_FILE = "token/week-reset.txt"  # 狀態資料夾裡：任何一次重設的時間，例如 2026-01-05T00:00:00+00:00
 
 
 class Index:
