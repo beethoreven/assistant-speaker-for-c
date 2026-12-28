@@ -3,11 +3,11 @@ using System.Text.Json.Serialization;
 
 namespace AssistantSpeakerForCDesktop;
 
-/// <summary>Create：還沒有備份用的 repo，按下去會新建一個。</summary>
-record PlaceState(bool Git, string Login, string Problem, string[] Found, bool Create, PlaceState.Work Job, PlaceState.Chosen? Place = null)
+/// <summary>Repo 是放備份的那一個；Create：還沒有，按下去會新建。</summary>
+record PlaceState(bool Git, string Login, string Problem, string Repo, bool Create, PlaceState.Work Job, PlaceState.Chosen? Place = null)
 {
     public record Work(bool Running, string Code, string Error, string Page);
-    public record Chosen(string Owner, string[] Repos);
+    public record Chosen(string Owner, string Repo);
 }
 
 static class BackupPlace
@@ -145,8 +145,8 @@ static class PlaceView
         if (state.Login.Length == 0)
             return [new Button { Content = "用 GitHub 登入", Style = (Style)Kit.Styles["MainPill"] }.Busy(BackupPlace.LogIn).Left(),
                 Kit.Callout("這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。").Muted(), Kit.Words("還沒有帳號的話，先免費註冊一個", () => Ui.Browse("https://github.com/signup"))];
-        var names = string.Join("、", state.Found.Select(name => $"{state.Login}/{name}"));
-        return [Kit.Label(state.Create ? $"會建立私人的 {names}" : $"找到你原本的備份：{names}", state.Create ? Sign.Add : Sign.Done, state.Create ? "Text" : "Good"), Other()];
+        var name = $"{state.Login}/{state.Repo}";
+        return [Kit.Label(state.Create ? $"會建立私人的 {name}" : $"找到你原本的備份：{name}", state.Create ? Sign.Add : Sign.Done, state.Create ? "Text" : "Good"), Other()];
     }
 }
 

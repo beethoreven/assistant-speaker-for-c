@@ -215,7 +215,7 @@ def _project_times(base: Path) -> list[dict]:
     if _projects_cache["key"] == key:
         return _projects_cache["value"]
     log = state.run_hidden(  # 一次讀完所有專案：新的在前，每個專案第一次出現的就是最近一次
-        ["git", "-C", str(base), "-c", "core.quotepath=off", "log", "--format=@%ct", "--name-only", "--", folder],
+        ["git", "-C", str(base), "-c", "core.quotepath=off", "log", "--format=@%ct", "--name-only", "--relative", "--", folder],
         capture_output=True, text=True,
     ).stdout
     times: dict[str, int] = {}
@@ -243,7 +243,7 @@ def _scheduled() -> bool:
 
 def backup_state() -> dict:
     last = _read(state.state_dir() / "backup-last.txt").strip()
-    base = backup.output_root()  # 備份在專用的工作區裡做（見 backup.workspace），沒有才是 repo 本身
+    base = backup.output_root()  # 備份在專用的工作區裡做，見 backup.workspace
     skipped_text = _read(base / backup.backup_dir() / "SKIPPED.md")
     skipped = [line[2:] for line in skipped_text.splitlines() if line.startswith("- ")]
     done = backup.project_backup_times()

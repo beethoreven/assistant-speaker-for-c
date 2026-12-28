@@ -24,8 +24,7 @@ def isolated(tmp_path, monkeypatch):
 
 
 def choose_a_place():
-    place = {"owner": "t", "global": "https://example.com/x.git", "characters": "https://example.com/x.git"}
-    (state.state_dir() / "backup-place.json").write_text(json.dumps(place), encoding="utf-8")
+    (state.state_dir() / "backup-place.json").write_text('{"owner": "t"}', encoding="utf-8")
 
 
 def test_defaults_existing_on_new_off():

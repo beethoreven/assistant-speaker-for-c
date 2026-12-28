@@ -109,26 +109,24 @@ def _comparable(key: str, text: str) -> str:
 def _source(wanted: str) -> tuple[Path | None, float]:
     """要還原的全域備份在哪裡、什麼時候備份的。沒有備份過就是 None。"""
     root = backup.workspace()
-    name = github.source(root, "global", backup.BACKUP_ROOT, wanted)
+    name = github.source(root, backup.BACKUP_ROOT, wanted)
     folder = backup._long(root / backup.BACKUP_ROOT / name)
     if not (folder / "MANIFEST.json").is_file():
         return None, 0.0
     return folder, github.saved_at(root, backup.BACKUP_ROOT, name)
 
 
-ONLY = {"global": "，只有 Claude Code 的", "characters": "，只有語音助教的設定"}
-
-
 def _computers() -> list[dict]:
     """可以從哪幾台的備份拿回來，這台的排第一，其他的先列兩種都有的，再照新舊。
 
     這台的一定要列在一起：新電腦還沒拿回來就先備份過的話，這台已經有自己的一份，使用者要的卻是另一台的。
-    只有一種的要說出來，不然拿回來會少東西卻看不出來；兩個 repo 裡名稱一樣、只有一邊認領過的可能是不同的電腦，不能自己合起來。"""
-    found: dict[str, dict] = {}
-    for tree, kind, area in ((backup.output_root(), "global", backup.BACKUP_ROOT), (vault.folder(), "characters", "settings")):
-        for key, slot in github.computers(tree, kind, area).items():
-            one = found.setdefault(key, {"key": key, "slot": slot, "time": 0, "only": ONLY[kind]})
-            one.update(time=max(one["time"], github.saved_at(tree, area, slot)), only=ONLY[kind] if one["only"] == ONLY[kind] else "")
+    只有一種的要說出來，不然拿回來會少東西卻看不出來。"""
+    tree, found = vault.folder(), {}
+    for area, only in ((backup.BACKUP_ROOT, "，只有 Claude Code 的"), ("settings", "，只有語音助教的設定")):
+        for key, slot in github.computers(tree, area).items():
+            known = key in found
+            one = found.setdefault(key, {"key": key, "slot": slot, "time": 0, "only": only})
+            one.update(time=max(one["time"], github.saved_at(tree, area, slot)), only="" if known else only)
     mine = github.machine()["id"]
     return [{"key": one["key"], "name": f"{'這台' if one['key'] == mine else '另一台'}（{one['slot']}，{time.strftime('%Y-%m-%d %H:%M', time.localtime(one['time']))} 備份{one['only']}）"}
             for one in sorted(found.values(), key=lambda one: (one["key"] != mine, one["only"] != "", -one["time"]))]

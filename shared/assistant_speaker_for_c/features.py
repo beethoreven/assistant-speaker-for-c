@@ -104,7 +104,7 @@ FEATURES: tuple[Feature, ...] = (
     Feature(
         "records_backup",
         "備份交接與用量紀錄",
-        "把交接紀錄、待辦和用量紀錄也備份到放人物的私人 repo。裡面有對話標題和你交代過的事；GitHub 上只留最新一份",
+        "把交接紀錄、待辦和用量紀錄也備份到同一個私人 repo。裡面有對話標題和你交代過的事；GitHub 上只留最新一份",
         "assistant_speaker_for_c/settings_backup.py、assistant_speaker_for_c/modeling/vault.py",
         False,
         parent="global_backup",

@@ -12,11 +12,10 @@ import SwiftUI
 
     struct State: Decodable, Equatable {
         struct Job: Decodable, Equatable { let running: Bool; let code, error, page: String }
-        struct Place: Decodable, Equatable { let owner: String; let repos: [String] }
+        struct Place: Decodable, Equatable { let owner, repo: String }
         let git: Bool
-        let login, problem: String
-        let found: [String]
-        /// 還沒有備份用的 repo，按下去會新建一個。
+        /// repo 是放備份的那一個；create：還沒有，按下去會新建。
+        let login, problem, repo: String
         let create: Bool
         var job: Job
         let place: Place?
@@ -162,8 +161,8 @@ struct PlaceView: View {
             Text("這個登入可以讀寫你帳號裡所有的 repo，語音助教只用來放備份。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
             Link("還沒有帳號的話，先免費註冊一個", destination: URL(string: "https://github.com/signup")!).font(.callout)
         } else {
-            let names = state.found.map { "\(state.login)/\($0)" }.joined(separator: "、")
-            Label(state.create ? "會建立私人的 \(names)" : "找到你原本的備份：\(names)", systemImage: state.create ? "plus.circle.fill" : "checkmark.circle.fill")
+            let name = "\(state.login)/\(state.repo)"
+            Label(state.create ? "會建立私人的 \(name)" : "找到你原本的備份：\(name)", systemImage: state.create ? "plus.circle.fill" : "checkmark.circle.fill")
                 .fixedSize(horizontal: false, vertical: true)
             Button("換一個帳號") { Task { await place.logIn() } }.buttonStyle(Pill())
         }

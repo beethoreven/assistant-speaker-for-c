@@ -14,10 +14,11 @@ from pathlib import Path
 import pytest
 from conftest import make_link
 
-from assistant_speaker_for_c import app_setup, avatar, backup, dashboard, features, install, prime_tts, settings_backup, state, tokenctl, voices, winsched
+from assistant_speaker_for_c import app_setup, avatar, backup, dashboard, features, github, install, prime_tts, settings_backup, state, tokenctl, voices, winsched
 from assistant_speaker_for_c.modeling import characters, projects, vault
 
 pytestmark = pytest.mark.skipif(sys.platform not in ("darwin", "win32"), reason="只有 Mac 和 Windows 有安裝檔")
+IN = f"{github.INSIDE}/".lstrip("/")  # 備份在 repo 裡的哪個資料夾
 RECORDS = f"records-{state.platform_name()}"
 
 
@@ -59,7 +60,7 @@ def put(name, text, changed=None):
 def everything():
     """使用者會在意的檔案 → 內容雜湊。"""
     root = state.state_dir()
-    own = [p for p in root.rglob("*") if p.is_file() and p.relative_to(root).parts[0] not in ("character-backup", "before-restore") and p.suffix not in (".lock", ".log")]
+    own = [p for p in root.rglob("*") if p.is_file() and p.relative_to(root).parts[0] not in (github.NAME, "before-restore") and p.suffix not in (".lock", ".log")]
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in own} 
 
 
@@ -116,7 +117,7 @@ def test_a_backup_without_settings_says_so(full, remote, tmp_path):
     vault.backup()
     old = tmp_path / "old"
     git("clone", "-q", remote, old)
-    git("-C", old, "rm", "-rq", "settings")
+    git("-C", old, "rm", "-rq", f"{IN}settings")
     git("-C", old, "commit", "-q", "-m", "x")
     git("-C", old, "push", "-q")
     result = vault.restore(settings_too=True)
@@ -151,7 +152,7 @@ def test_a_newer_readme_waits_for_a_real_change(full, remote, monkeypatch):
     assert "沒有新的變更" in vault.daily() and git("-C", remote, "rev-parse", "main") == before
     state.set_speech_rate("-5%")
     vault.daily()
-    assert git("-C", remote, "show", "main:settings/README.md") == "# new\n"
+    assert git("-C", remote, "show", f"main:{IN}settings/README.md") == "# new\n"
 
 
 def test_problems_at_noon_are_always_told(full, monkeypatch):
@@ -344,11 +345,12 @@ def test_packaged_program_uses_its_own_clone(tmp_path, monkeypatch, remote):
     monkeypatch.setattr(state, "packaged", lambda: {"version": "1", "build": "b"})
     with pytest.raises(backup.BackupError, match="備份位置"):
         vault.address()
-    chosen = {"owner": "t", "global": str(program), "characters": str(tmp_path / "program-characters.git")}
-    put("backup-place.json", json.dumps(chosen))
-    assert vault.address() == chosen["characters"]
+    monkeypatch.setattr(github, "_url", lambda owner, name: str(tmp_path / owner / name))
+    put("backup-place.json", '{"owner": "t"}')
+    assert vault.address() == str(tmp_path / "t" / github.NAME)
+    monkeypatch.setattr(github, "_url", lambda owner, name: str(program))
     tree = backup.workspace()
-    assert (tree / "a").exists() and tree.is_relative_to(state.state_dir()) and backup.output_root() == tree
+    assert (github.clone_of(tree) / "a").exists() and tree.is_relative_to(state.state_dir()) and backup.output_root() == tree
     assert tokenctl.record_file() == state.state_dir() / "token_record.md" and state.codebase_dir() == Path.home() / "Codebase"
 
 

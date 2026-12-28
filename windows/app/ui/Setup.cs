@@ -21,7 +21,7 @@ static class Setup
     }
 
     private record Installed(string Program, string Build);
-    private record Connected(bool Created, string Owner, string[] Repos);
+    private record Connected(bool Created, string Owner, string Repo);
 
     public static string Program { get; } = Path.Combine(Path.GetDirectoryName(Pipe.Own)!, "backend"); // Python 記下的也是真正的位置
     private static string Python => Path.Combine(Program, ".venv", "Scripts", "python.exe");
@@ -288,7 +288,7 @@ static class Setup
             var done = Service.Read<Connected>(await Service.Post("/api/github/connect", new { }));
             await BackupPlace.Refresh();
             await Service.Refresh();
-            var note = $"已經在你的 GitHub 建立私人的 {done.Owner}/{string.Join("、", done.Repos)}，之後每天中午自動備份。";
+            var note = $"已經在你的 GitHub 建立私人的 {done.Owner}/{done.Repo}，之後每天中午自動備份。";
             if (!done.Created) Turn(Stage.Ready);
             else if (fresh) Next(note);
             else Turn(Stage.Done, note);

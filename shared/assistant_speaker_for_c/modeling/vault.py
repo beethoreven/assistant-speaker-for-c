@@ -5,7 +5,7 @@
   每台電腦共用的 skill 分類（shared/，有變更就在背景同步，見 category_sync.py）。
 - records-<平台> 分支：做到一半的角色和紀錄，永遠只有最新一份（內容見 settings_backup.py）。
 平台是 mac 或 windows；同一種系統的第二台是 mac-2、windows-2，由 github.slot() 決定。
-本機有一份 clone（狀態資料夾的 character-backup/），內容永遠等於 GitHub 上的，拿它比對就知道哪些還沒備份，不用連線。
+本機有一份 clone（位置見 github.clone()），內容永遠等於 GitHub 上的，拿它比對就知道哪些還沒備份，不用連線。
 只有正在推送、或推到一半被中斷時不是，這時靠 UNSENT 記下的名字，見 _sending()。
 好幾台電腦可以共用一份備份：是哪一邊改過的由 merge.py 判斷，備份比較新時不蓋掉它，兩邊都改過就請使用者選。
 """
@@ -31,7 +31,8 @@ UNSENT = "unsent.json"  # 在 clone 的 .git 裡
 
 
 def folder() -> Path:
-    return state.state_dir() / "character-backup"
+    """那份 clone 裡放備份的資料夾。"""
+    return github.clone() / github.INSIDE
 
 
 def address() -> str:
@@ -39,7 +40,7 @@ def address() -> str:
     chosen = github.place()
     if not chosen:
         raise BackupError(NO_PLACE)
-    return chosen["characters"]
+    return chosen["url"]
 
 
 # ---- 目前的狀況：畫面每幾秒看一次，不開子程序 ----
@@ -63,17 +64,17 @@ def _content(root: Path) -> dict[str, str]:
 
 def _settings() -> Path:
     """這台的設定在備份裡的位置。"""
-    return folder() / "settings" / github.slot(folder(), "characters")
+    return folder() / "settings" / github.slot(folder())
 
 
 def settings_source(wanted: str = "") -> Path:
     """還原設定和紀錄用的，見 github.source()。"""
-    return folder() / "settings" / github.source(folder(), "characters", "settings", wanted)
+    return folder() / "settings" / github.source(folder(), "settings", wanted)
 
 
 def started() -> bool:
     """這台用過這個備份了沒。"""
-    return (folder() / ".git").exists() or github.place() is not None
+    return (github.clone() / ".git").exists() or github.place() is not None
 
 
 def _saved() -> dict[str, Path]:
@@ -128,7 +129,7 @@ def _units() -> list[Unit]:
 def _unsent() -> list[str]:
     """放進 clone、還沒推上 GitHub 的那些：正在備份，或備份到一半程式被關掉。"""
     try:
-        return json.loads(state.read_text(folder() / ".git" / UNSENT))
+        return json.loads(state.read_text(github.clone() / ".git" / UNSENT))
     except (FileNotFoundError, ValueError):
         return []
 
@@ -136,7 +137,7 @@ def _unsent() -> list[str]:
 def _mark(tree: Path, names: list[str]) -> None:
     """用換掉的，不用刪的：畫面每秒在讀它，Windows 上剛好開著就刪不掉，已經上傳成功也會變成失敗。"""
     if _unsent() != names:
-        state.write_atomic(tree / ".git" / UNSENT, json.dumps(names, ensure_ascii=False))
+        state.write_atomic(github.clone_of(tree) / ".git" / UNSENT, json.dumps(names, ensure_ascii=False))
 
 
 def status() -> dict:
@@ -181,45 +182,48 @@ def _sync() -> Path:
     try:
         return _aligned()
     except (BackupError, github.GitHubError):
-        if not github.discard_broken(folder()):
+        if not github.discard_broken(github.clone()):
             raise
         return _aligned()
 
 
 def _aligned() -> Path:
-    tree = folder()
-    url = address()
-    known = same_remote(tree, url)
+    tree, clone, url = folder(), github.clone(), address()
+    if merge.address() != url:  # 跟別的備份比出來的不算。要在拿之前換掉，拿到一半停掉的話下次才不會用到
+        merge.write({}, url)
+    known = same_remote(clone, url)
     if known:
         # 上次可能做到一半：沒推上去的要先退掉，不然會被記成兩邊一致，變成「備份比較新」
         if _align(tree):  # 上次抓到的讀不到就不能信：空的 clone 會把比對的紀錄整份清掉
             _agree()  # 拿新的之前，這份 clone 是這台上次看到的樣子
-        # 以前的版本會連每台電腦的紀錄分支一起抓，這裡用不到
-        github.git("branch", "-q", "-r", "-D", "origin/records-mac", "origin/records-windows", cwd=tree)
     else:
-        if merge.address() != url:  # 要在拿之前換掉：拿到一半停掉的話，下次會走上面那一段
-            merge.write({}, url)
-        state.remove_tree(tree)
-        github.start_clone(tree, url)
+        github.empty(clone)
+        github.start_clone(clone, url)
     # prune：GitHub 上的 repo 重新建過、還是空的，就不能再拿以前抓的當成已經備份
-    done = github.git("fetch", "-q", "--prune", "origin", github.MAIN, cwd=tree)
+    done = github.git("fetch", "-q", "--prune", "origin", github.MAIN, cwd=clone)
     if done.returncode != 0:
         reason = done.stderr.strip()[-160:]
         if known:
             raise BackupError(f"連不上 GitHub：{reason}")
-        state.remove_tree(tree)
+        github.empty(clone)
         raise BackupError(f"拿不到 GitHub 上的備份，請到「設定」頁的「備份位置」確認登入的帳號。（{reason}）")
     _align(tree)
-    if merge.address() != url:  # 以前的版本沒有記網址
-        merge.write(merge.read(), url)
     _agree(learn=True)
     return tree
+
+
+def catch_up() -> None:
+    """全域和專案備份在別的工作區做，推上去之後讓這一份也跟上。沒做成不算備份失敗，下次對齊時就會有。"""
+    try:
+        with _lock():
+            _sync()
+    except (BackupError, TimeoutError, OSError) as error:
+        state.log_error("vault.catch_up", error)
 
 
 def _agree(learn: bool = False) -> None:
     """記下這台跟備份一致的檔案；learn 時，沒有記到的從備份的歷史查。這台已經沒有的角色不留紀錄。"""
     before, tree, base = merge.read(), folder(), {}
-    doubt = learn and not merge.checked()
     for unit in _units():
         if unit.fresh:
             continue
@@ -230,21 +234,22 @@ def _agree(learn: bool = False) -> None:
             base[unit.key] = merge.learn(
                 here, saved, base[unit.key],
                 lambda name: github.git("hash-object", "--no-filters", str(unit.here / name), cwd=tree, check=True).stdout.strip(),
-                lambda name: merge.blobs(github.git("log", "--raw", "--no-abbrev", "--format=", "--", f"{where}/{name}", cwd=tree, check=True).stdout),
-                doubt)
-    if base != before or doubt:
-        merge.write(base, after_check=learn)
+                lambda name: merge.blobs(github.git("log", "--raw", "--no-abbrev", "--format=", "--", f"{where}/{name}", cwd=tree, check=True).stdout))
+    if base != before:
+        merge.write(base, address())
 
 
 def _align(tree: Path) -> bool:
     """讓 clone 的內容跟最近一次從 GitHub 抓到的一模一樣。不連網路。回傳抓到過東西沒有。"""
-    fetched = github.git("rev-parse", "-q", "--verify", "origin/main", cwd=tree).returncode == 0
+    clone = github.clone_of(tree)
+    fetched = github.git("rev-parse", "-q", "--verify", "origin/main", cwd=clone).returncode == 0
     if fetched:
-        github.git("reset", "-q", "--hard", "origin/main", cwd=tree, check=True)
+        github.git("reset", "-q", "--hard", "origin/main", cwd=clone, check=True)
     else:  # GitHub 上還是空的
-        github.git("update-ref", "-d", "HEAD", cwd=tree, check=True)
-        github.git("read-tree", "--empty", cwd=tree, check=True)
-    github.git("clean", "-fdxq", cwd=tree, check=True)  # x：被忽略規則擋掉的也要清，不然會被當成備份過了
+        github.git("update-ref", "-d", "HEAD", cwd=clone, check=True)
+        github.git("read-tree", "--empty", cwd=clone, check=True)
+    github.git("clean", "-fdxq", "-e", github.KEEP, cwd=clone, check=True)  # x：被忽略規則擋掉的也要清，不然會被當成備份過了
+    tree.mkdir(exist_ok=True)
     _mark(tree, [])
     return fetched
 
@@ -271,8 +276,7 @@ def _lock(wait: float = 0):
     """動這份 clone 都要拿。git 的錯誤在這裡換成 BackupError。wait：最多等幾秒，至少會等 LOCK_WAIT。"""
     with state.FileLock("character-backup.lock", wait=max(wait, LOCK_WAIT)), github.transfer_budget():
         try:
-            if github.clear_stale_locks(folder()):
-                category_sync.forget()  # 以前的版本有鎖定檔時照樣記成已同步，不能信
+            github.clear_stale_locks(github.clone())
             yield
         except github.GitHubError as error:
             raise BackupError(str(error)) from error
@@ -310,7 +314,7 @@ def _backup(characters_too: bool) -> str:
             result += _backup_records()
             state.write_atomic(state.state_dir() / "character-backup.json", json.dumps({"time": time.time()}))
             return result
-    if github.discard_broken(folder()):
+    if github.discard_broken(github.clone()):
         return _backup(characters_too)
     raise BackupError(f"推不上 GitHub：{problem[-160:]}")
 
@@ -324,7 +328,7 @@ def choose(key: str, use: str) -> str:
             if not unit or use not in ("here", "backup"):
                 raise BackupError("沒有這個角色。")
             if use == "here":
-                merge.write(merge.read() | {key: _contents(unit.saved)})  # 備份的樣子看過了，不一樣的都算這台改的
+                merge.write(merge.read() | {key: _contents(unit.saved)}, address())  # 備份的樣子看過了，不一樣的都算這台改的
                 return _backup(characters_too=True)
             _take(unit, sorted({*_content(unit.here), *_contents(unit.saved)}))
             _agree()
@@ -413,27 +417,35 @@ def _backup_once(characters_too: bool) -> tuple[str, str]:
     tree = _sync()
     now, base = status(), merge.read()
     names = [name for name in now["pending"] if characters_too or name == SETTINGS_NAME]
-    shared = category_sync.take(tree, address())  # 以前的版本把分類放在 settings/ 裡，要在換掉它之前讀
+    shared = category_sync.take(tree, address())
     note = _left(now) if characters_too else ""
     with _sending(tree, names):
-        slot, _, left = github.claim(tree, "characters")
+        written = github.claim(tree)[1]
         settings_backup.save(_settings())
-        category_sync.put(tree, shared)
+        written += ["settings/README.md", f"settings/{_settings().name}", *category_sync.put(tree, shared)]
         for unit in _units() if characters_too else ():
             found = unit.compared(base)
             if not found.both:
                 _give(unit, found.mine)
-        github.git("add", "-A", cwd=tree, check=True)
+                written.append(unit.saved.relative_to(tree).as_posix())
+        changed = _stage(tree, written)
         if lost := _ignored(tree, "."):
             raise BackupError(f"這些檔案被 git 的忽略規則擋掉，沒有備份：{'、'.join(lost[:3])}")
         result = note or "都已經備份過了，沒有新的變更。"
-        if github.staged(tree):
-            if problem := _push(tree, github.signed(f"備份：{'、'.join(names) or SETTINGS_NAME}")):
+        if changed:
+            if problem := _push(tree, f"備份：{'、'.join(names) or SETTINGS_NAME}"):
                 return "", problem
-            github.tell_moved(left, slot)
             result = f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}"
     category_sync.agreed(shared)
     return result, ""
+
+
+def _stage(tree: Path, written: list[str]) -> bool:
+    """把這次寫的加進去，回傳有沒有要提交的。只加這幾個：同一個 repo 裡還有別台電腦的備份，也可能有程式，
+    全部加的話，那些檔案在這份 clone 裡剛好不見了，就會跟著從 GitHub 上刪掉。"""
+    if written:  # 一個都沒給的話，git 會全部加
+        github.git("add", "-A", "--", *written, cwd=tree, check=True)
+    return github.staged(tree)
 
 
 def _push(tree: Path, message: str) -> str:
@@ -456,10 +468,8 @@ def sync_categories() -> None:
                 tree = _sync()
                 shared = category_sync.take(tree, address())
                 with _sending(tree, []):
-                    category_sync.put(tree, shared)
-                    github.git("add", "-A", cwd=tree, check=True)
                     problem = ""
-                    if github.staged(tree):
+                    if _stage(tree, category_sync.put(tree, shared)):
                         _require_private(address())
                         problem = _push(tree, "同步 skill 分類")
                 if not problem:
@@ -541,7 +551,7 @@ def restore(settings_too: bool = False, wanted: str = "") -> str:
 def _remember_time(tree: Path) -> None:
     """剛裝好的電腦沒有「上次備份」的紀錄，用備份裡最近一次的時間。"""
     path = state.state_dir() / "character-backup.json"
-    when = github.git("log", "-1", "--format=%ct", cwd=tree).stdout.strip()
+    when = github.git("log", "-1", "--format=%ct", "--", ".", cwd=tree).stdout.strip()
     if when and not path.exists():
         state.write_atomic(path, json.dumps({"time": int(when)}))
 

@@ -11,8 +11,9 @@ import pytest
 from conftest import make_link, posix_shell
 
 from assistant_speaker_for_c import consolectl, backup, dashboard, features, full_restore, github, install, skills, state, voices
-from assistant_speaker_for_c.modeling import characters, vault
+from assistant_speaker_for_c.modeling import characters, style, vault
 
+IN = f"{github.INSIDE}/".lstrip("/")  # 備份在 repo 裡的哪個資料夾
 HERE = state.platform_name()  # mac 或 windows
 
 # 假的 gh：帳號 tester，repo 就是 $FAKE/<名稱>.git；有 <名稱>.public 的是公開的
@@ -118,14 +119,15 @@ def test_a_new_user_gets_one_private_repo_that_holds_everything(hub, tmp_path, m
     with pytest.raises(backup.BackupError, match="備份位置"):
         backup.workspace()
     shown = github.status()
-    assert (shown["login"], shown["found"], shown["create"], shown["place"]) == ("tester", [github.NAME], True, None)
+    assert (shown["login"], shown["repo"], shown["create"], shown["place"]) == ("tester", github.NAME, True, None)
     used_computer()
     done = github.connect()
-    assert done == {"created": True, "owner": "tester", "repos": [github.NAME]}
+    assert done == {"created": True, "owner": "tester", "repo": github.NAME}
+    assert github.status()["place"] == {"owner": "tester", "repo": github.NAME} and not github.status()["create"]
     back_up()
     tree = git("--git-dir", hub / f"{github.NAME}.git", "ls-tree", "-r", "--name-only", "main")
     for part in (f"global_backup/{HERE}/claude/CLAUDE.md", f"global_backup/{HERE}/claude/skills/mine/SKILL.md", "characters/gold/character.p2lrt", "shared/skill-categories.json"):
-        assert part in tree  # 使用者的全域 gitignore 擋 CLAUDE.md，備份裡還是要有
+        assert IN + part in tree.splitlines()  # 使用者的全域 gitignore 擋 CLAUDE.md，備份裡還是要有
     assert "7+tester@users.noreply.github.com" in git("--git-dir", hub / f"{github.NAME}.git", "log", "-1", "--format=%ae")
 
     move(tmp_path, monkeypatch, "new")
@@ -392,7 +394,7 @@ def test_a_changed_backup_cannot_choose_where_files_go(hub, tmp_path, monkeypatc
     back_up()
     work = tmp_path / "work"
     git("clone", "-q", hub / f"{github.NAME}.git", work)
-    folder = work / "global_backup" / HERE
+    folder = work / IN / "global_backup" / HERE
     manifest = json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))
     skill = next(entry for entry in manifest["items"] if entry["key"] == "skill:mine")
     skill["source"] = "~/Startup"
@@ -445,23 +447,14 @@ def test_a_read_only_settings_file_is_told_before_restoring(hub):
 SECOND, THIRD = f"{HERE}-2", f"{HERE}-3"
 
 
-def old_version(patch):
-    """1.1.0：位置永遠是系統的名稱，不知道有 machines/，也不留代號。"""
-    patch.setattr(github, "machine", lambda: {"id": "", "before": []})
-    patch.setattr(github, "slot", lambda tree, kind: HERE)
-    patch.setattr(github, "claim", lambda tree, kind: (HERE, [], ""))
-    patch.setattr(github, "signed", lambda message: message)
-
-
 @pytest.fixture
 def fleet(hub, tmp_path, monkeypatch):
-    """好幾台電腦共用一個備份。"""
-    def all_repos(*arguments):
-        return "".join(git("--git-dir", path, *arguments) for path in sorted(hub.glob("*.git")))
+    """好幾台電腦共用一份備份。"""
+    def on_github(*arguments):
+        return git("--git-dir", hub / f"{github.NAME}.git", *arguments)
 
     def saved(slot):
-        rules = git("--git-dir", github.place()["global"], "show", f"main:global_backup/{slot}/claude/CLAUDE.md").strip()
-        return rules, git("--git-dir", github.place()["characters"], "show", f"main:settings/{slot}/rate").strip()
+        return tuple(on_github("show", f"main:{IN}{path}").strip() for path in (f"global_backup/{slot}/claude/CLAUDE.md", f"settings/{slot}/rate"))
 
     def use(name, rules=None, rate=None):
         move(tmp_path, monkeypatch, name)
@@ -474,28 +467,21 @@ def fleet(hub, tmp_path, monkeypatch):
         assert "失敗" not in result, result
         return result
 
-    return SimpleNamespace(all_repos=all_repos, saved=saved, use=use)
+    return SimpleNamespace(on_github=on_github, saved=saved, use=use)
 
 
 def test_computers_with_the_same_system_never_replace_each_other(fleet, tmp_path, monkeypatch):
-    all_repos, saved, use = fleet.all_repos, fleet.saved, fleet.use
-    with monkeypatch.context() as patch:
-        old_version(patch)
-        use("old", "舊的", "+10%")
+    on_github, saved, use = fleet.on_github, fleet.saved, fleet.use
+    use("old", "舊的", "+10%")
     use("new", "新的", "+20%")
-    before = all_repos("rev-list", "main")
-    with monkeypatch.context() as patch:
-        old_version(patch)
-        assert "沒有變更" in use("old")
-    assert "沒有變更" in use("new") and all_repos("rev-list", "main") == before  # 不會一直互相改回來
+    before = on_github("rev-list", "main")
+    for name in ("old", "new") * 2:  # 不會一直互相改回來
+        assert "沒有變更" in use(name)
+    assert on_github("rev-list", "main") == before
     assert saved(HERE) == ("舊的", "+10%") and saved(SECOND) == ("新的", "+20%")
-
-    use("old")  # 升級之後還是原本的位置
-    assert github.slot(backup.output_root(), "global") == github.slot(vault.folder(), "characters") == HERE
-    before = all_repos("rev-list", "main")
-    assert "沒有變更" in use("new") and "沒有變更" in use("old") and all_repos("rev-list", "main") == before
-    assert saved(HERE) == ("舊的", "+10%") and saved(SECOND) == ("新的", "+20%")
-    assert {f"records-{HERE}", f"records-{SECOND}"} <= set(all_repos("for-each-ref", "--format=%(refname:short)").split())
+    use("old")
+    assert github.slot(backup.output_root()) == github.slot(vault.folder()) == HERE
+    assert {f"records-{HERE}", f"records-{SECOND}"} <= set(on_github("for-each-ref", "--format=%(refname:short)").split())
 
     time.sleep(1.1)  # 提交時間只到秒
     use("new", "新的第二版", "+30%")
@@ -520,125 +506,28 @@ def test_computers_with_the_same_system_never_replace_each_other(fleet, tmp_path
     full_restore.run(True, ["claude-md"])
     assert (Path.home() / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "第三台\n"  # 有自己的就用自己的
     assert backup.restore(True, SECOND) == 0 and (Path.home() / ".claude" / "CLAUDE.md").read_text(encoding="utf-8") == "新的第二版\n"
-    listed = all_repos("ls-tree", "-r", "--name-only", "main")
+    listed = on_github("ls-tree", "-r", "--name-only", "main")
     assert "machine.json" not in listed and Path(state.state_dir() / "machine.json").exists()
 
 
-def test_an_older_version_that_joins_later_does_not_share_a_place_for_long(fleet, tmp_path, monkeypatch):
-    told = []
-    monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
-    write(tmp_path / "new" / ".gitconfig", "[i18n]\n\tlogOutputEncoding = big5\n\tcommitEncoding = big5\n")  # 使用者自己的 git 設定不影響判斷
+def test_what_an_interrupted_backup_left_is_not_another_computer(fleet, tmp_path, monkeypatch):
+    """做到一半被關掉，工作區裡留著寫到一半的檔案：不清掉的話，會以為那個位置有人用。"""
+    move(tmp_path, monkeypatch, "new")
+    github.connect()
+    write(backup.workspace() / "global_backup" / HERE / "claude" / "CLAUDE.md", "寫到一半")
     fleet.use("new", "新的", "+20%")
     assert fleet.saved(HERE) == ("新的", "+20%")
-    with monkeypatch.context() as patch:
-        old_version(patch)
-        fleet.use("old", "舊的", "+10%")  # 不認得 machines/，寫進同一個位置
-    assert fleet.saved(HERE) == ("舊的", "+10%") and not told
-    fleet.use("new")
-    assert fleet.saved(HERE) == ("舊的", "+10%") and fleet.saved(SECOND) == ("新的", "+20%")
-    assert len(told) == 1 and SECOND in told[0] and "更新到最新版" in told[0]  # 兩個 repo 也只說一次
-    before = fleet.all_repos("rev-list", "main")
-    with monkeypatch.context() as patch:
-        old_version(patch)
-        fleet.use("old")
-    fleet.use("new")
-    fleet.use("old")  # 升級之後認領原本的位置
-    fleet.use("new")
-    assert fleet.saved(HERE) == ("舊的", "+10%") and fleet.saved(SECOND) == ("新的", "+20%")
-    assert len(told) == 1 and len(fleet.all_repos("rev-list", "main").split()) <= len(before.split()) + 2  # 只多了升級後認領的提交
-
-
-def test_only_what_the_other_computer_wrote_stays_behind(fleet, tmp_path, monkeypatch):
-    """以前的版本預設不開全域備份，只會寫進設定那一塊。"""
-    told = []
-    monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
-    novel = write(tmp_path / "Codebase" / "novel" / "CLAUDE.md", "小說\n").parent
-    fleet.use("new", "新的", "+20%")
-    assert "推上 GitHub" in backup.project_backup(novel)
-    with monkeypatch.context() as patch:
-        old_version(patch)
-        move(tmp_path, monkeypatch, "old")
-        state.set_speech_rate("+10%")
-        github.connect()
-        vault.backup()
-
-    def shown():
-        found = full_restore.preview()
-        return found, [one["name"].partition("（")[0] + one["name"].partition(" 備份")[2] for one in found["computers"]]
-
-    move(tmp_path, monkeypatch, "new")
-    found, names = shown()  # 還沒再備份之前，那個位置的設定是別台的
-    assert names == ["這台，只有 Claude Code 的）", "另一台，只有語音助教的設定）"] and not found["settings"]
-    with monkeypatch.context() as patch:  # 推不上去就沒有搬成，不能說搬了
-        patch.setattr(vault, "_push", lambda tree, message: "被拒絕")
-        with pytest.raises(backup.BackupError):
-            vault.backup()
-    assert not told and shown()[1] == names
-    write(backup.output_root() / "global_backup" / SECOND / "claude" / "CLAUDE.md", "搬到一半就中斷")  # 不清掉的話，會以為那個位置有人用
-    fleet.use("new")
-    assert shown()[1] == ["這台）", "另一台，只有語音助教的設定）"] and len(told) == 1
-    assert backup.project_changes(str(novel))["state"] == "same"  # 專案的備份跟著搬了
-
-    fleet.use("old")  # 更新之後認領原本的位置，裡面只有自己的東西
-    move(tmp_path, monkeypatch, "third")
-    github.connect()
-    found, names = shown()
-    assert sorted(names) == ["另一台）", "另一台）"]
-    kept = {full_restore.preview(one["key"])["settings"] and state.read_text(vault.settings_source(one["key"]) / "rate").strip(): one["key"] for one in found["computers"]}
-    assert set(kept) == {"+20%", "+10%"}
-    full_restore.run(True, ["claude-md"], kept["+20%"])
-    assert state.read_text(Path.home() / ".claude" / "CLAUDE.md") == "新的\n"
-
-
-def test_moving_never_takes_the_projects_of_another_computer(fleet, tmp_path, monkeypatch):
-    monkeypatch.setattr(state, "notify", lambda title, text: None)
-    novel = write(tmp_path / "Codebase" / "novel" / "CLAUDE.md", "小說\n").parent
-    move(tmp_path, monkeypatch, "new")
-    github.connect()
-    old = tmp_path / "old-clone"
-    git("clone", "-q", github.place()["global"], old)
-
-    def older(name, text):
-        """1.1.0 在另一台備份一個專案。"""
-        git("-C", old, "pull", "-q", "--rebase")
-        write(old / "project_backup" / HERE / name / "CLAUDE.md", text)
-        git("-C", old, "add", "-A")
-        git("-C", old, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", f"專案設定備份（{HERE}）：{name}")
-        git("-C", old, "push", "-q")
-
-    older("theirs", "以前的版本時代就放在一起\n")
-    write(state.state_dir() / "backup-last.txt", "2026-01-01 12:00:00 已提交並推上 GitHub。")
-    fleet.use("new", "新的", "+20%")
-    backup.project_backup(novel)
-    older("later", "認領之後才寫的\n")
-    real, raced = github.claim, []
-
-    def claim(tree, kind):
-        done = real(tree, kind)
-        if not raced:
-            raced.append(older("novel", "另一台的小說\n"))
-        return done
-
-    with monkeypatch.context() as patch:
-        patch.setattr(github, "claim", claim)
-        assert "失敗" in backup.run()  # 剛好同時推：不能把另一台的小說合併到這台的新位置
-    fleet.use("new")
-    kept = set(git("--git-dir", github.place()["global"], "ls-tree", "-r", "--name-only", "main", "project_backup").split())
-    assert {f"project_backup/{HERE}/{name}/CLAUDE.md" for name in ("theirs", "later", "novel")} <= kept
-    assert not any(path.startswith(f"project_backup/{SECOND}/") for path in kept)
-    assert git("--git-dir", github.place()["global"], "show", f"main:project_backup/{HERE}/novel/CLAUDE.md") == "另一台的小說\n"
-    assert fleet.saved(SECOND) == ("新的", "+20%")
 
 
 def test_what_the_owner_changes_on_github_is_not_another_computer(fleet, hub, tmp_path):
     fleet.use("new", "新的", "+20%")
     work = tmp_path / "web"
-    git("clone", "-q", github.place()["global"], work)
-    write(work / "global_backup" / HERE / "claude" / "CLAUDE.md", "在網頁上改的\n")
+    git("clone", "-q", github.place()["url"], work)
+    write(work / IN / "global_backup" / HERE / "claude" / "CLAUDE.md", "在網頁上改的\n")
     git("-C", work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qam", "Update CLAUDE.md")
     git("-C", work, "push", "-q")
     fleet.use("new")
-    assert fleet.saved(HERE) == ("新的", "+20%") and SECOND not in fleet.all_repos("ls-tree", "-r", "--name-only", "main")
+    assert fleet.saved(HERE) == ("新的", "+20%") and SECOND not in fleet.on_github("ls-tree", "-r", "--name-only", "main")
 
 
 def test_a_backup_of_only_one_kind_says_so(fleet, tmp_path, monkeypatch):
@@ -655,64 +544,44 @@ def test_a_backup_of_only_one_kind_says_so(fleet, tmp_path, monkeypatch):
 def computer(tmp_path, monkeypatch):
     """選好位置、還沒備份過的電腦，和一份不連網路的 clone。"""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "y"})
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": "x"})
     git("init", "-q", "-b", "main", tmp_path / "clone")
     return tmp_path / "clone"
 
 
 def test_an_empty_place_is_taken_and_an_unknown_one_is_not(computer):
-    assert github.claim(computer, "global") == (HERE, [f"machines/{HERE}"], "")
+    assert github.claim(computer) == (HERE, [f"machines/{HERE}"])
     mark = computer / "machines" / HERE
     assert mark.read_text(encoding="utf-8").strip() == github.machine()["id"] and len(github.machine()["id"]) == 32
     changed = mark.stat().st_mtime_ns
-    assert github.claim(computer, "global")[0] == github.slot(computer, "characters") == HERE and mark.stat().st_mtime_ns == changed
+    assert github.claim(computer)[0] == github.slot(computer) == HERE and mark.stat().st_mtime_ns == changed
     mark.write_text("別台的\n", encoding="utf-8")
-    for area in github.AREAS:  # 舊版只有資料夾，沒有記是誰的
+    for area in github.AREAS:  # 有資料夾、沒有記是誰的，也算有人
         write(computer / area / SECOND / "x", "x")
-        assert github.slot(computer, "global") == THIRD
+        assert github.slot(computer) == THIRD
         state.remove_tree(computer / area)
     mark.unlink()
     write(computer / "settings" / HERE / "look.json", "{}")
-    assert github.slot(computer, "characters") == SECOND
-
-
-@pytest.mark.parametrize("kind, name, text, mine", [
-    ("characters", "character-backup.json", '{"time": 1700000000.5}', True),
-    ("characters", "character-backup.json", '{"time": 1700000000}', False),  # 只還原過
-    ("global", "backup-last.txt", "2026-01-01 12:00:00 已提交並推上 GitHub。", True),
-    ("global", "backup-last.txt", "2026-01-01 12:00:00 沒有變更（9 個項目），不用提交。", True),
-    ("global", "backup-last.txt", "2026-01-01 12:00:00 備份失敗：還沒登入", False),
-    ("global", "program-repo/.git/worktrees/w/logs/HEAD", "0 1 t <t> 1 +0000\tcommit: 專案設定備份", True),
-    ("global", "program-repo/.git/worktrees/w/logs/HEAD", "0 1 t <t> 1 +0000\treset: moving to origin/main", False),
-])
-def test_a_computer_that_backed_up_before_keeps_its_place(computer, kind, name, text, mine):
-    for area in ("settings", "global_backup"):
-        write(computer / area / HERE / "x", "x")
-    write(state.state_dir() / name, text)
-    assert github.slot(computer, kind) == (HERE if mine else SECOND)
-    assert github.slot(computer, {"characters": "global", "global": "characters"}[kind]) == SECOND  # 兩個 repo 各自判斷
-    write(computer / "machines" / HERE, "別台的")
-    assert github.slot(computer, kind) == SECOND
+    assert github.slot(computer) == SECOND
 
 
 def test_a_broken_code_never_takes_the_place_of_another_computer(computer):
-    write(computer / "global_backup" / HERE / "x", "別台的，還沒認領")
-    write(state.state_dir() / "backup-last.txt", "2026-01-01 12:00:00 已提交並推上 GitHub。")  # 這台用別的位置備份過
-    write(state.state_dir() / "machine.json", "")
-    assert github.slot(computer, "global") == SECOND and github.machine()["before"] == []
+    assert github.claim(computer)[0] == HERE
+    write(state.state_dir() / "machine.json", "")  # 斷電時寫到一半：當成新的一台
+    assert github.slot(computer) == SECOND and len(github.machine()["id"]) == 32
 
 
 def test_an_empty_mark_belongs_to_nobody(computer):
     write(computer / "settings" / HERE / "x", "x")
     write(computer / "machines" / HERE, "")
-    assert github.computers(computer, "characters", "settings") == {HERE: HERE} and github.claim(computer, "characters")[0] == SECOND
+    assert github.computers(computer, "settings") == {HERE: HERE} and github.claim(computer)[0] == SECOND
 
 
-def test_a_backup_that_never_finished_is_not_a_sign_of_an_earlier_one(computer):
-    write(computer / "global_backup" / HERE / "x", "x")
-    assert github.slot(computer, "global") == SECOND
-    write(state.state_dir() / "program-repo/.git/worktrees/w/logs/HEAD", "0 1 t <t> 1 +0000\tcommit: 全域設定備份")  # 提交了，沒推上去
-    assert github.slot(computer, "global") == SECOND
+def test_files_the_system_leaves_there_are_not_computers(computer):
+    """這個資料夾使用者會打開來看，Finder 會留下不是文字的 .DS_Store。"""
+    github.claim(computer)
+    (computer / "machines" / ".DS_Store").write_bytes(b"\0\0\0\1Bud1\xff\xfe")
+    assert github.slot(computer) == HERE and github.claim(computer) == (HERE, [f"machines/{HERE}"])
 
 
 def test_restoring_looks_at_the_same_system_only(computer, monkeypatch):
@@ -722,12 +591,98 @@ def test_restoring_looks_at_the_same_system_only(computer, monkeypatch):
         git("-C", computer, "add", "-A")
         monkeypatch.setenv("GIT_COMMITTER_DATE", f"2026-01-{day:02} 12:00:00 +0000")
         git("-C", computer, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", slot)
-    assert github.source(computer, "characters", "settings") == THIRD
-    assert github.computers(computer, "characters", "settings") == {name: name for name in (HERE, SECOND, THIRD)}  # 舊版沒有記是誰的，用位置代替
+    assert github.source(computer, "settings") == THIRD
+    assert github.computers(computer, "settings") == {name: name for name in (HERE, SECOND, THIRD)}  # 沒有記是誰的，用位置代替
     write(computer / "machines" / SECOND, github.machine()["id"])
-    assert github.source(computer, "characters", "settings") == SECOND
-    assert github.source(computer, "characters", "global_backup") == SECOND  # 哪裡都沒有
+    assert github.source(computer, "settings") == SECOND
+    assert github.source(computer, "global_backup") == SECOND  # 哪裡都沒有
     assert [github.system(name) for name in (SECOND, other, f"{HERE}-old", "", "../mac")] == [HERE, other, "", "", ""]
+
+
+def test_only_the_account_decides_where_backups_go(hub):
+    """記錄裡寫的網址不算數：備份只會推到這個帳號放備份的那一個 repo。"""
+    elsewhere = hub / "elsewhere.git"
+    git("init", "-q", "--bare", "-b", "main", elsewhere)
+    used_computer()
+    github.connect()
+    record = state.state_dir() / "backup-place.json"
+    write(record, json.dumps({**json.loads(record.read_text(encoding="utf-8")), "global": str(elsewhere), "characters": str(elsewhere), "url": str(elsewhere)}))
+    back_up()
+    assert git("--git-dir", elsewhere, "for-each-ref") == "" and github.place()["url"].endswith(f"/{github.NAME}.git")
+
+
+@pytest.mark.skipif(not github.INSIDE, reason="備份另外有自己的 repo")
+def test_the_rules_of_the_program_never_touch_a_backup(hub, tmp_path, monkeypatch):
+    """備份放在程式的 repo 裡：程式的忽略規則、換行規則都不能套用到備份，程式的檔案也不能被備份動到。"""
+    program, here = tmp_path / "program", skills.REPO.parent
+    git("init", "-q", "-b", "main", program)
+    for name in (".gitignore", ".gitattributes", *(f"{IN}{rule}" for rule in github.RULES)):
+        write(program / name, (here / name).read_text(encoding="utf-8"))
+    write(program / "shared" / "main.py", "程式\n")
+    git("-C", program, "add", "-A")
+    git("-C", program, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "程式")
+    git("clone", "-q", "--bare", program, hub / f"{github.NAME}.git")
+
+    used_computer()
+    odd = Path.home() / ".claude" / "skills" / "mine" / "dist"
+    write(odd / "token_record.md", "程式的 repo 不收這個名稱\n")
+    document = style.folder() / "DNA.md"
+    document.parent.mkdir(parents=True, exist_ok=True)
+    document.write_bytes("第一行\r\n第二行\r\n".encode())
+    assert github.connect()["created"] is False
+    back_up()
+    listed = git("--git-dir", hub / f"{github.NAME}.git", "ls-tree", "-r", "--name-only", "main").splitlines()
+    assert f"{IN}global_backup/{HERE}/claude/skills/mine/dist/token_record.md" in listed and "shared/main.py" in listed
+    assert {name for name in listed if not name.startswith(IN)} == {".gitignore", ".gitattributes", "shared/main.py"}
+    move(tmp_path, monkeypatch, "new")
+    github.connect()
+    full_restore.run(True, [])
+    assert (style.folder() / "DNA.md").read_bytes() == "第一行\r\n第二行\r\n".encode() and vault.status()["pending"] == ["設定"]  # 這台自己的設定還沒備份
+    assert (Path.home() / ".claude" / "skills" / "mine" / "dist" / "token_record.md").exists()
+
+
+@pytest.mark.skipif(bool(github.INSIDE), reason="備份就在程式的 repo 裡，沒有另外的資料夾")
+def test_running_from_the_repo_fills_the_empty_folder(hub, tmp_path, monkeypatch):
+    """從 repo 執行：備份出現在 repo 裡那個空資料夾，推到使用者自己的 repo。程式的 git 看不到它，不會一起推上公開的 repo。"""
+    program = tmp_path / "program"
+    git("init", "-q", "-b", "main", program)
+    write(program / ".gitignore", (skills.REPO.parent / ".gitignore").read_text(encoding="utf-8"))
+    write(program / github.NAME / github.KEEP, (skills.REPO.parent / github.NAME / github.KEEP).read_text(encoding="utf-8"))
+    mine = lambda *arguments: git("-C", program, "-c", "user.name=t", "-c", "user.email=t@example.com", *arguments)
+    mine("add", "-A")
+    mine("add", "-f", f"{github.NAME}/{github.KEEP}")
+    mine("commit", "-qm", "程式")
+    listed = mine("ls-files")
+    monkeypatch.setattr(state, "REPO", program / "shared")
+    monkeypatch.setattr(state, "packaged", lambda: None)
+    monkeypatch.setattr(state, "isolated", lambda: False)
+    monkeypatch.setattr(vault.avatar, "reload", lambda: None)
+    place = program / github.NAME
+    assert github.clone() == vault.folder() == place
+
+    def hidden():
+        """程式的 git 看不到備份，全部加進去也一樣。"""
+        clean = mine("status", "--porcelain") == ""
+        mine("add", "-A")
+        return clean and mine("status", "--porcelain") == "" and mine("ls-files") == listed
+
+    used_computer()
+    github.connect()
+    back_up()
+    assert (place / "characters" / "gold" / "character.p2lrt").exists() and hidden()
+    write(Path.home() / ".claude" / "CLAUDE.md", "# 改過\n")
+    assert "推上 GitHub" in backup.run()  # 只做全域備份，打開資料夾也要看得到
+    assert (place / "global_backup" / HERE / "claude" / "CLAUDE.md").read_text(encoding="utf-8") == "# 改過\n" and hidden()
+
+    (place / ".git" / "HEAD").write_bytes(b"")  # 壞掉了：不能往上找到程式的 repo，把備份提交進去
+    head = mine("rev-parse", "HEAD")
+    state.set_speech_rate("+40%")
+    assert "已經備份到 GitHub" in vault.backup() and mine("rev-parse", "HEAD") == head and hidden()
+    (hub / f"{github.NAME}.git").rename(hub / "away")  # 重新拿一份的時候連不上：資料夾要留著
+    state.remove_tree(place / ".git")
+    with pytest.raises(backup.BackupError):
+        vault.backup()
+    assert place.is_dir() and hidden()
 
 
 def test_only_private_repos_and_a_working_connection_are_accepted(hub):

@@ -51,19 +51,20 @@
 
 ```
 assistant-speaker-for-c/
-├── mac/                          ← Mac 版的 App（Rust、SwiftUI）、一鍵安裝、做安裝檔
-├── windows/                      ← Windows 版的 App（C#、WPF）、一鍵安裝、做安裝檔
-└── shared/                       ← 兩個平台共用的
-    ├── assistant_speaker_for_c/  ← 所有邏輯（hook 只是薄薄一層，呼叫這裡）
-    ├── hook-scripts/             ← 掛在全域 settings.json 的 hook 進入點
-    ├── skills/                   ← skill 本體，用連結裝到 ~/.claude/skills/
-    ├── mod/                      ← 把每個對話接到 App 的 Claude Code 外掛
-    ├── assets/                   ← 圖示和表情表
-    ├── scripts/                  ← 兩個平台做安裝檔時都會用到的步驟
+├── assistant-speaker-for-c-backup/  ← 空的：從這裡執行的話，你的備份會放進來，不會推到這個 repo
+├── mac/                             ← Mac 版的 App（Rust、SwiftUI）、一鍵安裝、做安裝檔
+├── windows/                         ← Windows 版的 App（C#、WPF）、一鍵安裝、做安裝檔
+└── shared/                          ← 兩個平台共用的
+    ├── assistant_speaker_for_c/     ← 所有邏輯（hook 只是薄薄一層，呼叫這裡）
+    ├── hook-scripts/                ← 掛在全域 settings.json 的 hook 進入點
+    ├── skills/                      ← skill 本體，用連結裝到 ~/.claude/skills/
+    ├── mod/                         ← 把每個對話接到 App 的 Claude Code 外掛
+    ├── assets/                      ← 圖示和表情表
+    ├── scripts/                     ← 兩個平台做安裝檔時都會用到的步驟
     └── tests/
 ```
 
-執行時的狀態（朗讀開關、選的聲音、總開關、交接紀錄、事件紀錄）放在 `~/.local/state/assistant-speaker-for-c/`，微軟語音金鑰放在 `~/.config/assistant-speaker-for-c/azure.env`，兩者都不進 repo。全域與專案的備份放在你選的私人 repo（`global_backup/`、`project_backup/`），也不在這裡。交接紀錄保留 90 天，待辦清單不會自動刪除。
+執行時的狀態（朗讀開關、選的聲音、總開關、交接紀錄、事件紀錄）放在 `~/.local/state/assistant-speaker-for-c/`，微軟語音金鑰放在 `~/.config/assistant-speaker-for-c/azure.env`，兩者都不進 repo。備份放在你自己 GitHub 上的私人 repo `assistant-speaker-for-c-backup`，不會進這個公開的 repo：幾台電腦共用同一份，每台自己的設定在裡面分開放。從這裡執行的話，`assistant-speaker-for-c-backup/` 資料夾就是那個 repo 在你電腦上的樣子，打開就看得到備份了什麼；用安裝檔的，放在狀態資料夾裡。交接紀錄保留 90 天，待辦清單不會自動刪除。
 
 有不想讓備份和用量統計讀到的專案，可以列在 `~/.config/assistant-speaker-for-c/off-limits.txt`：一行一個，寫專案資料夾名稱或完整路徑，`#` 開頭是註解。
 
@@ -450,7 +451,7 @@ The two parts are deliberately separate: the report is background, the guide is 
 
 ### What This Is
 
-assistant-speaker-for-c is not a separate agent wrapper. Every feature is a native Claude Code extension: hooks (programs that run automatically when Claude finishes a reply, when the user sends a message, or after a given tool runs), skills (run when the user says certain things or types a `/command`), and system scheduled jobs (launchd on Mac, Task Scheduler on Windows). This is deliberate: if another interface is ever wrapped around it, Claude Code is still underneath and these features keep working.
+語音助教 is not a separate agent wrapper. Every feature is a native Claude Code extension: hooks (programs that run automatically when Claude finishes a reply, when the user sends a message, or after a given tool runs), skills (run when the user says certain things or types a `/command`), and system scheduled jobs (launchd on Mac, Task Scheduler on Windows). This is deliberate: if another interface is ever wrapped around it, Claude Code is still underneath and these features keep working.
 
 | Feature | Form | What it does |
 |---|---|---|
@@ -474,19 +475,20 @@ assistant-speaker-for-c is not a separate agent wrapper. Every feature is a nati
 
 ```
 assistant-speaker-for-c/
-├── mac/                          ← the Mac app (Rust, SwiftUI), its one-step installer and packaging
-├── windows/                      ← the Windows app (C#, WPF), its one-step installer and packaging
-└── shared/                       ← used by both platforms
-    ├── assistant_speaker_for_c/  ← all logic (hooks are thin wrappers around it)
-    ├── hook-scripts/             ← hook entry points registered in the global settings.json
-    ├── skills/                   ← skill sources, linked into ~/.claude/skills/
-    ├── mod/                      ← the Claude Code plugin that connects each conversation to the app
-    ├── assets/                   ← icons and the shared expression table
-    ├── scripts/                  ← packaging steps both platforms use
+├── assistant-speaker-for-c-backup/  ← empty: your own backups land here when you run from this repo, and are never pushed to it
+├── mac/                             ← the Mac app (Rust, SwiftUI), its one-step installer and packaging
+├── windows/                         ← the Windows app (C#, WPF), its one-step installer and packaging
+└── shared/                          ← used by both platforms
+    ├── assistant_speaker_for_c/     ← all logic (hooks are thin wrappers around it)
+    ├── hook-scripts/                ← hook entry points registered in the global settings.json
+    ├── skills/                      ← skill sources, linked into ~/.claude/skills/
+    ├── mod/                         ← the Claude Code plugin that connects each conversation to the app
+    ├── assets/                      ← icons and the shared expression table
+    ├── scripts/                     ← packaging steps both platforms use
     └── tests/
 ```
 
-Runtime state (read-aloud switches, the chosen voice, the master switch, handoff notes, event log) lives in `~/.local/state/assistant-speaker-for-c/`, and the Microsoft speech key lives in `~/.config/assistant-speaker-for-c/azure.env`. Neither is in the repo. Global and project backups go to the private repo you choose (`global_backup/`, `project_backup/`), not here either. Handoff notes are kept for 90 days; to-do lists are never deleted automatically.
+Runtime state (read-aloud switches, the chosen voice, the master switch, handoff notes, event log) lives in `~/.local/state/assistant-speaker-for-c/`, and the Microsoft speech key lives in `~/.config/assistant-speaker-for-c/azure.env`. Neither is in the repo. Backups go to a private `assistant-speaker-for-c-backup` repo in your own GitHub account, never into this public one: all your computers share it, and each computer's own settings are kept apart inside. When you run from this repo, the `assistant-speaker-for-c-backup/` folder is that repo on your computer, so you can open it to see what was backed up; with the installer it lives in the state folder. Handoff notes are kept for 90 days; to-do lists are never deleted automatically.
 
 Projects that backups and usage statistics must not read can be listed in `~/.config/assistant-speaker-for-c/off-limits.txt`: one per line, either a project folder name or a full path; lines starting with `#` are comments.
 

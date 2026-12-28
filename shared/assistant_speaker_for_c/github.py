@@ -1,7 +1,7 @@
-"""備份放在使用者自己的 GitHub：登入、找到或建立私人 repo，並記住這台選的位置。
+"""備份放在使用者自己的 GitHub：登入、找到或建立私人 repo，並記住這台選的帳號。
 
-- 位置記在狀態資料夾的 backup-place.json。沒有這個檔就是還沒選，不會備份，也不會改用程式自己的 repo：那裡可能是公開的。
-- 只有一個 repo，全域、專案、人物和設定都放在裡面。帳號裡已經有這個名稱的就沿用。
+- 全域、專案、人物和設定都在同一個 repo（NAME）的同一個資料夾（INSIDE；空的就是整個 repo）裡。
+- 選的帳號記在狀態資料夾的 backup-place.json。沒有這個檔就是還沒選，不會備份。
 - 只用私人的 repo：備份裡有使用者的設定、記憶和角色圖。選的時候檢查一次，每次推送之前再檢查一次，免得後來被改成公開。
 - 登入交給 GitHub 官方的 gh，憑證由它存進系統的鑰匙圈，這裡不讀也不存。安裝檔裡附了一份。
 - 各種備份共用的 git 也在這裡：時限、檢查有沒有失敗、清掉當機留下的鎖定檔、認出壞掉的 clone。
@@ -27,6 +27,10 @@ from pathlib import Path
 from assistant_speaker_for_c import state
 
 NAME = "assistant-speaker-for-c-backup"
+INSIDE = ""  # 程式的 repo 是公開的，備份不能放進去，另外有一個私人的 repo，整個都是備份
+KEEP = ".gitkeep"  # git 記不住空資料夾，要靠這個檔案留著。整理備份的時候不能刪
+# 備份要原封不動：使用者自己的全域忽略規則（例如不收 CLAUDE.md）、程式的 repo 的忽略和換行規則，都不能套用到裡面的檔案
+RULES = {".gitignore": "!*\n.DS_Store\n", ".gitattributes": "* -text\n"}
 DEVICE_PAGE = "https://github.com/login/device"
 TIMEOUT = 60
 _login: dict = {"running": False, "code": "", "error": ""}
@@ -51,19 +55,46 @@ class GitHubError(RuntimeError):
     pass
 
 
-# ---- 這台選的位置 ----
+# ---- 放在哪裡 ----
 
 def _record() -> Path:
     return state.state_dir() / "backup-place.json"
 
 
 def place() -> dict | None:
-    """這台的備份放在哪裡：owner，以及 global、characters 兩個網址。還沒選就是 None。"""
+    """這台選的帳號 owner，和備份的網址 url。還沒選就是 None。"""
     try:
         data = json.loads(state.read_text(_record()))
     except (FileNotFoundError, ValueError):
         return None
-    return data if isinstance(data, dict) and data.get("global") and data.get("characters") else None
+    return {**data, "url": _url(data["owner"], NAME)} if isinstance(data, dict) and data.get("owner") else None
+
+
+def clone() -> Path:
+    """備份在這台的那一份，內容跟 GitHub 上的一樣，見 modeling/vault.py。
+
+    從 repo 執行的，就是 repo 裡那個同名的空資料夾（不進程式的 git）。裝好的程式更新時整個換掉，所以放在狀態資料夾；
+    備份本來就在程式的 repo 裡的（INSIDE）也是，才不會碰到開發中的檔案。"""
+    if INSIDE or state.packaged() or state.isolated():
+        return state.state_dir() / NAME
+    return state.REPO.parent / NAME
+
+
+def clone_of(folder: Path) -> Path:
+    """放備份的資料夾在哪一份 clone 裡。"""
+    return folder.parent if INSIDE and folder.name == INSIDE else folder
+
+
+def empty(clone: Path) -> None:
+    """清空，準備重新拿一份。資料夾本身和 KEEP 留著：從 repo 執行的，那是程式的 repo 裡的。"""
+    from assistant_speaker_for_c.backup import _long
+
+    for path in list(clone.iterdir()) if clone.is_dir() else []:
+        if path.is_dir() and not path.is_symlink():
+            state.remove_tree(_long(path))
+        elif path.name != KEEP:
+            with contextlib.suppress(OSError):  # Windows：檔案開著就刪不掉
+                path.unlink()
 
 
 def git_options() -> list[str]:
@@ -143,9 +174,9 @@ def git(*args: str, cwd: Path, check: bool = False) -> subprocess.CompletedProce
     try:
         done = state.run_limited(
             # 備份要原封不動：Windows 的 git 預設會改寫換行，拿回來的檔案就跟原本的不一樣；路徑太長的檔案則是略過不說。
-            # 編碼：使用者把 git 的輸出設成別種時，_taken() 會讀成亂碼
+            # 編碼：使用者把 git 設成別種時，提交訊息在 GitHub 上會是亂碼
             ["git", "-C", str(cwd), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "i18n.commitEncoding=UTF-8",
-             "-c", "i18n.logOutputEncoding=UTF-8", *git_options(), *args], timeout=timeout,
+             *git_options(), *args], timeout=timeout,
             env=_env(cwd),
         )
     except subprocess.TimeoutExpired:
@@ -158,8 +189,9 @@ def git(*args: str, cwd: Path, check: bool = False) -> subprocess.CompletedProce
 def _env(cwd: Path) -> dict[str, str]:
     """背景執行時沒有人能輸入帳號密碼，直接失敗。
 
-    CEILING：.git 壞掉的時候，git 會往上一層找別的 repo。家目錄本身是 repo 的人，對齊會丟掉他還沒提交的修改。"""
-    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CEILING_DIRECTORIES": str(cwd.parent)}
+    CEILING：.git 壞掉的時候，git 會往上一層找別的 repo。家目錄本身是 repo 的人，對齊會丟掉他還沒提交的修改；
+    從 repo 執行的，備份會跑進程式自己的 repo。"""
+    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_CEILING_DIRECTORIES": str(clone_of(cwd).parent)}
 
 
 def _git_error(command: str, done: subprocess.CompletedProcess) -> GitHubError:
@@ -219,15 +251,13 @@ def discard_broken(clone: Path, tree: Path | None = None) -> bool:
     """失敗之後叫：是 clone 自己壞了就刪掉，回傳 True，再做一次就會重新拿一份。一次備份最多刪一次。
 
     clone 只能是程式自己建的，不能是使用者開發中的 repo。tree 是它底下的工作區，從那裡看兩邊都看得到。要拿著備份的鎖才能叫。"""
-    from assistant_speaker_for_c.backup import _long
-
     if getattr(_budget, "discarded", False) or not (clone / ".git").exists():
         return False
     if not broken(tree if tree and (tree / ".git").exists() else clone):
         return False
     _budget.discarded = True
     state.log_error("github.clone", RuntimeError(f"{clone.name} 壞了，重新拿一份"))
-    state.remove_tree(_long(clone))
+    empty(clone)
     return True
 
 
@@ -235,11 +265,10 @@ def discard_broken(clone: Path, tree: Path | None = None) -> bool:
 #
 # 每台電腦的東西各放各的：settings/<位置>、global_backup/<位置>、project_backup/<位置>，和 records-<位置> 分支。
 # 位置的名稱就是系統（mac、windows），同一種系統的第二台是 windows-2。machines/<位置> 記著它是哪一台的：
-# 不能放進 settings/<位置>，1.1.0 以前的版本每次都會把那裡整個重寫；一個位置一個檔案，兩台同時認領不同的位置才不會衝突。
+# 一個位置一個檔案，兩台同時認領不同的位置才不會衝突。
 
 MACHINES = "machines"
 AREAS = ("settings", "global_backup", "project_backup")
-BACKUPS = ("備份：", "全域設定備份（", "專案設定備份（")  # 每一版備份的提交都是這樣開頭；使用者自己在 GitHub 上改的不是
 
 
 def _read_json(name: str) -> dict:
@@ -251,53 +280,29 @@ def _read_json(name: str) -> dict:
 
 
 def machine() -> dict:
-    """這台的代號 id（隨機的，跟電腦名稱無關），和 before：第一次產生代號時，這台已經在哪些網址備份過。
-
-    之後不再更新：還沒認領就中斷的備份，留下的跡象跟備份過一模一樣。檔案壞掉時也不看：跡象可能是這台用新位置備份時留下的。
-    這個檔不能備份或還原，不然兩台會變成同一台。"""
+    """這台的代號 id（隨機的，跟電腦名稱無關）。這個檔不能備份或還原，不然兩台會變成同一台。"""
     if (data := _read_json("machine.json")).get("id"):
         return data
     with state.FileLock("machine.lock", wait=10):
-        if (data := _read_json("machine.json")).get("id"):
-            return data
-        chosen, path = place() or {}, state.state_dir() / "machine.json"
-        before = {chosen[kind] for kind in ("global", "characters") if chosen and _used(kind)} if not path.exists() else ()
-        data = {"id": secrets.token_hex(16), "before": sorted(before)}
-        state.write_atomic(path, json.dumps(data, indent=1))
+        if not (data := _read_json("machine.json")).get("id"):
+            data = {"id": secrets.token_hex(16)}
+            state.write_atomic(state.state_dir() / "machine.json", json.dumps(data, indent=1))
         return data
 
 
-def _used(kind: str) -> bool:
-    """以前的版本在這台備份成功過。只能看還原時不會出現的跡象，新電腦才不會認領到別台的位置。"""
-    if kind == "characters":  # 還原也會寫這個時間，但寫的是整數
-        return isinstance(_read_json("character-backup.json").get("time"), float)
-    root = state.state_dir()
-    try:
-        last = state.read_text(root / "backup-last.txt")
-    except FileNotFoundError:
-        last = ""
-    return "推上 GitHub。" in last or "沒有變更" in last or any(  # 上一次剛好失敗，或只備份過專案：看這台提交過沒有
-        "\tcommit" in log.read_text(encoding="utf-8", errors="replace") for log in root.glob("program-repo/.git/worktrees/*/logs/HEAD"))
-
-
 def _owners(tree: Path) -> dict[str, str]:
-    """位置 → 那一台的代號。1.1.0 以前的版本不會記。"""
-    return {path.name: who for path in (tree / MACHINES).glob("*") if path.is_file() and (who := state.read_text(path).strip())}
+    """位置 → 那一台的代號。隱藏檔不算：使用者用 Finder 打開過，會留下 .DS_Store。"""
+    return {path.name: who for path in (tree / MACHINES).glob("[!.]*") if path.is_file() and (who := state.read_text(path).strip())}
 
 
-def slot(tree: Path, kind: str) -> str:
-    """這台在這份備份裡的位置；還沒認領過，就是備份時會認領的那一個。tree 是 clone，kind 是 global 或 characters。
-
-    系統的名稱沒有人的話，這台以前備份過、或那裡是空的才能用。其他的一律往後找空的，不會蓋掉別台的。畫面每幾秒看一次，不開子程序。"""
-    here, chosen = state.platform_name(), place()
-    if not chosen:
-        return here
-    me, owners = machine(), _owners(tree)
-    if own := [name for name, who in owners.items() if who == me["id"]]:
-        return min(own, key=lambda name: (len(name), name))
-    if here not in owners and chosen[kind] in me["before"]:
-        return here
-    return _free(tree)
+def slot(tree: Path) -> str:
+    """這台在備份裡的位置；還沒認領過，就是備份時會認領的那一個：往後找空的，不會蓋掉別台的。tree 是放備份的資料夾。
+    畫面每幾秒看一次，不開子程序。"""
+    if not place():
+        return state.platform_name()
+    me = machine()["id"]
+    own = [name for name, who in _owners(tree).items() if who == me]
+    return min(own, key=lambda name: (len(name), name)) if own else _free(tree)
 
 
 def _free(tree: Path) -> str:
@@ -306,76 +311,22 @@ def _free(tree: Path) -> str:
     return next(name for name in names if name not in owners and not any((tree / area / name).exists() for area in AREAS))
 
 
-def claim(tree: Path, kind: str) -> tuple[str, list[str], str]:
-    """備份之前認領這台的位置。回傳位置、要跟備份一起提交的檔案，和換掉的舊位置（沒有換就是空字串，推上去之後交給 tell_moved）。"""
-    name, left, changed = slot(tree, kind), "", []
+def claim(tree: Path) -> tuple[str, list[str]]:
+    """備份之前認領這台的位置。回傳位置，和要跟備份一起提交的檔案。"""
+    name = slot(tree)
     if not place():
-        return name, [], ""
-    if _taken(tree, name, *(f"{area}/{name}" for area in AREAS)):
-        left, name = name, _free(tree)
-        changed = [f"{MACHINES}/{left}", *_move(tree, left, name)]
-        (tree / MACHINES / left).unlink()  # 搬完才能刪，_move() 要靠它看出哪些是別台寫的
+        return name, []
     if _owners(tree).get(name) != machine()["id"]:
         (tree / MACHINES).mkdir(exist_ok=True)
         (tree / MACHINES / name).write_text(machine()["id"] + "\n", encoding="utf-8", newline="\n")
-    return name, [f"{MACHINES}/{name}", *changed], left
+    return name, [f"{MACHINES}/{name}"]
 
 
-def signed(message: str) -> str:
-    """備份的提交要寫是哪一台做的，_taken() 才分得出來。"""
-    return f"{message}\n\nmachine: {machine()['id']}"
-
-
-def _taken(tree: Path, name: str, *paths: str) -> bool:
-    """這台的位置 name 底下，paths 有沒有被別台寫過。1.1.0 以前的版本不知道有 machines/，比這台晚加入的話會寫進來。
-    看得出來：這台認領之後，還有不是這台做的備份。"""
-    if _owners(tree).get(name) != machine()["id"]:
-        return False
-    claimed = git("log", "-1", "--format=%H", "--", f"{MACHINES}/{name}", cwd=tree).stdout.strip()
-    if not claimed:  # 剛認領，還沒提交
-        return False
-    log = git("log", "--format=%x1e%B", f"{claimed}..HEAD", "--", *paths, cwd=tree).stdout
-    return any(one.startswith(BACKUPS) and f"machine: {machine()['id']}" not in one for one in log.split("\x1e"))
-
-
-def _move(tree: Path, left: str, name: str) -> list[str]:
-    """把 left 裡還是這台的東西搬到 name，回傳動過的路徑。留著的話，別台之後認領 left，兩台的東西就混在一起。
-
-    專案一個一個看，只搬這台備份過的：以前的版本時代就共用一個位置的話，裡面也有別台的專案。"""
-    from assistant_speaker_for_c import backup
-
-    moved, project, times = [], AREAS[-1], backup.project_backup_times()
-    mine = [path.name for path in (tree / project / left).glob("*") if saved_at(tree, f"{project}/{left}", path.name) <= times.get(path.name, 0)]
-    units = [f"{area}/{{}}" for area in AREAS[:-1]] + [f"{project}/{{}}/{one}" for one in mine]
-    for unit in units:
-        old, new = unit.format(left), unit.format(name)
-        if (tree / old).exists() and not _taken(tree, left, old):
-            (tree / new).parent.mkdir(parents=True, exist_ok=True)
-            try:
-                (tree / old).rename(tree / new)
-            except OSError:  # Windows：裡面有檔案開著就搬不走
-                raise GitHubError("備份要換位置，但有檔案正被別的程式使用，沒有做完。等一下再試一次。") from None
-            moved += [old, new]
-    return moved
-
-
-def tell_moved(left: str, name: str) -> None:
-    """推上去之後才說，不然沒搬成也會說。全域和人物可能在兩個 repo 各搬一次，同樣的話只說一次。"""
-    told = state.state_dir() / "backup-moved.txt"
-    if not left or told.exists() and state.read_text(told) == f"{left} {name}":
-        return
-    state.notify("語音助教：備份換了位置", f"有一台電腦用舊版把備份也放進 {left}，這台改放 {name}，不會再互相蓋掉。請確認每一台都更新到最新版。")
-    state.write_atomic(told, f"{left} {name}")
-
-
-def computers(tree: Path, kind: str, area: str) -> dict[str, str]:
-    """同一種系統、在 area 備份過的每一台：代號 → 位置。沒有記代號的用位置的名稱代替。area 是 AREAS 的其中一個。
-
-    同一台在兩個 repo 裡的位置可能不同，所以認代號。這台的位置被別台寫過，裡面就是別台的。"""
-    own, here, owners = slot(tree, kind), state.platform_name(), _owners(tree)
+def computers(tree: Path, area: str) -> dict[str, str]:
+    """同一種系統、在 area 備份過的每一台：代號 → 位置。沒有記代號的用位置的名稱代替。area 是 AREAS 的其中一個。"""
+    here, owners = state.platform_name(), _owners(tree)
     names = sorted(path.name for path in (tree / area).glob(f"{here}*") if path.is_dir() and system(path.name) == here)
-    own_key = own if _taken(tree, own, f"{area}/{own}") else machine()["id"]
-    return {own_key if name == own else owners.get(name, name): name for name in names}
+    return {owners.get(name, name): name for name in names}
 
 
 def saved_at(tree: Path, area: str, name: str) -> int:
@@ -383,12 +334,12 @@ def saved_at(tree: Path, area: str, name: str) -> int:
     return int(git("log", "-1", "--format=%ct", "--", f"{area}/{name}", cwd=tree).stdout or 0)
 
 
-def source(tree: Path, kind: str, area: str, wanted: str = "") -> str:
+def source(tree: Path, area: str, wanted: str = "") -> str:
     """還原用哪一個位置：使用者選的那一台（wanted，computers() 的代號）；沒選就用這台自己的，這台沒有就用同一種系統裡最近更新的。"""
-    found = computers(tree, kind, area)
+    found = computers(tree, area)
     if wanted:
         return found.get(wanted, "-")  # 那一台在這裡沒有備份：給一個不會存在的位置，不能換成別台的
-    return found.get(machine()["id"]) or max(found.values(), key=lambda name: saved_at(tree, area, name), default=slot(tree, kind))
+    return found.get(machine()["id"]) or max(found.values(), key=lambda name: saved_at(tree, area, name), default=slot(tree))
 
 
 def system(name: str) -> str:
@@ -476,12 +427,12 @@ def _log_in(program: str) -> None:
 
 # ---- 給畫面看的狀況、選定位置 ----
 
-def _find(owner: str) -> dict:
-    """這個帳號要用哪個 repo。create：還不存在，要新建。"""
-    own = _private(owner, NAME)
-    if own is False:
+def _missing(owner: str) -> bool:
+    """這個帳號還沒有放備份的 repo，要新建。"""
+    private = _private(owner, NAME)
+    if private is False:
         raise GitHubError(f"{owner}/{NAME} 是公開的，備份只能放私人的 repo。請到 GitHub 改成私人，或把它改名。")
-    return {"global": NAME, "characters": NAME, "create": own is None}
+    return private is None
 
 
 def job() -> dict:
@@ -491,22 +442,17 @@ def job() -> dict:
 def status() -> dict:
     """會連網路，只在打開設定時查；登入進行中只回報進度。"""
     chosen = place()
-    result = {"git": git_ready(), "login": "", "found": [], "create": False, "problem": "", "job": job(),
-              "place": {"owner": chosen["owner"], "repos": _names(chosen)} if chosen else None}
+    result = {"git": git_ready(), "login": "", "repo": NAME, "create": False, "problem": "", "job": job(),
+              "place": {"owner": chosen["owner"], "repo": NAME} if chosen else None}
     if _login["running"] or not result["git"]:
         return result
     try:
         if user := account():
             result["login"] = user["login"]
-            found = _find(user["login"])
-            result.update(found=list(dict.fromkeys([found["global"], found["characters"]])), create=found["create"])
+            result["create"] = _missing(user["login"])
     except GitHubError as error:
         result["problem"] = str(error)
     return result
-
-
-def _names(chosen: dict) -> list[str]:
-    return list(dict.fromkeys(url.rsplit("/", 1)[-1].removesuffix(".git") for url in (chosen["global"], chosen["characters"])))
 
 
 def connect() -> dict:
@@ -515,24 +461,24 @@ def connect() -> dict:
     if not user:
         raise GitHubError("還沒登入 GitHub。")
     owner = user["login"]
-    found = _find(owner)
-    if found["create"]:
+    created = _missing(owner)
+    if created:
         done = _run("repo", "create", f"{owner}/{NAME}", "--private", "--description", "語音助教的備份，請保持私人")
         if done.returncode != 0:
             raise GitHubError(f"建立 {owner}/{NAME} 失敗：{done.stderr.strip()[-160:]}")
         if not _private(owner, NAME):
             raise GitHubError(f"{owner}/{NAME} 不是私人的，沒有拿來放備份。")
-    chosen = {"owner": owner, **{key: _url(owner, found[key]) for key in ("global", "characters")}}
+    chosen = {"owner": owner}
     if not _git_email():
         chosen.update(name=user["name"], email=f"{user['id']}+{owner}@users.noreply.github.com")
-    before = place()
+    before = state.read_text(_record()) if _record().exists() else None
     state.write_atomic(_record(), json.dumps(chosen, ensure_ascii=False, indent=2))
     try:
         _start(_url(owner, NAME))
     except GitHubError:
-        _record().unlink() if before is None else state.write_atomic(_record(), json.dumps(before, ensure_ascii=False, indent=2))
+        _record().unlink() if before is None else state.write_atomic(_record(), before)
         raise
-    return {"created": found["create"], "owner": owner, "repos": _names(chosen)}
+    return {"created": created, "owner": owner, "repo": NAME}
 
 
 def _url(owner: str, name: str) -> str:
@@ -557,9 +503,10 @@ def _start(url: str) -> None:
             raise GitHubError(f"連不上 {url}：{heads.stderr.strip()[-160:]}")
         if heads.stdout.strip():
             return
-        (Path(folder) / "README.md").write_text(README, encoding="utf-8", newline="\n")
-        # 使用者自己的全域忽略規則（例如不收 CLAUDE.md）不能擋掉備份
-        (Path(folder) / ".gitignore").write_text("!*\n", encoding="utf-8", newline="\n")
+        root = Path(folder) / INSIDE
+        root.mkdir(exist_ok=True)
+        for name, content in {"README.md": README, KEEP: "", **RULES}.items():
+            (root / name).write_text(content, encoding="utf-8", newline="\n")
         for args in (("init", "-q", "-b", "main"), ("add", "-A"), ("commit", "-q", "-m", "說明這個備份的內容"), ("push", "-q", url, "HEAD:refs/heads/main")):
             done = git(*args)
             if done.returncode != 0:

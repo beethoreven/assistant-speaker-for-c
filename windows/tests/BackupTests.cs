@@ -8,19 +8,19 @@ public class BackupTests
     public void A_place_that_was_never_chosen_is_empty_not_an_error()
     {
         var state = Service.Read<PlaceState>("""
-            {"git": true, "login": "tester", "found": ["assistant-speaker-for-c-backup"], "create": true, "problem": "",
+            {"git": true, "login": "tester", "repo": "my-backup", "create": true, "problem": "",
              "job": {"running": false, "code": "", "error": "", "page": "https://github.com/login/device"}, "place": null}
             """u8.ToArray());
         Assert.IsNull(state.Place);
         Assert.IsTrue(state.Create);
-        CollectionAssert.AreEqual(new[] { "assistant-speaker-for-c-backup" }, state.Found);
+        Assert.AreEqual("my-backup", state.Repo);
     }
 
     [TestMethod]
     public void A_login_that_fails_at_once_still_says_why()
     {
         FakeService.Start(path => Task.FromResult(path != "/api/github" ? "{}" : """
-            {"git": true, "login": "", "found": [], "create": false, "problem": "",
+            {"git": true, "login": "", "repo": "my-backup", "create": false, "problem": "",
              "job": {"running": false, "code": "", "error": "登入沒有完成：連不上 github.com", "page": ""}, "place": null}
             """));
         BackupPlace.LogIn().Wait();

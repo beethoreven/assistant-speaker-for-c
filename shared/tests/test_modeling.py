@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_speaker_for_c import dashboard, state, voices
+from assistant_speaker_for_c import dashboard, github, state, voices
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -969,7 +969,7 @@ def test_characters_are_backed_up_and_come_back(tmp_path, monkeypatch):
 
     characters.save("gold", {"name": "改過的"})
     assert "都有了" in vault.restore() and characters.listing()[0]["name"] == "改過的"  # 這台有的不會被蓋掉
-    for gone in (gold, style.folder(), vault.folder()):  # 換了一台電腦
+    for gone in (gold, style.folder(), github.clone()):  # 換了一台電腦
         state.remove_tree(gone)
     assert "金髮、畫風 DNA" in vault.restore()
     back = characters.listing()[0]

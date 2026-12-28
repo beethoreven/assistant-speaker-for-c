@@ -75,7 +75,7 @@ static class SettingsPage
         {
             var place = BackupPlace.State?.Place;
             return Kit.Card("備份位置", "全部的備份都放在你自己 GitHub 的私人 repo，只有你看得到。你填的金鑰不會備份，換電腦要重新填；skill、記憶裡看起來有金鑰的檔案會跳過。", null, Kit.Item(
-                place is not null ? $"{place.Owner}：{string.Join("、", place.Repos)}" : BackupPlace.Problem.Length > 0 ? BackupPlace.Problem : BackupPlace.State is null ? "正在查…" : "還沒選",
+                place is not null ? $"{place.Owner}：{place.Repo}" : BackupPlace.Problem.Length > 0 ? BackupPlace.Problem : BackupPlace.State is null ? "正在查…" : "還沒選",
                 Kit.Button(place is null ? "選擇…" : "更換…", () => Setup.Open(Setup.Stage.Place))));
         }).Follow(card => // 打開這一頁，或背景服務恢復連線時查一次
         {

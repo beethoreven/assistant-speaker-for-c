@@ -13,9 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from assistant_speaker_for_c import backup, full_restore, github, state
+from assistant_speaker_for_c import backup, dashboard, full_restore, github, state
 from conftest import make_link
 
+IN = f"{github.INSIDE}/".lstrip("/")  # 備份在 repo 裡的哪個資料夾
 PLAT = state.platform_name()
 
 
@@ -107,8 +108,8 @@ def use(monkeypatch, repo):
 
 def connect(monkeypatch, remote):
     """選好備份位置；遠端是本機的 bare repo，當成私人的。"""
-    chosen = {"owner": "t", "global": str(remote), "characters": str(remote), "name": "t", "email": "t@example.com"}
-    (state.state_dir() / "backup-place.json").write_text(json.dumps(chosen), encoding="utf-8")
+    (state.state_dir() / "backup-place.json").write_text(json.dumps({"owner": "t", "name": "t", "email": "t@example.com"}), encoding="utf-8")
+    monkeypatch.setattr(backup.github, "_url", lambda owner, name: str(remote))
     monkeypatch.setattr(backup.github, "require_private", lambda url: None)
 
 
@@ -334,7 +335,7 @@ def test_backup_runs_in_its_own_worktree(home, tmp_path, monkeypatch):
     assert git("log", "-1", "--format=%s") == "init"  # 開發中的分支沒有多出備份提交
     pushed = subprocess.run(["git", "-C", str(remote), "show", "--name-only", "--format=", "main"],
                             capture_output=True, text=True, encoding="utf-8").stdout.split()
-    assert f"machines/{PLAT}" in pushed and all(f.startswith((f"global_backup/{PLAT}/", "machines/")) for f in pushed)
+    assert f"{IN}machines/{PLAT}" in pushed and all(f.startswith((f"{IN}global_backup/{PLAT}/", f"{IN}machines/")) for f in pushed)
     # 第二次：工作區已經在，對齊遠端後沒有變更
     assert "沒有變更" in backup.run(push=True)
 
@@ -348,15 +349,15 @@ def test_backup_push_rebases_when_other_machine_pushed_first(home, tmp_path, mon
     ws = backup.workspace()  # 這台的工作區已經對齊遠端
     other = tmp_path / "other"
     subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
-    (other / "global_backup" / _other()).mkdir(parents=True)
-    (other / "global_backup" / _other() / "x.md").write_text("另一台\n", encoding="utf-8")
+    (other / IN / "global_backup" / _other()).mkdir(parents=True)
+    (other / IN / "global_backup" / _other() / "x.md").write_text("另一台\n", encoding="utf-8")
     for args in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "other"], ["push", "-q"]):
         subprocess.run(["git", "-C", str(other), *args], check=True)
     monkeypatch.setattr(backup, "workspace", lambda: ws)  # 模擬：建好備份時遠端剛被另一台推了
     assert "已提交並推上" in backup.run(push=True)
     files = subprocess.run(["git", "-C", str(remote), "ls-tree", "-r", "--name-only", "main"],
                            capture_output=True, text=True, encoding="utf-8").stdout.split()
-    assert f"global_backup/{_other()}/x.md" in files and f"global_backup/{PLAT}/MANIFEST.json" in files
+    assert f"{IN}global_backup/{_other()}/x.md" in files and f"{IN}global_backup/{PLAT}/MANIFEST.json" in files
 
 
 def _fake_git(monkeypatch, *, rejected, new_commits=True, online=True):
@@ -746,7 +747,7 @@ def test_a_long_path_in_the_backup_comes_back_and_does_not_stop_later_backups(ho
     restored = new_home / ".claude" / "skills" / "deep"
     inside = Path("d" * (240 - len(str(restored)) - len("//a.md")), "a.md")  # 放回去的位置剛好 240 個字，備份工作區比它長得多
     subprocess.run(["git", "clone", "-q", str(pushed), str(other)], check=True)
-    folder = other / "global_backup" / PLAT
+    folder = other / IN / "global_backup" / PLAT
     deep = backup._long(folder / "claude" / "skills" / "deep" / inside)
     deep.parent.mkdir(parents=True)
     deep.write_text("很深的檔案\n", encoding="utf-8")
@@ -824,6 +825,13 @@ def test_a_lock_left_by_a_crash_is_cleared(home, pushed, capsys):
     assert "只是預覽" in capsys.readouterr().out and "my-project" in backup.project_backup_times()
 
 
+def test_the_page_shows_when_each_project_was_last_changed(home, pushed):
+    before = int(time.time())
+    assert "推上 GitHub" in backup.project_backup(home / "Codebase" / "my-project")
+    shown, = dashboard.backup_state()["projects"]
+    assert shown["name"] == "my-project" and shown["changed"] >= before
+
+
 def _emptied(path):
     """斷電時寫到一半的檔案。git 的物件是唯讀的，worktree 的 .git 是隱藏的，都要照原樣換掉內容。"""
     path.chmod(stat.S_IWRITE | stat.S_IREAD)
@@ -896,8 +904,8 @@ def test_two_new_computers_taking_the_same_place_at_once(home, pushed, tmp_path,
         return subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", check=True).stdout
 
     def put(slot):
-        (other / "machines").mkdir(exist_ok=True)
-        (other / "machines" / slot).write_text("別台的\n", encoding="utf-8", newline="\n")
+        (other / IN / "machines").mkdir(parents=True, exist_ok=True)
+        (other / IN / "machines" / slot).write_text("別台的\n", encoding="utf-8", newline="\n")
         run("add", "-A")
         run("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", slot)
         run("push", "-q", "origin", "HEAD:main")
@@ -906,16 +914,16 @@ def test_two_new_computers_taking_the_same_place_at_once(home, pushed, tmp_path,
     put(PLAT)
     real, raced = github.claim, []
 
-    def claim(tree, kind):
+    def claim(tree):
         if not raced:
             raced.append(put(second))
-        return real(tree, kind)
+        return real(tree)
 
     monkeypatch.setattr(github, "claim", claim)
     assert "失敗" in backup.run()
-    assert "已提交並推上" in backup.run() and github.slot(backup.output_root(), "global") == third
-    assert run("show", f"main:machines/{second}", cwd=pushed) == "別台的\n"
-    assert set(run("ls-tree", "--name-only", "main:global_backup", cwd=pushed).split()) == {PLAT, third}
+    assert "已提交並推上" in backup.run() and github.slot(backup.output_root()) == third
+    assert run("show", f"main:{IN}machines/{second}", cwd=pushed) == "別台的\n"
+    assert set(run("ls-tree", "--name-only", f"main:{IN}global_backup", cwd=pushed).split()) == {PLAT, third}
 
 
 def test_a_damaged_clone_never_reaches_the_repo_around_it(home, tmp_path):

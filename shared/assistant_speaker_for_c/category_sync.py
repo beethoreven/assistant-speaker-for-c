@@ -23,7 +23,6 @@ SHARED = f"shared/{skills.CATEGORIES_FILE}"
 NEWS_MAX = 8
 Tree = dict[str, dict[str, list[str]]]
 Place = tuple[str, str] | None  # （大分類, 細分），None 是未分類
-DOUBT = ("", "")  # 不確定原本放在哪。跟哪一邊都不一樣，兩邊不同就會請使用者選
 
 
 # ---- 合併 ----
@@ -133,24 +132,16 @@ def take(clone: Path, url: str) -> Tree | None:
         if data.get("address") != url:  # 換了備份的地方，以前的比對沒有意義
             data = {"address": url, "news": data.get("news")}
         if theirs is None:
+            if mine is None:
+                return None
             data.pop("data", None)
-            if mine is None:  # 以前的版本每台各存一份：先用同一種系統的
-                old = sorted(clone.glob(f"settings/*/{skills.CATEGORIES_FILE}"), key=lambda path: path.parent.name != state.platform_name())
-                mine = next((tree for path in old if (tree := _tree(path)) is not None), None)
-                if mine is None:
-                    return None
-                _tell(data, _changes(None, mine))
-                skills.write_categories(mine)
             data["apart"] = {}
             _write(data)
             return mine
         if mine is None:
             local, shared, apart = theirs, theirs, {}
         else:
-            was, untouched = _was(data), skills.DEFAULT_CATEGORIES
-            if "data" in data and data["data"] is None:  # 見 forget()。放回預設的位置、改成未分類，也可能是這台剛改的
-                was, untouched = dict.fromkeys([*places(mine), *places(theirs)], DOUBT) | was, None
-            local, shared, apart = merge(data.get("data"), mine, theirs, was, untouched)
+            local, shared, apart = merge(data.get("data"), mine, theirs, _was(data), skills.DEFAULT_CATEGORIES)
             if apart and places(shared) == places(theirs):  # 還沒選之前只差順序就不送：兩台排的不一樣，會一直互相改回來
                 shared = theirs
         if local != mine:
@@ -169,13 +160,14 @@ def _tell(data: dict, changes: list[str]) -> None:
     data["news"] = {"changes": list(dict.fromkeys([*seen, *changes]))[-NEWS_MAX:], "time": time.time()}
 
 
-def put(clone: Path, shared: Tree | None) -> None:
-    """把共用的那份寫進 clone，由呼叫的人提交、推送。"""
+def put(clone: Path, shared: Tree | None) -> list[str]:
+    """把共用的那份寫進 clone，由呼叫的人提交、推送。回傳寫了哪個檔案。"""
     if shared is None:
-        return
+        return []
     path = clone / SHARED
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(skills.dump(shared), encoding="utf-8", newline="\n")
+    return [SHARED]
 
 
 def agreed(shared: Tree | None) -> None:
@@ -186,14 +178,6 @@ def agreed(shared: Tree | None) -> None:
             data["data"] = shared
         data.pop("failed", None)
         _write({**data, "time": time.time()})
-
-
-def forget() -> None:
-    """上次一致時的樣子不能信了：兩邊不一樣的，下次同步請使用者選。"""
-    with skills.lock():
-        data = _read()
-        if "data" in data:
-            _write({**data, "data": None})
 
 
 def sync() -> None:
@@ -268,7 +252,7 @@ def check() -> None:
     """背景工作叫的。沒有事就不連網路：上次沒做成，或這台的分類跟上次一致的樣子不同（包括換了備份的地方）才同步。"""
     data, mine, place = _read(), skills.own_categories(), github.place()
     differs = json.dumps(mine) != json.dumps(data.get("data"))  # 只換了順序也算
-    if data.get("failed") or differs or (mine and place and data.get("address") != place["characters"]):
+    if data.get("failed") or differs or (mine and place and data.get("address") != place["url"]):
         start()
 
 

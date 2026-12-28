@@ -9,9 +9,10 @@ import time
 
 import pytest
 
-from assistant_speaker_for_c import avatar, backup, dashboard, github, state, voices
+from assistant_speaker_for_c import avatar, backup, dashboard, github, skills, state, voices
 from assistant_speaker_for_c.modeling import characters, merge, style, vault
 
+IN = f"{github.INSIDE}/".lstrip("/")  # 備份在 repo 裡的哪個資料夾
 RED = "red"
 
 
@@ -214,6 +215,14 @@ def test_what_was_agreed_with_one_backup_says_nothing_about_another(at, tmp_path
     assert model() == "第二版" and said("newer") == []
 
 
+def test_a_record_made_against_another_backup_is_not_used(at):
+    """中間用回以前的版本，在另一個地方備份過，再換回來：這台重做過的不能當成已經備份，也不能被這裡的舊版換掉。"""
+    at("mac")
+    make("第二版")
+    merge.write({RED: vault._content(characters.folder(RED))}, "另一個備份")
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("newer") == [] and model() == "第二版"
+
+
 def test_everything_is_saved_again_in_a_new_place(moved):
     vault.backup()
     assert (vault.folder() / "characters/red/character.p2lrt").read_bytes().decode() == "第一版" and said("pending") == []
@@ -223,13 +232,42 @@ def test_a_character_removed_from_the_backup_stays_on_this_computer(at, tmp_path
     at("mac")
     work = tmp_path / "work"
     git("clone", "-q", tmp_path / "characters.git", work)
-    git("-C", work, "rm", "-rq", "characters/red")
+    git("-C", work, "rm", "-rq", f"{IN}characters/red")
     git("-C", work, "commit", "-qm", "刪掉")
     git("-C", work, "push", "-q", "origin", "main")
     vault.restore()
     assert model() == "第一版" and said("pending") == ["赤鬼"]
     vault.backup()
     assert (vault.folder() / "characters/red/character.p2lrt").exists()
+
+
+def test_only_what_it_wrote_goes_into_the_backup(at, tmp_path, monkeypatch):
+    """同一個 repo 裡還有別的東西。它們在這份 clone 裡剛好不見了（被防毒收走，或檔名這個系統存不了），不能跟著從 GitHub 上刪掉。"""
+    others = ["main.py", f"{IN}global_backup/elsewhere/notes.md", f"{IN}settings/elsewhere/look.json"]
+    work = tmp_path / "work"
+    git("clone", "-q", tmp_path / "characters.git", work)
+    for name in others:
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text("別人的\n", encoding="utf-8")
+    git("-C", work, "add", "-A")
+    git("-C", work, "commit", "-qm", "別人的")
+    git("-C", work, "push", "-q", "origin", "main")
+    real, gone = vault.category_sync.put, []
+
+    def put(tree, shared):
+        gone.extend((github.clone() / name).unlink() for name in others)
+        return real(tree, shared)
+
+    monkeypatch.setattr(vault.category_sync, "put", put)
+    at("mac")
+    make("第二版")
+    skills.write_categories({"我的": {"常用": ["alpha"]}})
+    assert "已經備份到 GitHub" in vault.backup() and said("pending") == []
+    skills.write_categories({"我的": {"常用": ["beta"]}})
+    vault.sync_categories()
+    listed = git("--git-dir", vault.address(), "ls-tree", "-r", "--name-only", "main").split()
+    assert len(gone) == 2 * len(others) and {*others, f"{IN}shared/skill-categories.json", f"{IN}settings/README.md"} <= {*listed}
+    assert git("--git-dir", vault.address(), "log", "-1", "--format=%s", "main").strip() == "同步 skill 分類"
 
 
 def test_a_repo_made_again_gets_everything(at, tmp_path):
@@ -333,19 +371,19 @@ def test_a_damaged_clone_still_knows_which_side_changed(at, name):
     make("第二版")
     vault.backup()
     at("windows")
-    (vault.folder() / ".git" / name).write_bytes(b"")
+    (github.clone() / ".git" / name).write_bytes(b"")
     vault.daily()
     assert said("newer") == ["赤鬼"] and said("apart") == said("pending") == []
     vault.restore()
     assert model() == "第二版"
     make("第三版")
-    (vault.folder() / ".git" / name).write_bytes(b"")
+    (github.clone() / ".git" / name).write_bytes(b"")
     assert "已經備份到 GitHub：赤鬼" in vault.backup()
 
 
 def test_a_working_clone_is_not_taken_again(at, tmp_path, monkeypatch):
     at("mac")
-    (vault.folder() / ".git" / "old").touch()
+    (github.clone() / ".git" / "old").touch()
     make("第二版")
     with monkeypatch.context() as patch, pytest.raises(vault.BackupError):
         patch.setattr(vault, "_push", lambda *a: "被拒絕")
@@ -354,7 +392,7 @@ def test_a_working_clone_is_not_taken_again(at, tmp_path, monkeypatch):
     with pytest.raises(vault.BackupError):
         vault.backup()
     away.rename(tmp_path / "characters.git")
-    assert "赤鬼" in vault.backup() and (vault.folder() / ".git" / "old").exists()
+    assert "赤鬼" in vault.backup() and (github.clone() / ".git" / "old").exists()
 
 
 def test_a_clone_that_stays_broken_is_taken_again_only_once(at, monkeypatch):
@@ -416,7 +454,7 @@ def test_a_push_that_arrived_but_was_never_answered(at, monkeypatch):
 
 def left_behind(seconds):
     """git 寫到一半當機留下的鎖定檔。"""
-    path = vault.folder() / ".git" / "index.lock"
+    path = github.clone() / ".git" / "index.lock"
     path.touch()
     os.utime(path, (time.time() - seconds,) * 2)
     return path
@@ -475,7 +513,7 @@ def test_a_finished_backup_does_not_fail_because_the_page_is_reading(at, monkeyp
 
     def push(tree, message):
         problem = real(tree, message)
-        reading = open(tree / ".git" / vault.UNSENT, "rb")
+        reading = open(github.clone_of(tree) / ".git" / vault.UNSENT, "rb")
         threading.Timer(.2, reading.close).start()
         return problem
 
@@ -498,56 +536,6 @@ def test_a_finished_backup_does_not_depend_on_one_more_connection(at, monkeypatc
     assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
 
 
-# ---- 以前的版本記錯的 ----
-
-def recorded_as_uploaded(*names):
-    """以前的版本推送中斷之後：這台還沒上傳的內容，被記成跟備份一致過。"""
-    path = state.state_dir() / merge.FILE
-    data = json.loads(path.read_text(encoding="utf-8"))
-    data[RED].update({name: vault._content(characters.folder(RED))[name] for name in names})
-    data.pop("checked", None)
-    path.write_text(json.dumps(data), encoding="utf-8")
-
-
-def test_a_wrong_record_is_fixed_when_the_history_is_clear(at):
-    at("mac")
-    make("第二版")
-    make("新的臉", "face.bin")
-    recorded_as_uploaded("character.p2lrt", "face.bin")
-    vault.daily()
-    assert said("pending") == ["赤鬼"] and said("newer") == said("apart") == []
-    vault.restore()
-    assert model() == "第二版" and (characters.folder(RED) / "face.bin").exists()
-    vault.backup()
-    assert said("pending") == [] and git("--git-dir", vault.address(), "log", "--format=%s", "main").count("赤鬼") == 2
-
-
-def test_a_wrong_record_is_a_question_when_the_history_does_not_tell(at):
-    at("mac")
-    make("第二版")
-    vault.backup()
-    make("第三版")
-    recorded_as_uploaded("character.p2lrt")
-    vault.daily()
-    assert said("apart") == ["赤鬼"] and said("newer") == []
-
-
-def test_right_records_are_left_alone(at):
-    at("mac")
-    make("臉", "face.bin")
-    vault.backup()
-    at("windows")
-    vault.restore()
-    at("mac")
-    make("第二版")
-    (characters.folder(RED) / "face.bin").unlink()
-    vault.backup()
-    at("windows")
-    recorded_as_uploaded("character.p2lrt", "face.bin")
-    vault.restore()
-    assert model() == "第二版" and not (characters.folder(RED) / "face.bin").exists()
-
-
 # ---- clone ----
 
 def test_only_the_main_branch_is_downloaded(at, tmp_path):
@@ -561,16 +549,13 @@ def test_only_the_main_branch_is_downloaded(at, tmp_path):
     at("third")
     vault.preview()
     assert branches() == ["refs/remotes/origin/main"]
-    at("mac")  # 以前的版本用 git clone，每個分支都抓下來了
-    state.remove_tree(vault.folder())
-    git("clone", "-q", vault.address(), vault.folder())
-    assert len(branches()) == 4
+    at("mac")
     (work / "big.psd").write_text("別台做到一半的")
     git("-C", work, "add", "-A")
     git("-C", work, "commit", "-qm", "紀錄")
     git("-C", work, "push", "-q", "origin", "HEAD:refs/heads/records-windows")
     vault.daily()
-    assert branches() == ["refs/remotes/origin/HEAD", "refs/remotes/origin/main"]
+    assert branches() == ["refs/remotes/origin/main"]
     record = git("-C", work, "rev-parse", "HEAD").strip()
     assert subprocess.run(["git", "-C", str(vault.folder()), "cat-file", "-e", record], capture_output=True).returncode != 0
     make("第二版")

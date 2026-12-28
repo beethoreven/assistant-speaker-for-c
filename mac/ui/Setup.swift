@@ -29,7 +29,7 @@ import SwiftUI
     /// 第一次裝：設定完要選功能，再帶到「建模」頁。
     private(set) var fresh = false
     let place = BackupPlace.shared
-    private struct Connected: Decodable { let created: Bool; let owner: String; let repos: [String] }
+    private struct Connected: Decodable { let created: Bool; let owner, repo: String }
     /// 這台現在用的是別的地方的程式，例如開發用的 repo。
     private(set) var other = ""
 
@@ -207,7 +207,7 @@ import SwiftUI
             await place.refresh()
             await Service.shared.refresh()
             guard done.created else { return step = .ready }
-            let note = "已經在你的 GitHub 建立私人的 \(done.owner)/\(done.repos.joined(separator: "、"))，之後每天中午自動備份。"
+            let note = "已經在你的 GitHub 建立私人的 \(done.owner)/\(done.repo)，之後每天中午自動備份。"
             fresh ? next(note) : (step = .done(note))
         } catch { fail(error.localizedDescription) { await self.connect() } }
     }
@@ -432,7 +432,7 @@ struct RestoreCard: View {
 
     var body: some View {
         Card("備份位置", note: "全部的備份都放在你自己 GitHub 的私人 repo，只有你看得到。你填的金鑰不會備份，換電腦要重新填；skill、記憶裡看起來有金鑰的檔案會跳過。") {
-            LabeledContent(place.state?.place.map { "\($0.owner)：\($0.repos.joined(separator: "、"))" } ?? (place.problem.isEmpty ? "還沒選" : place.problem)) {
+            LabeledContent(place.state?.place.map { "\($0.owner)：\($0.repo)" } ?? (place.problem.isEmpty ? "還沒選" : place.problem)) {
                 Button(place.state?.place == nil ? "選擇…" : "更換…") { setup.open(at: .place) }
             }
         }

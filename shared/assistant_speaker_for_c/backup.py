@@ -1,5 +1,5 @@
 """全域設定備份與還原：把電腦掛掉就救不回來的 Claude Code 全域設定，整理成有結構、有說明的備份，
-放在備份 repo（位置見 github.py）的 global_backup/<平台>/（每台電腦一份，同一個 repo 底下分開存，互不覆蓋）。
+放在備份（位置見 github.py）的 global_backup/<平台>/（每台電腦一份，分開存，互不覆蓋）。
 平台是 mac 或 windows；同一種系統的第二台是 mac-2、windows-2，由 github.slot() 決定。
 
 用法：backupctl [run|status|place|restore [--apply] [--from <平台>]|project [專案資料夾]]
@@ -558,7 +558,7 @@ def _write_readme(out: Path, done: list[Item]) -> None:
 
 
 def _base() -> Path:
-    """備份 repo 在這台的 clone，跟程式放在哪裡無關。"""
+    """做全域備份和專案備份用的 clone，只有程式會用到。使用者看的那一份是 github.clone()。"""
     return state.state_dir() / "program-repo"
 
 
@@ -567,7 +567,7 @@ def origin() -> str:
     chosen = github.place()
     if not chosen:
         raise BackupError(NO_PLACE)
-    return chosen["global"]
+    return chosen["url"]
 
 
 def _require_private(url: str) -> None:
@@ -601,7 +601,7 @@ def _git(*args: str, cwd: Path | None = None, check: bool = False) -> subprocess
 def _ignored(ws: Path, target: str) -> list[str]:
     """寫進備份、卻被 gitignore 擋掉而進不了 git 的檔案（git add 會默默略過它們）。"""
     out = _git("ls-files", "--others", "--ignored", "--exclude-standard", "-z", "--", target, cwd=ws).stdout
-    return [f.removeprefix(target + "/") for f in out.split("\0") if f]
+    return [f.removeprefix(target + "/") for f in out.split("\0") if f and Path(f).name != ".DS_Store"]
 
 
 # ---- 備份工作區 ----
@@ -620,7 +620,6 @@ def _default_branch() -> str:
 def workspace() -> Path:
     """備份要寫進、提交的地方，已經對齊 GitHub 上最新的。"""
     url = origin()
-    github.machine()  # 要看舊的 clone 才知道這台以前備份過沒有，下面可能會把它刪掉
     try:
         return _aligned(url)
     except (BackupError, github.GitHubError):
@@ -649,7 +648,14 @@ def _aligned(url: str) -> Path:
         # 這個工作區只放程式產生的備份，對齊遠端不會丟掉任何人的東西
         _git("reset", "-q", "--hard", f"origin/{branch}", cwd=tree, check=True)
         _git("clean", "-fdxq", cwd=tree, check=True)  # 上次做到一半留下的檔案，會被當成那個位置有人用
-    return tree
+    return _inside(tree)
+
+
+def _inside(tree: Path) -> Path:
+    """備份在這個工作區的哪個資料夾，沒有就建立。"""
+    folder = tree / github.INSIDE
+    folder.mkdir(exist_ok=True)
+    return folder
 
 
 def same_remote(clone: Path, url: str) -> bool:
@@ -664,18 +670,17 @@ def same_remote(clone: Path, url: str) -> bool:
 
 def output_root() -> Path:
     """最近一次備份實際寫在哪（儀表板讀 SKIPPED.md、專案清單用）。"""
-    tree = _base() / WORKTREE
-    return tree
+    return _base() / WORKTREE / github.INSIDE
 
 
 def backup_dir() -> str:
     """這台的全域備份在 repo 裡的位置。只能寫自己這台的子資料夾：build 會整個刪掉重建。"""
-    return f"{BACKUP_ROOT}/{github.slot(output_root(), 'global')}"
+    return f"{BACKUP_ROOT}/{github.slot(output_root())}"
 
 
 def project_dir() -> str:
     """這台的專案備份在 repo 裡的位置。每台各自存。"""
-    return f"{PROJECT_ROOT}/{github.slot(output_root(), 'global')}"
+    return f"{PROJECT_ROOT}/{github.slot(output_root())}"
 
 
 PUSH_RETRIES = 5  # 另一台一次備份好幾個專案時，會每隔幾秒推一次，只重試一次常常又被搶先
@@ -684,7 +689,7 @@ PUSH_RETRIES = 5  # 另一台一次備份好幾個專案時，會每隔幾秒推
 def _push(ws: Path) -> subprocess.CompletedProcess:
     """推到遠端的預設分支。被拒絕（另一台剛好先推）就 rebase 到最新的再推，最多重試 PUSH_RETRIES 次；
     兩台寫不同資料夾，會衝突的只有剛好同時認領同一個位置，下一次備份就會換別的位置。不是被搶先的失敗（斷線、沒有權限）重試也沒用，直接回報。"""
-    branch = _default_branch()
+    ws, branch = github.clone_of(ws), _default_branch()
     push = ("push", "-q", "origin", f"HEAD:refs/heads/{branch}")
     pushed = _git(*push, cwd=ws)
     for attempt in range(PUSH_RETRIES):
@@ -697,7 +702,7 @@ def _push(ws: Path) -> subprocess.CompletedProcess:
         nothing_new = _git("merge-base", "--is-ancestor", f"origin/{branch}", "HEAD", cwd=ws).returncode == 0
         if attempt and nothing_new:
             break
-        # 不認改名：剛搬走的位置有別台推了新的內容時要算衝突，不然會被合併到這台的新位置
+        # 不認改名：不同電腦的檔案內容可能一樣，認了會把別台的修改合併到這台的位置
         rebased = _git("rebase", "-q", "-X", "no-renames", f"origin/{branch}", cwd=ws)
         if rebased.returncode != 0:
             _git("rebase", "--abort", cwd=ws)
@@ -748,6 +753,7 @@ def run(push: bool = True, wait: float = 0) -> str:
         _notify(result)
         return result
     _record(result)
+    _show(result)
     if skipped or "失敗" in result:
         _notify(result)
     try:
@@ -757,12 +763,23 @@ def run(push: bool = True, wait: float = 0) -> str:
     return result
 
 
+def _show(result: str) -> None:
+    """從 repo 執行的，推上去之後讓 repo 裡的備份資料夾也跟上，打開就看得到最新的。裝好的看不到那個資料夾，下次對齊時就會有。"""
+    if PUSHED in result and github.clone().parent != state.state_dir():
+        from assistant_speaker_for_c.modeling import vault
+
+        vault.catch_up()
+
+
+PUSHED = "推上 GitHub。"
+
+
 def _run_locked(push: bool) -> tuple[str, list[str]]:
     home = _home()
     if push:
         _require_private(origin())
     ws = workspace()
-    slot, claimed, left = github.claim(ws, "global")
+    slot, claimed = github.claim(ws)
     target = f"{BACKUP_ROOT}/{slot}"
     done, skipped = build(home, ws / target)
     _git("add", "--", target, *claimed, cwd=ws, check=True)
@@ -771,14 +788,12 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
         result = f"沒有變更（{len(done)} 個項目），不用提交。"
     else:
         message = f"全域設定備份（{slot}）{time.strftime('%Y-%m-%d')}\n\n由 assistant_speaker_for_c/backup.py 自動產生。"
-        commit = _git("commit", "-q", "-m", github.signed(message), "--", target, *claimed, cwd=ws)
+        commit = _git("commit", "-q", "-m", message, "--", target, *claimed, cwd=ws)
         if commit.returncode != 0:
             result = f"提交失敗：{commit.stderr.strip()[:300]}"
         elif push:
             pushed = _push(ws)
-            result = "已提交並推上 GitHub。" if pushed.returncode == 0 else f"已提交，但推送失敗：{pushed.stderr.strip()[:300]}"
-            if pushed.returncode == 0:
-                github.tell_moved(left, slot)
+            result = f"已提交並{PUSHED}" if pushed.returncode == 0 else f"已提交，但推送失敗：{pushed.stderr.strip()[:300]}"
         else:
             result = "已提交（沒有推送）。"
     if skipped:
@@ -862,7 +877,10 @@ def project_backup(project: Path, push: bool = True) -> str:
     try:
         with _backup_lock():
             result = _project_backup_locked(project, push)
-            return _project_backup_locked(project, push) if "失敗" in result and _discard_broken() else result
+            if "失敗" in result and _discard_broken():
+                result = _project_backup_locked(project, push)
+        _show(result)
+        return result
     except TimeoutError:
         return f"{project.name}：另一個備份正在執行，這次略過，請稍後再試。"
     except BackupError as error:
@@ -948,7 +966,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     if push:
         _require_private(origin())
     ws = workspace()
-    slot, claimed, left = github.claim(ws, "global")
+    slot, claimed = github.claim(ws)
     target = f"{PROJECT_ROOT}/{slot}/{name}"
     out = ws / target
     if out.exists():
@@ -1002,7 +1020,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
         _mark_project_backup(name)
         result = f"{name}：沒有變更（{saved} 個檔案）。"
     else:
-        commit = _git("commit", "-q", "-m", github.signed(f"專案設定備份（{slot}）：{name}"), "--", target, *claimed, cwd=ws)
+        commit = _git("commit", "-q", "-m", f"專案設定備份（{slot}）：{name}", "--", target, *claimed, cwd=ws)
         if commit.returncode != 0:
             return f"提交失敗：{commit.stderr.strip()[:300]}"
         if push:
@@ -1012,12 +1030,11 @@ def _project_backup_locked(project: Path, push: bool) -> str:
             except github.GitHubError as error:  # 等太久
                 problem = str(error)
             if problem:  # 沒推上去就不算備份成功；提交也拿掉，畫面才不會把它當成有備份
-                _git("reset", "-q", "--hard", f"origin/{_default_branch()}", cwd=ws)
+                _git("reset", "-q", "--hard", f"origin/{_default_branch()}", cwd=github.clone_of(ws))
                 return f"{name}：備份失敗，沒有推上 GitHub，請稍後再備份一次：{problem}"
-            github.tell_moved(left, slot)
         _mark_project_backup(name)
         result = f"{name}：已備份 {saved} 個檔案" + (f"（外部 skill {len(external)} 個只記來源）" if external else "") + (
-            "並推上 GitHub。" if push else "（沒有推送）。")
+            f"並{PUSHED}" if push else "（沒有推送）。")
     if skipped:
         result += f" 有 {len(skipped)} 個檔案沒有備份：" + "；".join(skipped)
     return result
@@ -1178,7 +1195,7 @@ def restore(apply: bool, source: str | None = None) -> int:
 
 def _restore_locked(home: Path, source: str | None, apply: bool) -> int:
     workspace()  # 剛裝好時這台還沒有備份，先從 GitHub 拿
-    source = source or github.source(output_root(), "global", BACKUP_ROOT)
+    source = source or github.source(output_root(), BACKUP_ROOT)
     backup = _long(output_root() / BACKUP_ROOT / source)  # 有備份工作區就讀它（跟遠端同步，最新）
     if not (backup / "MANIFEST.json").exists():
         print(f"找不到 {BACKUP_ROOT}/{source}/MANIFEST.json，沒有可以還原的備份。")
@@ -1299,7 +1316,7 @@ def main(argv: list[str]) -> int:
         except github.GitHubError as error:
             print(error)
             return 1
-        print(f"備份放在 {chosen['owner']} 的 {'、'.join(chosen['repos'])}" + ("（剛建立的私人 repo）。" if chosen["created"] else "。"))
+        print(f"備份放在 {chosen['owner']} 的 {chosen['repo']}" + ("（剛建立的私人 repo）。" if chosen["created"] else "。"))
         if features.enabled("global_backup"):
             print("「備份」和「全域備份」已經打開，每天中午 12:00 自動備份。要關掉的話，在 Claude Code 說「/assistant-speaker-for-c off 全域備份」或「/assistant-speaker-for-c off 備份」。")
         else:

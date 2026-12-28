@@ -11,6 +11,7 @@ from assistant_speaker_for_c import category_sync, dashboard, features, github, 
 from assistant_speaker_for_c.backup import BackupError
 from assistant_speaker_for_c.modeling import vault
 
+IN = f"{github.INSIDE}/".lstrip("/")  # 備份在 repo 裡的哪個資料夾
 START = {"工作": {"寫程式": ["alpha", "beta"], "檢查": ["gamma"]}, "其他": {"外面的": ["delta"]}}
 
 
@@ -64,7 +65,7 @@ def git(*arguments):
 def at(tmp_path, monkeypatch):
     remote = tmp_path / "characters.git"
     git("init", "-q", "--bare", "-b", "main", remote)
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": str(remote), "characters": str(remote)})
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": str(remote)})
     monkeypatch.setattr(vault, "_require_private", lambda url: None)
     monkeypatch.setattr(vault, "_backup_records", lambda: "")
     monkeypatch.setattr(vault, "_restore_records", lambda wanted: [])
@@ -108,7 +109,7 @@ def test_a_change_reaches_the_other_computer_and_says_so(at):
 def test_nothing_is_uploaded_when_nobody_sorted_anything(at, tmp_path, monkeypatch):
     empty = tmp_path / "empty.git"
     git("init", "-q", "--bare", "-b", "main", empty)
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": str(empty), "characters": str(empty)})
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": str(empty)})
     at("third")
     category_sync.sync()
     assert skills.own_categories() is None and git("--git-dir", empty, "for-each-ref") == ""
@@ -154,28 +155,16 @@ def test_moving_it_again_is_also_a_choice(at):
 def test_a_new_backup_place_or_a_missing_copy_removes_nothing(at, tmp_path, monkeypatch):
     work = tmp_path / "work"
     git("clone", "-q", tmp_path / "characters.git", work)
-    git("-C", work, "rm", "-rq", "shared")
+    git("-C", work, "rm", "-rq", f"{IN}shared")
     git("-C", work, "commit", "-qm", "刪掉")
     git("-C", work, "push", "-q", "origin", "main")
     category_sync.sync()
     assert skills.categories() == START
     other = tmp_path / "other.git"
     git("init", "-q", "--bare", "-b", "main", other)
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": str(other), "characters": str(other)})
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": str(other)})
     category_sync.sync()
-    assert skills.categories() == START and json.loads(git("--git-dir", other, "show", "main:shared/skill-categories.json")) == START
-
-
-def test_an_older_backup_kept_one_copy_per_computer(at, tmp_path):
-    work = tmp_path / "work"
-    git("clone", "-q", tmp_path / "characters.git", work)
-    (work / "settings/mac").mkdir(parents=True)
-    git("-C", work, "mv", "shared/skill-categories.json", "settings/mac/skill-categories.json")
-    git("-C", work, "commit", "-qm", "舊版的樣子")
-    git("-C", work, "push", "-q", "origin", "main")
-    at("new")
-    vault.restore()
-    assert skills.categories() == START
+    assert skills.categories() == START and json.loads(git("--git-dir", other, "show", f"main:{IN}shared/skill-categories.json")) == START
 
 
 def test_restoring_settings_never_brings_back_an_old_arrangement(at):
@@ -208,14 +197,14 @@ def test_a_failed_push_is_tried_again_without_losing_either_side(at, monkeypatch
 
 def stuck(seconds):
     """git 寫到一半當機留下的鎖定檔。"""
-    path = vault.folder() / ".git" / "index.lock"
+    path = github.clone() / ".git" / "index.lock"
     path.touch()
     os.utime(path, (time.time() - seconds,) * 2)
     return path
 
 
 def on_github(tmp_path):
-    return json.loads(git("--git-dir", tmp_path / "characters.git", "show", "main:shared/skill-categories.json"))
+    return json.loads(git("--git-dir", tmp_path / "characters.git", "show", f"main:{IN}shared/skill-categories.json"))
 
 
 def test_a_git_failure_is_reported_and_the_change_is_sent_next_time(at, tmp_path, monkeypatch):
@@ -237,31 +226,6 @@ def test_a_git_failure_is_reported_and_the_change_is_sent_next_time(at, tmp_path
         category_sync.sync()
     category_sync.sync()
     assert on_github(tmp_path)["工作"]["檢查"] == ["gamma", "beta"] and skills.category_of("beta") == ("工作", "檢查") and news() is None
-
-
-def test_what_was_recorded_while_git_was_stuck_is_not_trusted(at):
-    skills.place("beta", ("工作", "檢查"))
-    path = state.state_dir() / category_sync.FILE
-    data = json.loads(path.read_text(encoding="utf-8"))  # 以前的版本：其實沒推上去，卻記成兩邊一致
-    path.write_text(json.dumps({**data, "data": skills.categories()}), encoding="utf-8")
-    lock = stuck(seconds=3600)
-    category_sync.sync()
-    assert not lock.exists() and skills.category_of("beta") == ("工作", "檢查") and news() is None
-    assert category_sync.status()["apart"] == [{"skill": "beta", "here": "檢查", "there": "寫程式"}]
-
-
-@pytest.mark.parametrize("skill, where, shown", [("speak", ("語音助教", "控制與說話"), "控制與說話"), ("beta", None, "未分類")])
-def test_a_doubtful_record_never_undoes_a_change(at, skill, where, shown):
-    skills.place(skill, ("我的", "常用"))
-    category_sync.sync()
-    skills.place(skill, where)  # 放回預設的位置，或改成未分類
-    stuck(seconds=3600)
-    category_sync.sync()
-    assert skills.category_of(skill) == (where or ("未分類", "")) and news() is None
-    assert category_sync.status()["apart"] == [{"skill": skill, "here": shown, "there": "常用"}]
-    category_sync.choose(skill, "here")
-    category_sync.sync()
-    assert skills.category_of(skill) == (where or ("未分類", "")) and category_sync.status()["apart"] == []
 
 
 @pytest.mark.parametrize("change", ["換一個 skill", "整理分類"])
@@ -378,13 +342,13 @@ def test_the_background_check_connects_only_when_there_is_something_to_do(at, tm
     assert connects()  # 改回原本的樣子，但上次沒做成：另一台有沒有改過還不知道
     category_sync.sync()
     assert not connects()
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "x"})  # 換了備份的地方
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": "x"})  # 換了備份的地方
     assert connects()
 
 
 def test_the_background_check_is_quiet_when_nobody_sorted_anything(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "x"})
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": "x"})
     monkeypatch.setattr(category_sync, "start", lambda every=0: pytest.fail("不用連網路"))
     category_sync.check()
 
@@ -403,7 +367,7 @@ def test_the_page_never_waits_and_changes_made_meanwhile_are_not_missed(tmp_path
     monkeypatch.setattr(category_sync, "sync", slow)
     category_sync.start()
     assert ran == [] and category_sync.status()["on"] is False  # 還沒選備份的位置
-    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "global": "x", "characters": "x"})
+    monkeypatch.setattr(github, "place", lambda: {"owner": "t", "url": "x"})
     category_sync.start()
     assert category_sync.status()["running"]
     category_sync.start(every=60)  # 打開頁面：已經在做了

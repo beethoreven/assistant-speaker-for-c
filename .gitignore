@@ -8,3 +8,7 @@ token_record.md
 
 .pytest-tmp/
 .t/
+
+# 從這裡執行的人，自己的備份會放進這個資料夾，再推到他自己的私人 repo。
+# 要寫整個資料夾：備份裡也有 .gitignore，只寫裡面的檔案會被它蓋過去
+/assistant-speaker-for-c-backup/
