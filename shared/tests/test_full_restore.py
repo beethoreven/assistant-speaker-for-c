@@ -344,6 +344,7 @@ def test_the_way_a_path_is_written_is_not_a_change(hub, capsys):
 
 
 def test_memory_goes_to_the_project_folder_of_the_backup(hub, tmp_path, monkeypatch):
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE")
     place = tmp_path / "other-disk"
     (place / "demo").mkdir(parents=True)
     state.write_atomic(state.codebase_file(), f"{place}\n")

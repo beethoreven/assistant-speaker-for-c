@@ -331,6 +331,7 @@ def test_chat_can_be_hooked_up_on_a_computer_that_never_ran_claude(tmp_path, mon
 def test_packaged_program_uses_its_own_clone(tmp_path, monkeypatch, remote):
     """裝在 App 裡的程式不是 git clone：全域備份要自己拿一份，放在使用者選的位置。"""
     monkeypatch.undo()
+    monkeypatch.delenv("ASSISTANT_SPEAKER_FOR_C_CODEBASE")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     for key in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{key}_NAME", "t")
