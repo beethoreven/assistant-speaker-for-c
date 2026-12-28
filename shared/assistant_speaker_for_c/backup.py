@@ -38,7 +38,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from assistant_speaker_for_c import features, github, state
+from assistant_speaker_for_c import confirm, features, github, state
 
 REPO = state.REPO
 BACKUP_ROOT = "global_backup"
@@ -194,6 +194,7 @@ class Item:
     restore: str
     files: list[str] = field(default_factory=list)  # 實際備份到的檔案（相對 dest）
     project: str | None = None  # 記憶檔才有：專案相對家目錄的路徑，還原時用來算資料夾名稱
+    sent: dict[str, str] = field(default_factory=dict)  # 備份裡的路徑 → 原檔的檢查碼，備份完拿來核對
 
 
 def _home() -> Path:
@@ -440,9 +441,11 @@ def build(home: Path, out: Path) -> tuple[list[Item], list[str]]:
             if item.key == "gitconfig":  # git 自動產生的註解裡有這台電腦的主機名稱，不需要
                 text = "".join(l for l in text.splitlines(keepends=True) if not l.lstrip().startswith(("#", ";")))
             dest = out / item.dest / rel if src.is_dir() else out / item.dest
-            if not _save(dest, _hide_home(text, home)):
+            content = _hide_home(text, home)
+            if not _save(dest, content):
                 skipped.append(f"{shown}：路徑太長，沒有備份")
                 continue
+            item.sent[dest.relative_to(out).as_posix()] = confirm.blob(content.encode("utf-8"))
             if _executable(path):
                 dest.chmod(0o755)
             item.files.append(rel.as_posix())
@@ -783,7 +786,9 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
     target = f"{BACKUP_ROOT}/{slot}"
     done, skipped = build(home, ws / target)
     _git("add", "--", target, *claimed, cwd=ws, check=True)
-    skipped += [f"{name}：被 gitignore 擋掉，沒有進 git" for name in _ignored(ws, target)]
+    ignored = _ignored(ws, target)
+    skipped += [f"{name}：被 gitignore 擋掉，沒有進 git" for name in ignored]
+    sent = {name: content for item in done for name, content in item.sent.items() if name not in ignored}
     if not github.staged(ws, target, *claimed):
         result = f"沒有變更（{len(done)} 個項目），不用提交。"
     else:
@@ -796,9 +801,16 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
             result = f"已提交並{PUSHED}" if pushed.returncode == 0 else f"已提交，但推送失敗：{pushed.stderr.strip()[:300]}"
         else:
             result = "已提交（沒有推送）。"
+    if push and "失敗" not in result:
+        result += _confirm(target, sent, ("README.md", "MANIFEST.json", "SKIPPED.md"))
     if skipped:
         result += f" 有 {len(skipped)} 個檔案沒有備份（疑似祕密、本機資訊、連結等），見 {target}/SKIPPED.md。"
     return result, skipped
+
+
+def _confirm(target: str, sent: dict[str, str], ours: tuple[str, ...]) -> str:
+    """target 是這次整個重建的資料夾，sent 和 ours 是裡面的檔案。"""
+    return confirm.confirm(origin(), {f"{target}/{name}": content for name, content in sent.items()}, (target,), frozenset(f"{target}/{name}" for name in ours))
 
 
 def _last_file() -> Path:
@@ -880,11 +892,13 @@ def project_backup(project: Path, push: bool = True) -> str:
             if "失敗" in result and _discard_broken():
                 result = _project_backup_locked(project, push)
         _show(result)
-        return result
     except TimeoutError:
         return f"{project.name}：另一個備份正在執行，這次略過，請稍後再試。"
     except BackupError as error:
-        return f"{project.name}：備份失敗：{error}"
+        result = f"{project.name}：備份失敗：{error}"
+    if "失敗" in result:
+        state.notify("語音助教：專案備份", result)
+    return result
 
 
 def project_backup_times() -> dict[str, float]:
@@ -1016,8 +1030,8 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     ignored = _ignored(ws, target)
     skipped += [f"{f}：被 gitignore 擋掉，沒有進 git" for f in ignored]
     saved = len(copied) - len(set(ignored) & set(copied))
+    sent = {rel: confirm.blob(text.encode("utf-8")) for rel, text in contents.items() if rel in copied and rel not in ignored}
     if not github.staged(ws, target, *claimed):
-        _mark_project_backup(name)
         result = f"{name}：沒有變更（{saved} 個檔案）。"
     else:
         commit = _git("commit", "-q", "-m", f"專案設定備份（{slot}）：{name}", "--", target, *claimed, cwd=ws)
@@ -1032,9 +1046,11 @@ def _project_backup_locked(project: Path, push: bool) -> str:
             if problem:  # 沒推上去就不算備份成功；提交也拿掉，畫面才不會把它當成有備份
                 _git("reset", "-q", "--hard", f"origin/{_default_branch()}", cwd=github.clone_of(ws))
                 return f"{name}：備份失敗，沒有推上 GitHub，請稍後再備份一次：{problem}"
-        _mark_project_backup(name)
         result = f"{name}：已備份 {saved} 個檔案" + (f"（外部 skill {len(external)} 個只記來源）" if external else "") + (
             f"並{PUSHED}" if push else "（沒有推送）。")
+    if push:
+        result += _confirm(target, sent, ("README.md",))  # 不一樣會拋錯，不能記成備份過了
+    _mark_project_backup(name)
     if skipped:
         result += f" 有 {len(skipped)} 個檔案沒有備份：" + "；".join(skipped)
     return result

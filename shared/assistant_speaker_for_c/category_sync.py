@@ -160,14 +160,15 @@ def _tell(data: dict, changes: list[str]) -> None:
     data["news"] = {"changes": list(dict.fromkeys([*seen, *changes]))[-NEWS_MAX:], "time": time.time()}
 
 
-def put(clone: Path, shared: Tree | None) -> list[str]:
-    """把共用的那份寫進 clone，由呼叫的人提交、推送。回傳寫了哪個檔案。"""
+def put(clone: Path, shared: Tree | None) -> dict[str, str]:
+    """把共用的那份寫進 clone，由呼叫的人提交、推送。回傳寫了哪個檔案、內容是什麼。"""
     if shared is None:
-        return []
+        return {}
     path = clone / SHARED
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(skills.dump(shared), encoding="utf-8", newline="\n")
-    return [SHARED]
+    text = skills.dump(shared)
+    path.write_text(text, encoding="utf-8", newline="\n")
+    return {SHARED: text}
 
 
 def agreed(shared: Tree | None) -> None:

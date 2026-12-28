@@ -73,7 +73,8 @@ def same(folder: Path) -> bool:
     return _meaning(settings()) == _meaning(_saved(folder))
 
 
-def save(folder: Path) -> None:
+def save(folder: Path) -> dict[str, str]:
+    """回傳放進去的每個檔案和內容。"""
     files, readme = settings(), folder.parent / "README.md"
     changed = files != _saved(folder)
     shutil.rmtree(folder, ignore_errors=True)
@@ -83,6 +84,7 @@ def save(folder: Path) -> None:
         path.write_text(text, encoding="utf-8", newline="\n")
     if changed or not readme.exists():  # 兩台的版本不同時說明也不同，只為了換說明就提交的話，會每天互相換來換去
         readme.write_text(README, encoding="utf-8", newline="\n")
+    return files
 
 
 def _for_here(name: str, text: str) -> str:

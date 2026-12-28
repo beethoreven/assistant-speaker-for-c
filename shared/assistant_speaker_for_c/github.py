@@ -80,6 +80,11 @@ def clone() -> Path:
     return state.REPO.parent / NAME
 
 
+def refresh(url: str) -> str:
+    """核對完之後要多跟使用者說的話。從 repo 執行時，backup.py 會讓 repo 裡的備份資料夾跟上；裝好的沒有別的地方要更新。"""
+    return ""
+
+
 def clone_of(folder: Path) -> Path:
     """放備份的資料夾在哪一份 clone 裡。"""
     return folder.parent if INSIDE and folder.name == INSIDE else folder

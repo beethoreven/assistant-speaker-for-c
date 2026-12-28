@@ -521,7 +521,8 @@ def test_a_finished_backup_does_not_fail_because_the_page_is_reading(at, monkeyp
     assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
 
 
-def test_a_finished_backup_does_not_depend_on_one_more_connection(at, monkeypatch):
+def test_a_backup_nobody_could_check_is_not_called_finished(at, monkeypatch):
+    """推上去了、但下載不回來核對：不能說成功，要請使用者再備份一次；再一次就核對得到。"""
     at("mac")
     make("第二版")
     real, ran = state.run_limited, []
@@ -533,7 +534,13 @@ def test_a_finished_backup_does_not_depend_on_one_more_connection(at, monkeypatc
         return real(args, timeout, env)
 
     monkeypatch.setattr(state, "run_limited", run)
-    assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("pending") == []
+    told = []
+    monkeypatch.setattr(state, "notify", lambda title, text: told.append(text))
+    with pytest.raises(vault.BackupError, match="還不能確定有沒有備份好.*再備份一次"):
+        vault.backup()
+    assert len(told) == 1 and "備份失敗" in told[0]
+    monkeypatch.setattr(state, "run_limited", real)
+    assert "核對過" in vault.backup() and said("pending") == []
 
 
 # ---- clone ----

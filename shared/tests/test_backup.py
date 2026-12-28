@@ -20,9 +20,13 @@ IN = f"{github.INSIDE}/".lstrip("/")  # 備份在 repo 裡的哪個資料夾
 PLAT = state.platform_name()
 
 
+NOTIFY = state.notify  # 其他測試不能真的跳通知
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(state, "notify", lambda title, message: None)
     h = tmp_path / "Users" / "me"
     c = h / ".claude"
     (c / "skills" / "my-skill").mkdir(parents=True)
@@ -661,6 +665,7 @@ def test_a_skipped_run_is_not_shown_after_the_other_one_finishes(home, tmp_path,
 @pytest.mark.skipif(PLAT != "mac", reason="osascript 只有 Mac 有")
 def test_mac_notification_passes_text_as_arguments(home, monkeypatch):
     calls = []
+    monkeypatch.setattr(state, "notify", NOTIFY)
     done = type("Done", (), {"returncode": 0, "stderr": ""})()
     monkeypatch.setattr(backup.subprocess, "run", lambda args, **kw: calls.append(args) or done)
     backup._notify('有 "引號" 的中文')
@@ -808,6 +813,21 @@ def pushed(home, tmp_path, monkeypatch):
     (home / "Codebase" / "my-project" / "CLAUDE.md").write_text("# 專案\n", encoding="utf-8")
     assert "推上 GitHub" in backup.run()
     return remote
+
+
+def test_a_backup_counts_only_when_what_comes_back_is_the_same(home, pushed, monkeypatch):
+    """推上去之後下載回來少了檔案：全域和專案備份都要說失敗、列出檔名、跳通知，也不算備份過。沒有變更時一樣要核對。"""
+    project, told = home / "Codebase" / "my-project", []
+    monkeypatch.setattr(state, "notify", lambda title, message: told.append(message))
+    monkeypatch.setattr(backup, "_notify", told.append)
+    assert "核對過" in backup.run() and "核對過 1 個檔案，跟這台一樣" in backup.project_backup(project)
+    told.clear()  # 有檔案因為像金鑰而跳過，本來就會通知
+    before, real = backup.project_backup_times(), backup.confirm.downloaded
+    monkeypatch.setattr(backup.confirm, "downloaded", lambda url: {name: found for name, found in real(url).items() if not name.endswith("/CLAUDE.md")})
+    for result in (backup.run(), backup.project_backup(project)):
+        assert "備份失敗" in result and "CLAUDE.md（GitHub 上沒有）" in result and "成功" not in result
+        assert told.pop(0) == result
+    assert not told and backup.project_backup_times() == before
 
 
 def test_a_lock_left_by_a_crash_is_cleared(home, pushed, capsys):

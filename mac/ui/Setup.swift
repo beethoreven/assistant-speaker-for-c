@@ -1,6 +1,7 @@
 // 從安裝檔裝的 App 第一次打開：把語音助教掛到這台 Mac 上，選備份放在哪個 GitHub，再把備份拿回來。移除也在這裡。
 // 真正做事的是 App 裡附的程式（Contents/Resources/backend）；開發時打包的 App 沒有附，這裡就什麼都不做。
 import AppKit
+import Security
 import SwiftUI
 
 @MainActor @Observable final class Setup: NSObject, NSWindowDelegate {
@@ -18,10 +19,12 @@ import SwiftUI
     nonisolated static let guide = URL(string: "https://code.claude.com/docs/en/setup")!
     nonisolated static let download = URL(string: "https://claude.com/download")!
 
-    enum Step: Equatable { case locked(Claude), checking, features(String), ask, misplaced, working, place, connecting, ready, listing, choose(Restorable), restoring, done(String), failed(String) }
+    enum Step: Equatable { case arriving, locked(Claude), checking, features(String), ask, misplaced, working, place, connecting, ready, listing, choose(Restorable), restoring, done(String), failed(String) }
     /// 沒有能用的 Claude Code：沒裝，或裝了沒登入。
     enum Claude: String { case missing, signedOut = "signed_out" }
     var step = Step.ask
+    /// 這次打開時等過檔案複製。
+    @ObservationIgnored private var late = false
     /// 正在做的事不能中途換掉。
     var busy: Bool { [.working, .connecting, .restoring].contains(step) }
     /// 鎖住時控制台和對話都不能用，一打開就回到說明。
@@ -33,11 +36,13 @@ import SwiftUI
     /// 這台現在用的是別的地方的程式，例如開發用的 repo。
     private(set) var other = ""
 
-    private struct Build: Decodable { let build: String }
+    private struct Build: Decodable { let version, build: String }
     private struct Installed: Decodable { let program, build: String }
 
     private static let program = Bundle.main.resourceURL?.appending(path: "backend")
-    private static let build = program.flatMap { try? Data(contentsOf: $0.appending(path: "build.json")) }.flatMap { try? JSONDecoder().decode(Build.self, from: $0) }?.build
+    /// 每次都重新讀：App 剛打開時，檔案可能還沒複製完。
+    private static var packaged: Build? { program.flatMap { try? Data(contentsOf: $0.appending(path: "build.json")) }.flatMap { try? JSONDecoder().decode(Build.self, from: $0) } }
+    private static var build: String? { packaged?.build }
     /// 固定的安裝位置；測試時可以換。
     private static let place = ProcessInfo.processInfo.environment["ASSISTANT_SPEAKER_FOR_C_APP"] ?? "/Applications/語音助教.app"
     private static let later = "setup-later"
@@ -65,14 +70,49 @@ import SwiftUI
 
     /// 打開 App 時看要不要設定。更新過 App 就直接重做一次，不用再問。
     func check() {
-        guard Self.build != nil, ProcessInfo.processInfo.environment["XDG_STATE_HOME"] == nil else { return }
-        Task { if await claudeWorks() { begin() } }
+        guard ProcessInfo.processInfo.environment["XDG_STATE_HOME"] == nil else { return }
+        Task { if await arrived(), Self.build != nil, await claudeWorks() { begin() } }
+    }
+
+    /// App 的檔案到齊了沒。拖進「應用程式」要複製好幾分鐘，還沒複製完就打得開，那時少的可能正好是背景程式。
+    /// 沒到齊就說明，等到齊了再往下做；一直沒到齊就請使用者重新拖一次。跟上次用的是同一份的不用看，核對一次要十幾秒。
+    private func arrived() async -> Bool {
+        if mine, installed?.build == Self.build { return true }
+        if await Self.whole() { return true }
+        open(at: .arriving)
+        for _ in 0..<200 { // 每次 3 秒，加上核對的時間，至少等 10 分鐘
+            try? await Task.sleep(for: .seconds(3))
+            if await Self.whole() {
+                late = true
+                step = .checking
+                close()
+                return true
+            }
+        }
+        fail("App 的檔案少了一些。請把語音助教結束，從安裝檔重新拖一次到「應用程式」，等複製完再打開。") { self.check() }
+        open(at: step)
+        return false
+    }
+
+    /// 簽章裡記著 App 該有的每一個檔案，少一個、內容不對都不會過。開發時打包的也有簽章。
+    private nonisolated static func whole() async -> Bool {
+        await Task.detached {
+            var code: SecStaticCode?
+            guard SecStaticCodeCreateWithPath(Bundle.main.bundleURL as CFURL, [], &code) == errSecSuccess, let code else { return false }
+            return SecStaticCodeCheckValidity(code, [], nil) == errSecSuccess
+        }.value
     }
 
     private func begin() {
         guard let build = Self.build else { return }
         if mine {
-            if installed?.build != build { Task { await install(quietly: true) } }
+            if installed?.build != build {
+                Task {
+                    await install(quietly: true)
+                    // 剛才說過會自己接著更新，做完要有交代
+                    if late, step == .ready { open(at: .done("檔案複製完了，已經更新到 \(Self.packaged?.version ?? "")。")) }
+                }
+            }
         } else if UserDefaults.standard.string(forKey: Self.later) != build {
             open()
         }
@@ -93,8 +133,12 @@ import SwiftUI
         begin()
     }
 
-    /// 鎖住時回傳 true，並把說明拿到最前面。
+    /// 檔案還沒到齊、或鎖住時回傳 true，並把說明拿到最前面。
     func refuse() -> Bool {
+        if step == .arriving {
+            open(at: .arriving)
+            return true
+        }
         guard let lock else { return false }
         if step != .checking { open(at: .locked(lock)) }
         return true
@@ -301,6 +345,9 @@ private struct SetupView: View {
 
     @ViewBuilder private var content: some View {
         switch setup.step {
+        case .arriving:
+            HStack(spacing: 10) { ProgressView().controlSize(.small); Text("App 的檔案還沒複製完") }
+            Text("還在複製到「應用程式」，通常要幾分鐘。複製完會自己接著更新，不用重新打開。").foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
         case .locked(let reason): LockedView(reason: reason)
         case .checking:
             HStack(spacing: 10) { ProgressView().controlSize(.small); Text("正在檢查 Claude Code…") }
@@ -354,7 +401,7 @@ private struct SetupView: View {
         case .ask:
             Button("先不要") { setup.postpone() }.buttonStyle(Pill())
             Button("開始設定") { Task { await setup.install() } }.buttonStyle(.main)
-        case .checking, .working, .restoring, .connecting, .listing: EmptyView()
+        case .arriving, .checking, .working, .restoring, .connecting, .listing: EmptyView()
         case .place:
             Button("先不要備份") { setup.next() }.buttonStyle(Pill())
             if let state = setup.place.state, !state.login.isEmpty, state.problem.isEmpty, !state.job.running {

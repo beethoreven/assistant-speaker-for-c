@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from assistant_speaker_for_c import avatar, category_sync, github, settings_backup, state, voices
+from assistant_speaker_for_c import avatar, category_sync, confirm, github, settings_backup, state, voices
 from assistant_speaker_for_c.backup import NO_PLACE, SCHEDULE_WAIT, BackupError, _ignored, _require_private, same_remote
 from assistant_speaker_for_c.modeling import characters, merge, style
 
@@ -303,14 +303,19 @@ def backup(characters_too: bool = True, wait: float = 0) -> str:
             return _backup(characters_too)
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
+    except BackupError as error:
+        if characters_too:  # 每天中午只備份設定的那一次，由 daily() 通知
+            state.notify("語音助教：人物備份", f"備份失敗：{error}")
+        raise
 
 
 def _backup(characters_too: bool) -> str:
     _require_private(address())
     for _ in range(4):  # 另一台，或放在同一個 repo 的全域備份剛好先推，就會被拒絕：對齊之後再做一次
-        result, problem = _backup_once(characters_too)
+        result, problem, sent = _backup_once(characters_too)
         if not problem:
             _agree()
+            result += confirm.confirm(address(), sent)
             result += _backup_records()
             state.write_atomic(state.state_dir() / "character-backup.json", json.dumps({"time": time.time()}))
             return result
@@ -396,6 +401,8 @@ def _backup_records() -> str:
         done = github.git("push", "-q", "--force", address(), f"HEAD:refs/heads/{branch}", cwd=tree)
         if done.returncode != 0:
             raise BackupError(f"人物和設定備份好了，但紀錄推不上 GitHub：{done.stderr.strip()[-160:]}")
+        if github.git("fetch", "-q", "--depth", "1", address(), branch, cwd=tree).returncode != 0 or trees("FETCH_HEAD") != trees("HEAD"):
+            raise BackupError("人物和設定備份好了，但紀錄從 GitHub 下載回來核對時不一樣，請再備份一次。")
         return note
     finally:
         state.remove_tree(tree)
@@ -413,31 +420,38 @@ def _restore_records(wanted: str) -> list[str]:
         state.remove_tree(tree)
 
 
-def _backup_once(characters_too: bool) -> tuple[str, str]:
+def _backup_once(characters_too: bool) -> tuple[str, str, dict[str, str]]:
+    """回傳結果、沒推上去的原因，和這台有的每個檔案：備份裡的路徑 → 原檔的檢查碼。"""
     tree = _sync()
     now, base = status(), merge.read()
     names = [name for name in now["pending"] if characters_too or name == SETTINGS_NAME]
     shared = category_sync.take(tree, address())
     note = _left(now) if characters_too else ""
+    sent: dict[str, str] = {}
     with _sending(tree, names):
         written = github.claim(tree)[1]
-        settings_backup.save(_settings())
-        written += ["settings/README.md", f"settings/{_settings().name}", *category_sync.put(tree, shared)]
+        texts = {f"settings/{_settings().name}/{name}": text for name, text in settings_backup.save(_settings()).items()}
+        texts |= category_sync.put(tree, shared)
+        sent |= {name: confirm.blob(text.encode("utf-8")) for name, text in texts.items()}
+        written += ["settings/README.md", f"settings/{_settings().name}", *(name for name in texts if name == category_sync.SHARED)]
         for unit in _units() if characters_too else ():
             found = unit.compared(base)
             if not found.both:
                 _give(unit, found.mine)
-                written.append(unit.saved.relative_to(tree).as_posix())
+                place = unit.saved.relative_to(tree).as_posix()
+                written.append(place)
+                # 備份比較新的沒有蓋掉，本來就不一樣
+                sent |= {f"{place}/{name}": confirm.blob((unit.here / name).read_bytes()) for name in _content(unit.here) if name not in found.theirs}
         changed = _stage(tree, written)
         if lost := _ignored(tree, "."):
             raise BackupError(f"這些檔案被 git 的忽略規則擋掉，沒有備份：{'、'.join(lost[:3])}")
         result = note or "都已經備份過了，沒有新的變更。"
         if changed:
             if problem := _push(tree, f"備份：{'、'.join(names) or SETTINGS_NAME}"):
-                return "", problem
+                return "", problem, {}
             result = f"已經備份到 GitHub：{'、'.join(names) or SETTINGS_NAME}。{note}"
     category_sync.agreed(shared)
-    return result, ""
+    return result, "", sent
 
 
 def _stage(tree: Path, written: list[str]) -> bool:
@@ -469,7 +483,7 @@ def sync_categories() -> None:
                 shared = category_sync.take(tree, address())
                 with _sending(tree, []):
                     problem = ""
-                    if _stage(tree, category_sync.put(tree, shared)):
+                    if _stage(tree, [*category_sync.put(tree, shared)]):
                         _require_private(address())
                         problem = _push(tree, "同步 skill 分類")
                 if not problem:
