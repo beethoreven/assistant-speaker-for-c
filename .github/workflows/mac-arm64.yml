@@ -26,17 +26,19 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.14.0" # 跟 scripts/uv_requirements.txt 一樣
+          version: "0.14.0" # 跟 shared/scripts/uv_requirements.txt 一樣
       - name: 背景程式的測試
+        working-directory: shared
         run: |
           git config --global user.name ci
           git config --global user.email ci@example.com
           uv sync --frozen
           uv run --no-sync pytest -q
       - name: App 的測試
-        working-directory: desktop
+        working-directory: mac
         run: cargo test --locked
       - name: 綁定工具裝得起來、有回應
+        working-directory: shared
         run: |
           uv run --no-sync python - <<'PY'
           import tempfile
@@ -48,12 +50,12 @@ jobs:
           PY
       - name: 做安裝檔
         run: |
-          ./scripts/package-mac.sh
-          test "$(lipo -archs desktop/target/release/assistant-speaker-for-c-desktop)" = arm64
+          ./mac/scripts/package-mac.sh
+          test "$(lipo -archs mac/target/release/assistant-speaker-for-c-desktop)" = arm64
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: mac-arm64
-          path: dist/*.dmg
+          path: mac/dist/*.dmg
   # 可以改 Release 的權限只給這個工作，測試和打包用不到
   release:
     needs: package

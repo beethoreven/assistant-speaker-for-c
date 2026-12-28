@@ -36,7 +36,7 @@
 | 念步驟名稱 | PostToolUse hook | 任務清單換到下一步時念「開始下一步：某某」；要先打開「朗讀」才能開 |
 | 交接紀錄 | Stop hook＋`/handoff` | 每次回完話留一份精簡交接檔，新 session 說「接續上次的工作」就能接手；另外每天各留一份，給工作日誌用。在專案的 `.claude/worktrees/` 底下（Claude Code 開 worktree 的地方）開的對話，算在原本的專案。也有跨 session 的待辦清單 |
 | 控制台 | 桌面人物 App 的視窗 | 按人物右上角的光球，或輸入 `/assistant-speaker-for-c dashboard` 打開：「總覽」看功能開關、備份結果、待辦和今天的工作，也能直接開關功能、立刻備份；「互動」頁籤放朗讀的開關、正在念什麼、選聲音與試聽、語速與停頓；「Skill」頁籤列出所有全域 skill 與說明，依兩層分類篩選（分類自己編，存在狀態資料夾的 `skill-categories.json`，選好備份位置後會在自己的幾台電腦之間自動同步），可以勾選後下載成安裝包；「用量」頁籤列出每個資料夾底下各對話用了多少 token、約占 5 小時與週上限多少，點開看細節 |
-| 桌面人物 | Mac 與 Windows 的 App（[desktop/](desktop)） | 浮在畫面上的 2D 角色：把回覆說出來、對嘴、換表情，可以在旁邊對 Claude 說話、回答它的問題；控制台是同一個 App 的原生視窗 |
+| 桌面人物 | Mac 與 Windows 的 App（[mac/](mac)、[windows/](windows)） | 浮在畫面上的 2D 角色：把回覆說出來、對嘴、換表情，可以在旁邊對 Claude 說話、回答它的問題；控制台是同一個 App 的原生視窗 |
 | 建模 | 控制台的「建模」頁 | 給一張參考圖，照著提示詞到 ChatGPT 生圖，再把圖放回來，就自動切成圖層、綁定成桌面人物。切圖漏掉或畫錯的部分會照原圖補回來。可以再給第二張（同一張、閉著眼睛和嘴巴），眨眼和閉嘴就照那張；做好之後才補也行，不用重新切圖 |
 | 匯出、匯入模型 | 控制台的「建模」頁；匯出在角色的「管理」裡 | 把一個角色存成一個 `.asfcm` 檔案傳給別人，裡面有模型、頭像、名字、個性與表情設定、配的是哪個聲音。對方點兩下、或拖進「匯入模型」就能用，不用建模；重名會在後面加編號，不會蓋掉原本的。參考圖、提示詞、畫風規格、金鑰都不在裡面；語音檔也不在，對方用自己的金鑰或自己下載 |
 | 人物與設定備份 | 控制台的「建模」頁；打開「全域備份」後，設定每天中午也會自動備份 | 把做好的角色、畫風規格和語音助教的設定推到你自己 GitHub 上的私人 repo，換電腦時拿得回來。做到一半的角色放在 `records-<平台>` 分支，只留最新一份；交接與用量紀錄含有對話內容，打開「備份交接與用量紀錄」才會備份 |
@@ -51,14 +51,16 @@
 
 ```
 assistant-speaker-for-c/
-├── hook-scripts/            ← 掛在全域 settings.json 的 hook 進入點
-├── assistant_speaker_for_c/ ← 所有邏輯（hook 只是薄薄一層，呼叫這裡）
-├── skills/                  ← skill 本體，用連結裝到 ~/.claude/skills/
-├── desktop/                 ← 桌面人物 App：Mac（Rust、SwiftUI）與 Windows（C#、WPF）
-├── scripts/                 ← 做安裝檔
-├── tests/
-├── install.sh               ← Mac 一鍵安裝
-└── install.ps1              ← Windows 一鍵安裝
+├── mac/                          ← Mac 版的 App（Rust、SwiftUI）、一鍵安裝、做安裝檔
+├── windows/                      ← Windows 版的 App（C#、WPF）、一鍵安裝、做安裝檔
+└── shared/                       ← 兩個平台共用的
+    ├── assistant_speaker_for_c/  ← 所有邏輯（hook 只是薄薄一層，呼叫這裡）
+    ├── hook-scripts/             ← 掛在全域 settings.json 的 hook 進入點
+    ├── skills/                   ← skill 本體，用連結裝到 ~/.claude/skills/
+    ├── mod/                      ← 把每個對話接到 App 的 Claude Code 外掛
+    ├── assets/                   ← 圖示和表情表
+    ├── scripts/                  ← 兩個平台做安裝檔時都會用到的步驟
+    └── tests/
 ```
 
 執行時的狀態（朗讀開關、選的聲音、總開關、交接紀錄、事件紀錄）放在 `~/.local/state/assistant-speaker-for-c/`，微軟語音金鑰放在 `~/.config/assistant-speaker-for-c/azure.env`，兩者都不進 repo。全域與專案的備份放在你選的私人 repo（`global_backup/`、`project_backup/`），也不在這裡。交接紀錄保留 90 天，待辦清單不會自動刪除。
@@ -85,7 +87,7 @@ Claude 的回覆常夾著程式碼、表格和過程說明，整則念出來很�
 
 「這台電腦上的聲音」（欣然、安辰、博文）用 [PrimeTTS](https://huggingface.co/Luigi/PrimeTTS) 在本機產生：不用金鑰、不用連網、沒有字數上限，授權是 Apache-2.0。加入第一個時會下載約 160 MB（安裝後約 200 MB），需要 `uv`；三個都刪掉時，下載的檔案也會刪掉。清單存在狀態資料夾的 `voices.json`。
 
-聲音的中文名稱與分組在 `assistant_speaker_for_c/voices.py` 的 `VOICES`；加新的語音來源是寫一個模組並登記在 `SOURCES`。
+聲音的中文名稱與分組在 `shared/assistant_speaker_for_c/voices.py` 的 `VOICES`；加新的語音來源是寫一個模組並登記在 `SOURCES`。
 
 ### 念步驟名稱要自己記住清單
 
@@ -148,31 +150,31 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 
 | 路徑 | 內容 |
 |---|---|
-| `hook-scripts/stop_hook.py` | 語言檢查、交接紀錄、朗讀 |
-| `hook-scripts/prompt_hook.py` | 朗讀開啟時提醒 Claude 用三個固定標題分段 |
-| `hook-scripts/step_hook.py` | 念步驟名稱 |
-| `hook-scripts/credential_hook.py`、`assistant_speaker_for_c/credential_*.py`、`credentialctl.py` | 金鑰檔防護：判斷、拆開 bash 和 PowerShell 的指令、開關 |
-| `assistant_speaker_for_c/langcheck.py` | 英文比例與簡體判斷 |
-| `assistant_speaker_for_c/speech.py`、`azure_tts.py` | 朗讀的播放控制與微軟語音 |
-| `assistant_speaker_for_c/voices.py` | 可以選的聲音、目前選的聲音、每個人物上次用的聲音 |
-| `assistant_speaker_for_c/sections.py` | 三個固定區段的定義與擷取 |
-| `assistant_speaker_for_c/handoff.py` | 交接紀錄與待辦清單 |
-| `assistant_speaker_for_c/features.py`、`consolectl.py` | 總開關與 `/assistant-speaker-for-c` 控制台 |
-| `assistant_speaker_for_c/steps.py` | 任務清單的步驟追蹤 |
-| `assistant_speaker_for_c/backup.py` | 全域備份、專案備份、還原、每日排程 |
-| `assistant_speaker_for_c/install.py` | 安裝：skill 連結、把 hook 合併進 settings.json |
-| `assistant_speaker_for_c/winsched.py` | Windows 工作排程器（每日備份、背景服務常駐） |
-| `assistant_speaker_for_c/dashboard.py` | 背景服務：控制台的資料和動作，加上定時的清理 |
-| `assistant_speaker_for_c/skills.py` | 列出全域 skill、打包安裝包 |
-| `assistant_speaker_for_c/avatar.py` | 跟桌面人物 App 的接點 |
-| `assistant_speaker_for_c/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
-| `assistant_speaker_for_c/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
-| `assistant_speaker_for_c/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
-| `assistant_speaker_for_c/category_sync.py` | skill 分類在幾台電腦之間自動同步：逐個 skill 判斷是哪一台改的，同一個 skill 兩台放得不一樣就請使用者選 |
-| `desktop/` | 桌面人物、控制台與第一次設定的 App，說明見 [desktop/README.md](desktop/README.md) |
-| `scripts/` | 做 Mac 與 Windows 的安裝檔、集中第三方授權 |
-| `assistant_speaker_for_c/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
-| `skills/` | `speak`、`handoff`、`assistant-speaker-for-c`、`assistant-speaker-for-c-backup`、`work-journal`、`start-record-token`、`stop-record-token`、`auto-block-credential` 八個 skill。除了 `assistant-speaker-for-c` 和 `speak`，其他跟著總開關出現、消失 |
+| `shared/hook-scripts/stop_hook.py` | 語言檢查、交接紀錄、朗讀 |
+| `shared/hook-scripts/prompt_hook.py` | 朗讀開啟時提醒 Claude 用三個固定標題分段 |
+| `shared/hook-scripts/step_hook.py` | 念步驟名稱 |
+| `shared/hook-scripts/credential_hook.py`、`shared/assistant_speaker_for_c/credential_*.py`、`credentialctl.py` | 金鑰檔防護：判斷、拆開 bash 和 PowerShell 的指令、開關 |
+| `shared/assistant_speaker_for_c/langcheck.py` | 英文比例與簡體判斷 |
+| `shared/assistant_speaker_for_c/speech.py`、`azure_tts.py` | 朗讀的播放控制與微軟語音 |
+| `shared/assistant_speaker_for_c/voices.py` | 可以選的聲音、目前選的聲音、每個人物上次用的聲音 |
+| `shared/assistant_speaker_for_c/sections.py` | 三個固定區段的定義與擷取 |
+| `shared/assistant_speaker_for_c/handoff.py` | 交接紀錄與待辦清單 |
+| `shared/assistant_speaker_for_c/features.py`、`consolectl.py` | 總開關與 `/assistant-speaker-for-c` 控制台 |
+| `shared/assistant_speaker_for_c/steps.py` | 任務清單的步驟追蹤 |
+| `shared/assistant_speaker_for_c/backup.py` | 全域備份、專案備份、還原、每日排程 |
+| `shared/assistant_speaker_for_c/install.py` | 安裝：skill 連結、把 hook 合併進 settings.json |
+| `shared/assistant_speaker_for_c/winsched.py` | Windows 工作排程器（每日備份、背景服務常駐） |
+| `shared/assistant_speaker_for_c/dashboard.py` | 背景服務：控制台的資料和動作，加上定時的清理 |
+| `shared/assistant_speaker_for_c/skills.py` | 列出全域 skill、打包安裝包 |
+| `shared/assistant_speaker_for_c/avatar.py` | 跟桌面人物 App 的接點 |
+| `shared/assistant_speaker_for_c/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
+| `shared/assistant_speaker_for_c/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
+| `shared/assistant_speaker_for_c/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
+| `shared/assistant_speaker_for_c/category_sync.py` | skill 分類在幾台電腦之間自動同步：逐個 skill 判斷是哪一台改的，同一個 skill 兩台放得不一樣就請使用者選 |
+| `mac/`、`windows/` | 桌面人物、控制台與第一次設定的 App，說明見 [shared/README.md](shared/README.md) |
+| `mac/scripts/`、`windows/scripts/`、`shared/scripts/` | 做 Mac 與 Windows 的安裝檔、集中第三方授權 |
+| `shared/assistant_speaker_for_c/claude_code.py`、`updates.py` | App 打開時檢查有沒有 Claude Code、有沒有新版 |
+| `shared/skills/` | `speak`、`handoff`、`assistant-speaker-for-c`、`assistant-speaker-for-c-backup`、`work-journal`、`start-record-token`、`stop-record-token`、`auto-block-credential` 八個 skill。除了 `assistant-speaker-for-c` 和 `speak`，其他跟著總開關出現、消失 |
 
 ### 已知限制
 
@@ -259,14 +261,14 @@ Windows 請先裝 [Git for Windows](https://git-scm.com/downloads/win)。沒有�
 
 ### 自己做安裝檔
 
-做好的放在 `dist/`。需要的工具與版本見 [desktop/README.md](desktop/README.md)；Windows 另外要有 [Inno Setup 7](https://jrsoftware.org/isdl.php)，在 Git Bash 執行，repo 資料夾的路徑不能超過 40 個字。
+做好的放在 `mac/dist/`、`windows/dist/`。需要的工具與版本見 [shared/README.md](shared/README.md)；Windows 另外要有 [Inno Setup 7](https://jrsoftware.org/isdl.php)，在 Git Bash 執行，repo 資料夾的路徑不能超過 40 個字。
 
 ```bash
-./scripts/package-mac.sh
+./mac/scripts/package-mac.sh
 ```
 
 ```bash
-./scripts/package-windows.sh
+./windows/scripts/package-windows.sh
 ```
 
 ## Part B. 取得程式碼並安裝
@@ -282,10 +284,10 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 ### 2. 執行一鍵安裝
 
 ```bash
-~/Codebase/assistant-speaker-for-c/install.sh
+~/Codebase/assistant-speaker-for-c/mac/install.sh
 ```
 
-它會：安裝 Python 3.14 和套件（uv 依照 `.python-version` 自動下載對的版本）、把 `skills/` 連結到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份成 `settings.json.bak-assistant-speaker-for-c-時間`）、裝好每天中午的備份排程與登入時啟動的背景服務。可以重複執行，已經裝好的不會重複加。
+它會：安裝 Python 3.14 和套件（uv 依照 `shared/.python-version` 自動下載對的版本）、把 `shared/skills/` 連結到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份成 `settings.json.bak-assistant-speaker-for-c-時間`）、裝好每天中午的備份排程與登入時啟動的背景服務。可以重複執行，已經裝好的不會重複加。
 
 ### 3. 放微軟語音金鑰（要用神經語音才需要）
 
@@ -308,7 +310,7 @@ AZURE_SPEECH_REGION=<區域，例如 eastasia>
 
 ### 4. 桌面人物（選用）
 
-用安裝檔裝，或照 [desktop/](desktop) 的 README 自己建置。用安裝檔裝的話，在設定視窗按「先不要」，就會繼續用這份程式碼；按「開始設定」會改用安裝檔附的程式。
+用安裝檔裝，或照 [shared/README.md](shared/README.md) 自己建置。用安裝檔裝的話，在設定視窗按「先不要」，就會繼續用這份程式碼；按「開始設定」會改用安裝檔附的程式。
 
 ## Part B-W. Windows：取得程式碼並安裝
 
@@ -339,10 +341,10 @@ git clone https://github.com/beethoreven/assistant-speaker-for-c.git D:\Codebase
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\install.ps1
+powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\windows\install.ps1
 ```
 
-它會：安裝 Python 3.14 和套件、用目錄連結把 `skills/` 掛到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份）、在工作排程器建立每日備份與登入時啟動的背景服務。可以重複執行。
+它會：安裝 Python 3.14 和套件、用目錄連結把 `shared/skills/` 掛到 `~/.claude/skills/`、把 hook 加進 `~/.claude/settings.json`（原檔先備份）、在工作排程器建立每日備份與登入時啟動的背景服務。可以重複執行。
 
 5. 微軟語音金鑰（要用神經語音才需要）：照 Part B 第 3 步拿到金鑰與區域，存成 `%USERPROFILE%\.config\assistant-speaker-for-c\azure.env`，內容同樣兩行。沒有金鑰時朗讀用 Windows 內建的聲音。
 
@@ -355,31 +357,31 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 還沒選過備份位置的電腦，先登入 `gh`，再執行一次下面這行。它會沿用你帳號裡原本的備份，沒有就建立私人的 `assistant-speaker-for-c-backup`，並打開「備份」：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl place
 ```
 
 1. 先預覽會寫入哪些檔案（不會改任何東西）：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl restore
 ```
 
 2. 確認沒問題後真的還原。已經存在的檔案會先備份成 `.bak-時間`：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore --apply
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl restore --apply
 ```
 
 3. 再執行一次安裝，確保 hook 還在（還原的 settings.json 可能蓋掉了剛才加的 hook）：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/install.sh
+~/Codebase/assistant-speaker-for-c/mac/install.sh
 ```
 
 Windows 在 PowerShell 執行：
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\install.ps1
+powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\windows\install.ps1
 ```
 
 4. 備份不包含的東西要手動處理，清單在 `global_backup/<平台>/README.md` 的「沒有備份、要重新設定的東西」。
@@ -387,10 +389,10 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 ## Part D. 確認安裝成功
 
 1. 重新開啟 Claude Code。
-2. 跑測試（Windows：在 repo 資料夾執行 `uv run pytest`）：
+2. 跑測試（Windows：在 repo 的 `shared` 資料夾執行 `uv run pytest`）：
 
 ```bash
-cd ~/Codebase/assistant-speaker-for-c && uv run pytest
+cd ~/Codebase/assistant-speaker-for-c/shared && uv run pytest
 ```
 
 3. 在 Claude Code 輸入 `/assistant-speaker-for-c`，應該會列出所有功能和開關狀態；裝了 App 的話，再輸入 `/assistant-speaker-for-c dashboard`，應該會打開控制台。
@@ -398,7 +400,7 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 5. 要每天中午自動做全域備份：先登入 `gh`（`gh auth login`），再選備份位置（Windows 在 Git Bash 執行，路徑換成 `D:/Codebase/assistant-speaker-for-c/...`）：
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl place
 ```
 
 選好會自動打開「備份」；這次才新建備份 repo 的話，「全域備份」也一起打開。沿用原本備份的，再到 Claude Code 說「/assistant-speaker-for-c on 全域備份」。
@@ -457,7 +459,7 @@ assistant-speaker-for-c is not a separate agent wrapper. Every feature is a nati
 | Step announcements | PostToolUse hook | Says "starting next step: X" when the task list moves to the next step; needs read-aloud to be switched on first |
 | Handoff notes | Stop hook + `/handoff` | Keeps a short handoff note after every reply so a new session can pick up the work, plus one note per day for the work journal. Conversations started under a project's `.claude/worktrees/` (where Claude Code puts worktrees) count toward the original project. Also a cross-session to-do list |
 | Control panel | Window of the desktop character app | Opened with the orb at the character's upper right or `/assistant-speaker-for-c dashboard`: an overview of feature switches, backup results, to-dos and today's work, where features can be switched and backups started; the "互動" (Interaction) tab holds the read-aloud switches, what is being spoken, the voice menu with a preview button, and the speech rate and pause; the Skill tab lists every global skill with its description, filters them by a two-level category (your own, stored in `skill-categories.json` in the state folder and kept in sync between your computers once a backup location is chosen), and packages selected ones into an installable zip; the "用量" (Usage) tab lists the tokens each conversation used per folder, its estimated share of the 5-hour and weekly limits, and a breakdown on click |
-| Desktop character | Mac and Windows app ([desktop/](desktop)) | A 2D character floating on the screen: speaks replies with lip sync and expressions, and lets you talk to Claude and answer its questions beside it; the control panel is a native window of the same app |
+| Desktop character | Mac and Windows app ([mac/](mac), [windows/](windows)) | A 2D character floating on the screen: speaks replies with lip sync and expressions, and lets you talk to Claude and answer its questions beside it; the control panel is a native window of the same app |
 | Character making | The control panel's "建模" page | Give it a reference picture, generate the drawing in ChatGPT with the prepared prompt, put the result back, and it is cut into layers and rigged into a desktop character automatically. Parts the cutting step lost or drew wrong are restored from the picture. A second picture (the same drawing with eyes and mouth closed) is optional and is used for blinking and the closed mouth; it can be added after the character is finished, without cutting again |
 | Export and import a model | The control panel's "建模" page; export is under a character's 「管理」 | Saves one character as a single `.asfcm` file to share: the model, portrait, name, personality and expressions, and which voice it uses. The recipient double-clicks it or drops it on 「匯入模型」, with no character making needed; a taken name gets a number and nothing is replaced. The reference picture, prompts, drawing style and keys are not in the file, and neither is any voice data: the recipient uses their own key or download |
 | Character and settings backup | 「建模」 page of the console; settings also daily at noon once 「全域備份」 (Global backup) is on | Pushes finished characters, the drawing style and the plugin's own settings to a private repo in your own GitHub account, so a new machine can get them back. Unfinished characters go to the `records-<platform>` branch, which only ever holds the latest copy; handoff notes and usage records contain conversation content and are only included when 「備份交接與用量紀錄」 is on |
@@ -472,14 +474,16 @@ assistant-speaker-for-c is not a separate agent wrapper. Every feature is a nati
 
 ```
 assistant-speaker-for-c/
-├── hook-scripts/            ← hook entry points registered in the global settings.json
-├── assistant_speaker_for_c/ ← all logic (hooks are thin wrappers around it)
-├── skills/                  ← skill sources, linked into ~/.claude/skills/
-├── desktop/                 ← the desktop character app: Mac (Rust, SwiftUI) and Windows (C#, WPF)
-├── scripts/                 ← builds the installers
-├── tests/
-├── install.sh               ← one-step installer (Mac)
-└── install.ps1              ← one-step installer (Windows)
+├── mac/                          ← the Mac app (Rust, SwiftUI), its one-step installer and packaging
+├── windows/                      ← the Windows app (C#, WPF), its one-step installer and packaging
+└── shared/                       ← used by both platforms
+    ├── assistant_speaker_for_c/  ← all logic (hooks are thin wrappers around it)
+    ├── hook-scripts/             ← hook entry points registered in the global settings.json
+    ├── skills/                   ← skill sources, linked into ~/.claude/skills/
+    ├── mod/                      ← the Claude Code plugin that connects each conversation to the app
+    ├── assets/                   ← icons and the shared expression table
+    ├── scripts/                  ← packaging steps both platforms use
+    └── tests/
 ```
 
 Runtime state (read-aloud switches, the chosen voice, the master switch, handoff notes, event log) lives in `~/.local/state/assistant-speaker-for-c/`, and the Microsoft speech key lives in `~/.config/assistant-speaker-for-c/azure.env`. Neither is in the repo. Global and project backups go to the private repo you choose (`global_backup/`, `project_backup/`), not here either. Handoff notes are kept for 90 days; to-do lists are never deleted automatically.
@@ -506,7 +510,7 @@ You can edit the voice menu yourself: press "管理聲音" (Manage voices) in th
 
 The local voices (欣然, 安辰, 博文) are generated on the computer with [PrimeTTS](https://huggingface.co/Luigi/PrimeTTS): no key, no network, no character limit, Apache-2.0 licensed. Adding the first one downloads about 160 MB (about 200 MB installed) and needs `uv`; removing all three deletes the downloaded files. The list is stored in `voices.json` in the state folder.
 
-Chinese names and groups for the voices are in `VOICES` in `assistant_speaker_for_c/voices.py`; a new speech source is a module registered in `SOURCES`.
+Chinese names and groups for the voices are in `VOICES` in `shared/assistant_speaker_for_c/voices.py`; a new speech source is a module registered in `SOURCES`.
 
 ### Step Announcements Must Remember the List
 
@@ -569,31 +573,31 @@ The point of the backup is that Claude on a new machine can read it and know how
 
 | Path | Contents |
 |---|---|
-| `hook-scripts/stop_hook.py` | Language check, handoff notes, read aloud |
-| `hook-scripts/prompt_hook.py` | Reminds Claude to use the three fixed headings while read-aloud is on |
-| `hook-scripts/step_hook.py` | Step announcements |
-| `hook-scripts/credential_hook.py`, `assistant_speaker_for_c/credential_*.py`, `credentialctl.py` | Key file guard: the rules, taking bash and PowerShell commands apart, the switch |
-| `assistant_speaker_for_c/langcheck.py` | English share and Simplified Chinese detection |
-| `assistant_speaker_for_c/speech.py`, `azure_tts.py` | Playback control and Microsoft speech |
-| `assistant_speaker_for_c/voices.py` | Available voices, the chosen voice, and the last voice used by each character |
-| `assistant_speaker_for_c/sections.py` | Definition and extraction of the three fixed sections |
-| `assistant_speaker_for_c/handoff.py` | Handoff notes and the to-do list |
-| `assistant_speaker_for_c/features.py`, `consolectl.py` | Master switch and the `/assistant-speaker-for-c` console |
-| `assistant_speaker_for_c/steps.py` | Task-list step tracking |
-| `assistant_speaker_for_c/backup.py` | Global backup, project backup, restore, daily schedule |
-| `assistant_speaker_for_c/install.py` | Installer: skill links, merging hooks into settings.json |
-| `assistant_speaker_for_c/winsched.py` | Windows Task Scheduler (daily backup, background service) |
-| `assistant_speaker_for_c/dashboard.py` | Background service: data and actions for the control panel, plus scheduled clean-up |
-| `assistant_speaker_for_c/skills.py` | Listing global skills and building install packages |
-| `assistant_speaker_for_c/avatar.py` | Connection to the desktop character app |
-| `assistant_speaker_for_c/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
-| `assistant_speaker_for_c/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
-| `assistant_speaker_for_c/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
-| `assistant_speaker_for_c/category_sync.py` | Keeps skill categories in sync between the user's computers: decides skill by skill which side changed, and the user picks when both moved the same one |
-| `desktop/` | The app: desktop character, control panel and first-time setup; see [desktop/README.md](desktop/README.md) |
-| `scripts/` | Builds the Mac and Windows installers and collects third-party licenses |
-| `assistant_speaker_for_c/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |
-| `skills/` | The eight skills: `speak`, `handoff`, `assistant-speaker-for-c`, `assistant-speaker-for-c-backup`, `work-journal`, `start-record-token`, `stop-record-token`, `auto-block-credential`. All but `assistant-speaker-for-c` and `speak` are linked or unlinked with their switch |
+| `shared/hook-scripts/stop_hook.py` | Language check, handoff notes, read aloud |
+| `shared/hook-scripts/prompt_hook.py` | Reminds Claude to use the three fixed headings while read-aloud is on |
+| `shared/hook-scripts/step_hook.py` | Step announcements |
+| `shared/hook-scripts/credential_hook.py`, `shared/assistant_speaker_for_c/credential_*.py`, `credentialctl.py` | Key file guard: the rules, taking bash and PowerShell commands apart, the switch |
+| `shared/assistant_speaker_for_c/langcheck.py` | English share and Simplified Chinese detection |
+| `shared/assistant_speaker_for_c/speech.py`, `azure_tts.py` | Playback control and Microsoft speech |
+| `shared/assistant_speaker_for_c/voices.py` | Available voices, the chosen voice, and the last voice used by each character |
+| `shared/assistant_speaker_for_c/sections.py` | Definition and extraction of the three fixed sections |
+| `shared/assistant_speaker_for_c/handoff.py` | Handoff notes and the to-do list |
+| `shared/assistant_speaker_for_c/features.py`, `consolectl.py` | Master switch and the `/assistant-speaker-for-c` console |
+| `shared/assistant_speaker_for_c/steps.py` | Task-list step tracking |
+| `shared/assistant_speaker_for_c/backup.py` | Global backup, project backup, restore, daily schedule |
+| `shared/assistant_speaker_for_c/install.py` | Installer: skill links, merging hooks into settings.json |
+| `shared/assistant_speaker_for_c/winsched.py` | Windows Task Scheduler (daily backup, background service) |
+| `shared/assistant_speaker_for_c/dashboard.py` | Background service: data and actions for the control panel, plus scheduled clean-up |
+| `shared/assistant_speaker_for_c/skills.py` | Listing global skills and building install packages |
+| `shared/assistant_speaker_for_c/avatar.py` | Connection to the desktop character app |
+| `shared/assistant_speaker_for_c/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
+| `shared/assistant_speaker_for_c/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
+| `shared/assistant_speaker_for_c/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
+| `shared/assistant_speaker_for_c/category_sync.py` | Keeps skill categories in sync between the user's computers: decides skill by skill which side changed, and the user picks when both moved the same one |
+| `mac/`, `windows/` | The app: desktop character, control panel and first-time setup; see [shared/README.md](shared/README.md) |
+| `mac/scripts/`, `windows/scripts/`, `shared/scripts/` | Build the Mac and Windows installers and collect third-party licenses |
+| `shared/assistant_speaker_for_c/claude_code.py`, `updates.py` | Checks when the app opens: is Claude Code usable, is there a newer version |
+| `shared/skills/` | The eight skills: `speak`, `handoff`, `assistant-speaker-for-c`, `assistant-speaker-for-c-backup`, `work-journal`, `start-record-token`, `stop-record-token`, `auto-block-credential`. All but `assistant-speaker-for-c` and `speak` are linked or unlinked with their switch |
 
 ### Known Limitations
 
@@ -680,14 +684,14 @@ To update, run a newer installer; it installs to the same place. To remove it, c
 
 ### Build the installer yourself
 
-The output goes to `dist/`. See [desktop/README.md](desktop/README.md) for the tools and versions; Windows also needs [Inno Setup 7](https://jrsoftware.org/isdl.php), runs in Git Bash, and needs the repo at a path of at most 40 characters.
+The output goes to `mac/dist/` or `windows/dist/`. See [shared/README.md](shared/README.md) for the tools and versions; Windows also needs [Inno Setup 7](https://jrsoftware.org/isdl.php), runs in Git Bash, and needs the repo at a path of at most 40 characters.
 
 ```bash
-./scripts/package-mac.sh
+./mac/scripts/package-mac.sh
 ```
 
 ```bash
-./scripts/package-windows.sh
+./windows/scripts/package-windows.sh
 ```
 
 ## Part B. Get the Code and Install
@@ -703,10 +707,10 @@ mkdir -p ~/Codebase && git clone https://github.com/beethoreven/assistant-speake
 ### 2. Run the installer
 
 ```bash
-~/Codebase/assistant-speaker-for-c/install.sh
+~/Codebase/assistant-speaker-for-c/mac/install.sh
 ```
 
-It installs Python 3.14 and the packages (uv downloads the right version from `.python-version`), links `skills/` into `~/.claude/skills/`, adds the hooks to `~/.claude/settings.json` (backing up the original as `settings.json.bak-assistant-speaker-for-c-<time>`), and installs the daily backup schedule and the background service that starts at login. It is safe to run again; nothing is added twice.
+It installs Python 3.14 and the packages (uv downloads the right version from `shared/.python-version`), links `shared/skills/` into `~/.claude/skills/`, adds the hooks to `~/.claude/settings.json` (backing up the original as `settings.json.bak-assistant-speaker-for-c-<time>`), and installs the daily backup schedule and the background service that starts at login. It is safe to run again; nothing is added twice.
 
 ### 3. Add the Microsoft speech key (only for neural voices)
 
@@ -729,7 +733,7 @@ Without a key everything still works; read-aloud uses the macOS built-in voice.
 
 ### 4. Desktop character (optional)
 
-Use an installer, or build it as described in the README of [desktop/](desktop). With an installer, 「先不要」 in the setup window keeps using this checkout; 「開始設定」 switches to the program that comes with the installer.
+Use an installer, or build it as described in [shared/README.md](shared/README.md). With an installer, 「先不要」 in the setup window keeps using this checkout; 「開始設定」 switches to the program that comes with the installer.
 
 ## Part B-W. Windows: Get the Code and Install
 
@@ -760,10 +764,10 @@ git clone https://github.com/beethoreven/assistant-speaker-for-c.git D:\Codebase
 ```
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\install.ps1
+powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\windows\install.ps1
 ```
 
-It installs Python 3.14 and the packages, links `skills/` into `~/.claude/skills/` with directory junctions, adds the hooks to `~/.claude/settings.json` (backing up the original), and creates the daily backup and the at-logon background service in Task Scheduler. It is safe to run again.
+It installs Python 3.14 and the packages, links `shared/skills/` into `~/.claude/skills/` with directory junctions, adds the hooks to `~/.claude/settings.json` (backing up the original), and creates the daily backup and the at-logon background service in Task Scheduler. It is safe to run again.
 
 5. Microsoft speech key (only for neural voices): get the key and region as in Part B step 3 and save them to `%USERPROFILE%\.config\assistant-speaker-for-c\azure.env` with the same two lines. Without a key, read-aloud uses the built-in Windows voice.
 
@@ -776,31 +780,31 @@ Backups are kept per machine: `global_backup/mac/` and `global_backup/windows/`,
 On a machine where no backup location has been chosen, sign in to `gh` and run this once. It reuses the backup already in your account, or creates a private `assistant-speaker-for-c-backup`, and turns on 「備份」 (Backup):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl place
 ```
 
 1. Preview what would be written (changes nothing):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl restore
 ```
 
 2. When it looks right, restore for real. Existing files are first saved as `.bak-<time>`:
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl restore --apply
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl restore --apply
 ```
 
 3. Run the installer again so the hooks are present (the restored settings.json may have replaced the ones just added):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/install.sh
+~/Codebase/assistant-speaker-for-c/mac/install.sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\install.ps1
+powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\windows\install.ps1
 ```
 
 4. Items not in the backup must be handled by hand; the list is in the 「沒有備份、要重新設定的東西」 section of `global_backup/<platform>/README.md`.
@@ -808,10 +812,10 @@ powershell -ExecutionPolicy Bypass -File D:\Codebase\assistant-speaker-for-c\ins
 ## Part D. Verify the Installation
 
 1. Restart Claude Code.
-2. Run the tests (on Windows, run `uv run pytest` in the repo folder):
+2. Run the tests (on Windows, run `uv run pytest` in the repo's `shared` folder):
 
 ```bash
-cd ~/Codebase/assistant-speaker-for-c && uv run pytest
+cd ~/Codebase/assistant-speaker-for-c/shared && uv run pytest
 ```
 
 3. Type `/assistant-speaker-for-c` in Claude Code; it should list every feature and its switch. If the app is installed, type `/assistant-speaker-for-c dashboard`; the control panel should open.
@@ -819,7 +823,7 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 5. For the daily global backup at noon: sign in to `gh` (`gh auth login`), then choose where backups go (on Windows, run it in Git Bash with `D:/Codebase/assistant-speaker-for-c/...`):
 
 ```bash
-~/Codebase/assistant-speaker-for-c/skills/assistant-speaker-for-c/backupctl place
+~/Codebase/assistant-speaker-for-c/shared/skills/assistant-speaker-for-c/backupctl place
 ```
 
 This turns on 「備份」 (Backup), and also 「全域備份」 (Global backup) when the backup repo was created just now. If it reused an existing backup, say "/assistant-speaker-for-c on 全域備份" in Claude Code.
