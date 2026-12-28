@@ -115,11 +115,7 @@ static class Store
     public static List<T> Queue<T>(string? folder = null) => Read<List<T>>(Path.Combine(folder ?? Folder, "desktop-queue.json")) ?? [];
     public static void SaveQueue<T>(IEnumerable<T> queue, string? folder = null) => Write(Path.Combine(folder ?? Folder, "desktop-queue.json"), JsonSerializer.Serialize(queue, Snake));
 
-    /// <summary>這個 App 在背景開著的對話。這是執行狀態，不是設定，不用備份。</summary>
-    public static List<string> Held(string? folder = null) => Read<List<string>>(Path.Combine(folder ?? Folder, "desktop-held.json")) ?? [];
-    public static void SaveHeld(IEnumerable<string> ids, string? folder = null) => Write(Path.Combine(folder ?? Folder, "desktop-held.json"), JsonSerializer.Serialize(ids, Snake));
-
-    /// <summary>正在載入的角色。一樣是執行狀態，不用備份。</summary>
+    /// <summary>正在載入的角色。這是執行狀態，不是設定，不用備份。</summary>
     public static string? Loading(string? folder = null) => Read<string[]>(Path.Combine(folder ?? Folder, "desktop-loading.json"))?.FirstOrDefault();
     public static void SaveLoading(string? id, string? folder = null)
     {

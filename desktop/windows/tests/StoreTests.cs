@@ -103,12 +103,12 @@ public class StoreTests
     {
         var a = Path.Combine(home, "code", "a");
         void Listed(string name, JsonObject data) => Put($"list/account/organisation/local_{name}.json", data.ToJsonString());
-        Listed("1", new() { ["sessionId"] = "local_1", ["cliSessionId"] = "one", ["title"] = "舊的", ["cwd"] = a, ["originCwd"] = a.Replace('\\', '/'), ["lastActivityAt"] = 1, ["permissionMode"] = "auto", ["model"] = "claude-x", ["isStarred"] = true });
-        Listed("2", new() { ["cliSessionId"] = "two", ["title"] = "臨時的", ["cwd"] = @"C:\x\scratch-workspaces\y", ["lastActivityAt"] = 3, ["permissionMode"] = "bypassPermissions" });
+        Listed("1", new() { ["sessionId"] = "local_1", ["cliSessionId"] = "one", ["title"] = "舊的", ["cwd"] = a, ["originCwd"] = a.Replace('\\', '/'), ["lastActivityAt"] = 1, ["isStarred"] = true });
+        Listed("2", new() { ["cliSessionId"] = "two", ["title"] = "臨時的", ["cwd"] = @"C:\x\scratch-workspaces\y", ["lastActivityAt"] = 3 });
         Listed("3", new() { ["cliSessionId"] = "three", ["title"] = "封存的", ["cwd"] = a, ["isArchived"] = true });
         Listed("4", new() { ["title"] = "還沒開始的", ["cwd"] = a });
         Put("list/account/organisation/local_5.json", "壞掉");
-        Conversations.Remember(state, new("own", "App 開的", a, 2));
+        Put("state/desktop-chats.json", new JsonArray(new JsonObject { ["id"] = "own", ["title"] = "以前在背景開的", ["folder"] = a, ["used"] = 2 }).ToJsonString());
         Put(".claude/sessions/1.json", $$"""{"pid": {{Environment.ProcessId}}, "sessionId": "one", "entrypoint": "claude-desktop"}""");
         Put(".claude/sessions/2.json", """{"pid": 99999999, "sessionId": "two"}"""); // 已經不在的程式
         Put(".claude/sessions/3.json", $$"""{"pid": {{Environment.ProcessId}}, "procStart": "123", "sessionId": "own"}"""); // 編號被別的程式拿去用了
@@ -117,59 +117,21 @@ public class StoreTests
         var (all, archived) = Conversations.Read(home, state, [list]);
         CollectionAssert.AreEqual(new[] { "three" }, archived.ToArray());
         CollectionAssert.AreEqual(new[] { "two", "own", "one" }, all.Select(c => c.Id).ToArray());
-        Assert.AreEqual(("", false, 0), (all[0].Folder, all[0].Live, all[0].Options.Length));
+        Assert.AreEqual(("", false, (string?)null), (all[0].Folder, all[0].Live, all[0].Desktop));
         Assert.IsFalse(all[1].Live);
         Assert.AreEqual((Conversations.Tidy(a), true, true, "local_1"), (all[2].Folder, all[2].Live, all[2].Starred, all[2].Desktop));
-        CollectionAssert.AreEqual(new[] { "--permission-mode", "auto", "--model", "claude-x" }, all[2].Options);
-        CollectionAssert.AreEqual(new[] { ("one", true) }, Conversations.Running(home));
-    }
-
-    [TestMethod]
-    public void Remembering_again_moves_it_to_the_front()
-    {
-        foreach (var (id, used) in new[] { ("a", 1), ("b", 2), ("a", 3) }) Conversations.Remember(state, new(id, id, home, used));
-        CollectionAssert.AreEqual(new[] { ("a", 3L), ("b", 2L) }, Conversations.Read(home, state, []).All.Select(c => (c.Id, c.Used)).ToArray());
+        CollectionAssert.AreEqual(new[] { "one" }, Conversations.Running(home).ToArray());
     }
 
     /// <summary>src/library.rs 有同一組。</summary>
     [TestMethod]
-    public void What_would_be_read_as_an_option_is_not_a_conversation()
+    public void What_does_not_look_like_a_number_is_not_a_conversation()
     {
         foreach (var id in new[] { "3f9a1c52-7b0e-4d8f-a6c1-90e2b4d7f815", "one", "a_1" }) Assert.IsTrue(Conversations.Proper(id), id);
         foreach (var id in new[] { null, "", "-", "--model", "-p", "a b", "a\n", "a=b", "a/b", "一", new string('a', 65) }) Assert.IsFalse(Conversations.Proper(id), id);
         Put("list/account/organisation/local_1.json", """{"cliSessionId": "--model", "title": "桌面版的"}""");
         Put("state/desktop-chats.json", """[{"id": "--model", "title": "a", "folder": "/a", "used": 1}, null, {"id": "own", "title": "b", "folder": "/a", "used": 2}]""");
         CollectionAssert.AreEqual(new[] { "own" }, Conversations.Read(home, state, [list]).All.Select(c => c.Id).ToArray());
-        Held held = new(() => 0);
-        held.Restore(["--model", "own"]);
-        CollectionAssert.AreEqual(new[] { "own" }, held.Ids);
-        Assert.ThrowsExactly<ServiceError>(() => Claude.Number("--model")); // 放進指令之前再看一次
-    }
-
-    [TestMethod]
-    public void A_conversation_held_in_the_background_is_still_let_go_after_a_restart()
-    {
-        double time = 0;
-        List<(string, bool)> running = [("a", false), ("b", false), ("b", true), ("c", true)];
-        Held before = new(() => time);
-        foreach (var id in new[] { "a", "b", "c", "d" }) before.Add(id);
-        Store.SaveHeld(before.Ids, state);
-
-        time = 5000;
-        Held after = new(() => time);
-        after.Restore(Store.Held(state));
-        CollectionAssert.AreEqual(new[] { "a", "b", "c", "d" }, after.Ids); // 先全部放回，整理的時候才拿掉，檔案才會跟著更新
-        CollectionAssert.AreEqual(new[] { "b" }, after.Done(running, _ => false)); // 使用者已經在 Claude 裡打開
-        CollectionAssert.AreEqual(new[] { "a" }, after.Ids); // c 只剩桌面版開著，d 已經結束：都不是這個 App 的，不留在名單上
-        time = 5600;
-        Assert.IsEmpty(after.Done(running, _ => false)); // 從重開那一刻重新算
-        time = 5601;
-        CollectionAssert.AreEqual(new[] { "a" }, after.Done(running, _ => false));
-        Assert.IsEmpty(after.Ids);
-
-        Assert.IsEmpty(Store.Held(Path.Combine(home, "沒有")));
-        Put("state/desktop-held.json", "{");
-        Assert.IsEmpty(Store.Held(state));
     }
 
     /// <summary>src/store.rs 有同一組。</summary>
@@ -214,27 +176,7 @@ public class StoreTests
     }
 
     [TestMethod]
-    public void Work_in_progress_is_not_let_go_and_neither_is_what_only_claude_has_open()
-    {
-        double time = 0;
-        Held held = new(() => time);
-        held.Add("a");
-        held.Done([("a", false)], _ => false);
-        time = 700;
-        Assert.IsEmpty(held.Done([("a", false)], _ => true));
-        time = 1300;
-        Assert.IsEmpty(held.Done([("a", false)], _ => false)); // 做完了才開始算
-        time = 1901;
-        Assert.IsEmpty(held.Done([("a", true)], _ => false)); // 背景那一個自己結束了，剩下的是使用者開的
-        Assert.IsFalse(held.Has("a"));
-        foreach (var id in new[] { "a", "b" }) held.Add(id);
-        Assert.IsTrue(held.Remove("a", [("a", false), ("a", true)])); // 在 Claude 裡打開之前先放手
-        Assert.IsFalse(held.Remove("b", [("b", true)]));
-        Assert.IsEmpty(held.Ids);
-    }
-
-    [TestMethod]
-    public void New_conversations_open_only_in_folders_claude_already_trusts()
+    public void Folders_claude_already_trusts_are_listed()
     {
         var a = Path.Combine(home, "code", "a").Replace('\\', '/');
         Put(".claude.json", new JsonObject { ["projects"] = new JsonObject {

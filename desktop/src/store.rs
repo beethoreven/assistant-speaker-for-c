@@ -88,7 +88,6 @@ fn personality(place: &Path) -> Result<Profile, String> {
 }
 
 const QUEUE: &str = "desktop-queue.json";
-const HELD: &str = "desktop-held.json";
 const LOADING: &str = "desktop-loading.json";
 
 /// 還沒確定送到的話。App 重開之後列出來，由使用者決定要不要送。
@@ -100,16 +99,7 @@ pub fn load_queue<T: for<'a> Deserialize<'a>>(state: &Path) -> Vec<T> {
     load_list(state, QUEUE)
 }
 
-/// 這個 App 在背景開著的對話。這是執行狀態，不是設定，不用備份。
-pub fn save_held(state: &Path, ids: &[String]) -> io::Result<()> {
-    save_list(state, HELD, ids)
-}
-
-pub fn load_held(state: &Path) -> Vec<String> {
-    load_list(state, HELD)
-}
-
-/// 正在載入的角色。一樣是執行狀態，不用備份。
+/// 正在載入的角色。這是執行狀態，不是設定，不用備份。
 pub fn save_loading(state: &Path, id: Option<&str>) -> io::Result<()> {
     save_list(state, LOADING, id.as_slice())
 }

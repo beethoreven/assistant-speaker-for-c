@@ -16,6 +16,7 @@ import SwiftUI
     nonisolated static let replaced = stateFolder.appending(path: "before-restore")
     /// 終端機版的安裝說明。
     nonisolated static let guide = URL(string: "https://code.claude.com/docs/en/setup")!
+    nonisolated static let download = URL(string: "https://claude.com/download")!
 
     enum Step: Equatable { case locked(Claude), checking, features(String), ask, misplaced, working, place, connecting, ready, listing, choose(Restorable), restoring, done(String), failed(String) }
     /// 沒有能用的 Claude Code：沒裝，或裝了沒登入。
@@ -392,7 +393,7 @@ private struct LockedView: View {
             if reason == .missing {
                 Text("下面兩種挑一種就好：")
                 Text("1. 桌面版：安裝 Claude，登入之後打開「Code」頁，隨便說一句話。")
-                Link("下載 Claude 桌面版", destination: URL(string: "https://claude.com/download")!)
+                Link("下載 Claude 桌面版", destination: Setup.download)
                 Text("2. 終端機：照官方說明安裝，打開終端機輸入 `claude`，照畫面登入。")
                 Link("Claude Code 安裝說明", destination: Setup.guide)
             } else {

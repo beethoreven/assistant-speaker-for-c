@@ -199,11 +199,11 @@ public class KitTests
     }
 
     [STATestMethod]
-    public void Only_a_missing_command_comes_with_a_link_to_the_instructions()
+    public void Only_a_missing_claude_comes_with_a_link_to_download_it()
     {
-        Assert.IsTrue(Ui.CanOpen(Claude.Guide));
-        Assert.IsInstanceOfType<Button>(ChatView.Install(Claude.NotInstalled + "\n那句話留在選分類的那一頁。"));
-        Assert.IsNull(ChatView.Install("等了 30 秒，Claude 都沒有回應。"));
+        Assert.IsTrue(Ui.CanOpen(Setup.Download) && Ui.CanOpen(Setup.Guide));
+        Assert.IsInstanceOfType<Button>(ChatView.Download(Claude.NotOpened + "\n那句話留在選分類的那一頁。"));
+        Assert.IsNull(ChatView.Download("這句話太長，放不進 Claude 的輸入框。"));
     }
 
     [STATestMethod]

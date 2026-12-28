@@ -362,8 +362,7 @@ static class Command
         public string All => string.Join("\n", new[] { Out, Error }.Where(t => t.Length > 0));
     }
 
-    /// <param name="limit">最多等多久。時間到就結束它，丟出 TimeoutException；不給就一直等。它打開的程式不一起結束：claude 可能剛好啟動了管理背景對話的那一支，其他對話也要用。</param>
-    public static async Task<Done> Run(string program, IEnumerable<string> arguments, string? folder = null, IDictionary<string, string>? variables = null, TimeSpan? limit = null)
+    public static async Task<Done> Run(string program, IEnumerable<string> arguments, string? folder = null, IDictionary<string, string>? variables = null)
     {
         var start = new ProcessStartInfo(program, arguments)
         {
@@ -375,15 +374,7 @@ static class Command
         process.StandardInput.Close();
         var output = process.StandardOutput.ReadToEndAsync();
         var problem = process.StandardError.ReadToEndAsync();
-        try
-        {
-            await Task.WhenAll(output, problem, process.WaitForExitAsync()).WaitAsync(limit ?? Timeout.InfiniteTimeSpan);
-        }
-        catch (TimeoutException)
-        {
-            process.Kill();
-            throw;
-        }
+        await Task.WhenAll(output, problem, process.WaitForExitAsync());
         return new(process.ExitCode, (await output).Trim(), (await problem).Trim());
     }
 }

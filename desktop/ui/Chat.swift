@@ -56,7 +56,7 @@ extension QueueItem {
     var library: [Conversation] = [] { didSet { browsed = true } }
     /// 清單讀完過一次。在那之前找不到對話，不代表它不在了。
     private var browsed = false
-    /// Claude Code 已經信任的資料夾；新對話只能開在這些地方。
+    /// Claude Code 已經信任的資料夾。還沒有對話的也要列出來，才能在那裡開新對話。
     private(set) var trusted: Set<String> = []
     /// 剛才開新對話送出的那句話。離開那個畫面就清掉：之後才開始或沒開成，都不能動到使用者現在的畫面。
     private var sent: String?
@@ -94,12 +94,12 @@ extension QueueItem {
         return conversation(id)?.live == true ? "elsewhere" : "asleep"
     }
 
-    /// 沒有地方送的話：對話封存或刪掉了，或新對話沒有開成。清單還沒讀完之前不判斷。
+    /// 不在任何對話裡的話：對話封存或刪掉了，或新對話還沒有開始。清單還沒讀完之前不判斷。
     var stranded: [QueueItem] {
         guard browsed else { return [] }
         let state = App.shared.state
         return state.queue.filter { item in
-            (item.state == "waiting" || item.state == "unsure") && conversation(item.session) == nil && !state.sessions.contains { $0.id == item.session }
+            (item.state == "waiting" || item.state == "unsure" || item.session.hasPrefix("new-")) && conversation(item.session) == nil && !state.sessions.contains { $0.id == item.session }
         }
     }
 
@@ -129,23 +129,20 @@ extension QueueItem {
     func send() {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty, case .compose(let target, _) = place else { return }
-        let message: String
         switch target {
         case .new(let folder):
             App.shared.send("start", ["folder": folder, "text": words])
-            message = "正在開新對話，\(how)"
+            sent = words
+            text = ""
+            note = "正在打開 Claude……"
         case .existing(let id): // 先排進去，由主程式保管到確定送到為止
             App.shared.send("say", ["session": id, "text": words])
             text = ""
             note = ""
-            return
         }
-        sent = words
-        text = ""
-        note = message
     }
 
-    /// 新對話開始了。是剛才送出的那一個，之後就對著它說。
+    /// 使用者在 Claude 送出，新對話開始了。是剛才寫的那一個，之後就對著它說。
     func began(_ id: String) {
         guard case .compose(let target, let category) = place, case .new = target,
               App.shared.state.queue.contains(where: { $0.session == id && $0.text == sent }) else { return }
@@ -182,17 +179,17 @@ struct ChatView: View {
         }
         if !talk.note.isEmpty {
             Text(talk.note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            InstallLink(reason: talk.note)
+            DownloadLink(reason: talk.note)
         }
     }
 }
 
-/// 原因是還沒安裝終端機版的，放一個可以按的連結：文字裡的網址按不了。
-private struct InstallLink: View {
+/// 原因是打不開桌面版的，放一個可以按的連結：文字裡的網址按不了。
+private struct DownloadLink: View {
     let reason: String
 
     var body: some View {
-        if reason.contains(Setup.guide.absoluteString) { Link("打開安裝說明", destination: Setup.guide).font(.caption) }
+        if reason.contains(Setup.download.absoluteString) { Link("下載 Claude 桌面版", destination: Setup.download).font(.caption) }
     }
 }
 
@@ -307,7 +304,7 @@ private struct CategoryList: View {
     }
 }
 
-/// 沒有地方送的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。
+/// 不在任何對話裡的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。
 private struct Stranded: View {
     let talk: Talk
     let items: [QueueItem]
@@ -315,8 +312,8 @@ private struct Stranded: View {
     var body: some View {
         Divider()
         VStack(alignment: .leading, spacing: 1) {
-            Text("沒有地方送的話").font(.callout)
-            Text("對話封存或刪掉了，或新對話沒有開成。").font(.caption).foregroundStyle(.secondary)
+            Text("還沒送到的話").font(.callout)
+            Text("新對話還沒有開始，或對話封存、刪掉了。").font(.caption).foregroundStyle(.secondary)
         }
         Scrolling(limit: 150) {
             ForEach(items) { item in
@@ -354,11 +351,7 @@ private struct ConversationList: View {
         VStack(alignment: .leading, spacing: 8) {
             Bar(title: category?.name ?? "分類", back: { talk.place = .categories })
             if let folder = category?.folder {
-                let trusted = talk.trusted.contains(folder)
-                Row(icon: "plus.bubble.fill", title: "開新對話", detail: trusted ? "" : "這個資料夾還沒被 Claude Code 信任，先在那裡用過一次 claude 才能開") {
-                    talk.compose(.new(folder: folder), from: id)
-                } trailing: { EmptyView() }
-                .disabled(!trusted)
+                Row(icon: "plus.bubble.fill", title: "開新對話") { talk.compose(.new(folder: folder), from: id) } trailing: { EmptyView() }
                 Divider()
             }
             if let conversations = category?.conversations, !conversations.isEmpty {
@@ -388,6 +381,7 @@ private struct ConversationList: View {
 
 /// 送出去的每一句到哪裡了。還沒送到的一定留著，連 App 重開都在。
 private struct QueueList: View {
+    let talk: Talk
     let session: String
     @State private var app = App.shared
 
@@ -427,11 +421,23 @@ private struct QueueList: View {
                         Button("再試一次") { app.send("retry", ["session": session]) }.buttonStyle(.link)
                     }
                     .font(.caption)
-                    InstallLink(reason: problem)
+                    DownloadLink(reason: problem)
+                }
+                if items.contains(where: { $0.state == "waiting" && $0.problem.isEmpty }), let hint {
+                    Text(hint).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(9)
             .background(.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+    }
+
+    /// 對話沒接上時，怎麼讓它醒來。Claude 同時開著太多對話時，打開還不會醒，要在輸入框打字才會。
+    private var hint: String? {
+        switch talk.status(session) {
+        case "asleep": "這個對話還沒醒，醒了就會自動送過去。沒有動靜時，在 Claude 打開它，在輸入框打一個字就會醒。"
+        case "elsewhere": "這個對話在 Claude 裡開著，還沒接上。等一下還是沒接上的話，把 Claude 結束再重新打開一次。"
+        default: nil
         }
     }
 
@@ -510,7 +516,7 @@ private struct Compose: View {
                     .disabled(talk.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             if case .existing(let id) = target {
-                QueueList(session: id)
+                QueueList(talk: talk, session: id)
                 Button("在 Claude 裡打開") { App.shared.send("reveal", ["session": id]) }.buttonStyle(.link).font(.caption)
             }
         }

@@ -4,7 +4,7 @@
 
 語音助教是一個浮在桌面上的 2D 人物，會把 Claude Code 的回覆說出來、對嘴、換表情，也可以在它旁邊對 Claude 說話、回答問題。人物自己做：給一張參考圖，照著步驟就能變成會動的角色。另外還有可以自己選要不要開的功能：備份自己的設定、專案和 skill，交接紀錄，用量統計，語言檢查。
 
-需要能用的 [Claude Code](https://code.claude.com/docs/en/setup)（終端機或桌面版的 Code 頁）；只有 Claude 的聊天不能用。這是個人做的獨立工具，跟 Anthropic 沒有關係。
+需要能用的 [Claude Code](https://code.claude.com/docs/en/setup)（終端機或桌面版的 Code 頁）；只有 Claude 的聊天不能用。從人物旁邊開新對話、打開休息中的對話，要有桌面版。這是個人做的獨立工具，跟 Anthropic 沒有關係。
 
 **直接下載來用**：到[最新版](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest)選自己電腦的檔案，安裝步驟在 [Part B-0](#part-b-0-用安裝檔安裝)。
 
@@ -425,7 +425,7 @@ cd ~/Codebase/assistant-speaker-for-c && uv run pytest
 
 語音助教 is a 2D character that floats on your desktop, speaks Claude Code's replies aloud with lip sync and expressions, and lets you talk to Claude and answer its questions beside it. You make your own character from a single reference picture. Optional features you can switch on: backups of your own settings, projects and skills, session handoff notes, usage statistics and a reply-language check.
 
-It needs a working [Claude Code](https://code.claude.com/docs/en/setup) (terminal or the Code tab of the desktop app); Claude chat alone is not enough. This is an independent personal project, not affiliated with Anthropic. The interface is in Traditional Chinese.
+It needs a working [Claude Code](https://code.claude.com/docs/en/setup) (terminal or the Code tab of the desktop app); Claude chat alone is not enough. Starting or reopening conversations from the character needs the desktop app. This is an independent personal project, not affiliated with Anthropic. The interface is in Traditional Chinese.
 
 **Just want to use it?** Get the file for your computer from the [latest release](https://github.com/beethoreven/assistant-speaker-for-c/releases/latest), then follow [Part B-0](#part-b-0-install-from-the-installer).
 

@@ -26,7 +26,9 @@ static class App
 {
     public static readonly string Version = typeof(App).Assembly.GetName().Version!.ToString(3);
     private static readonly Chat chat = new(() => Now);
-    private static readonly Held held = new(() => Now);
+    /// <summary>新對話的第一句由使用者在 Claude 送出：連結只能填好輸入框，不能替他按。</summary>
+    private const string Placed = "放在 Claude 的輸入框裡了，在那裡確認資料夾、按 Enter 才會送出。";
+    private const string Copied = "這句話太長，放不進 Claude 的輸入框，已經幫你複製。在 Claude 的新對話貼上、按 Enter 才會送出。";
     private static Loading loading = new(null);
     private static Preferences preferences = new();
     private static List<Avatar> avatars = [];
@@ -80,7 +82,6 @@ static class App
 
         preferences = Store.Preferences();
         chat.Restore(Store.Queue<Queued>());
-        held.Restore(Store.Held());
         loading = new(Store.Loading());
         Stage = new(preferences);
         performer = new(Stage.Figure)
@@ -207,7 +208,7 @@ static class App
         Change(p => p with { Visible = on });
         Stage.Show(on);
         Draw();
-        if (!on) With(c => c.Conceal(held.Ids));
+        if (!on) With(c => c.Conceal());
     }
 
     public static void SetOnTop(bool on)
@@ -330,7 +331,7 @@ static class App
     public static void Say(string session, string text)
     {
         With(c => c.Say(session, text));
-        Flush();
+        Wake(session);
     }
 
     /// <summary>還在排隊的、不確定有沒有送到的，不送了。</summary>
@@ -340,67 +341,55 @@ static class App
     public static void Again(long id)
     {
         With(c => c.Again(id));
-        Flush();
+        if (chat.Queue.FirstOrDefault(q => q.Id == id) is { } item) Wake(item.Session);
     }
 
     /// <summary>送不進去的再試一次。</summary>
     public static void Retry(string session)
     {
         With(c => c.Retry(session));
-        Flush();
+        Wake(session);
     }
 
     public static void Answer(long ask, Answer answer) => With(c => c.Answer(ask, answer));
-    public static void Dismiss(long ask)
+    public static void Dismiss(long ask) => With(c => c.Dismiss(ask));
+
+    /// <summary>有話要送、對話卻在休息：在 Claude 裡打開它，醒了就會接上，話自己送過去。
+    /// 只在使用者按了之後叫：Claude 的視窗會跑到前面，不能自己一直跳出來。</summary>
+    private static void Wake(string session)
     {
-        if (With(c => c.PutAway(ask, held.Ids))) Stage.Note("這個對話只能在這裡回答，已經告訴 Claude 你先不回答。");
+        if (chat.Asleep(session) && !Conversations.Running(Store.Home).Contains(session)) Reveal(session);
     }
 
-    /// <summary>有話要送、對話卻沒在執行：叫醒它。正在 Claude 裡開著的不能叫，等它接上。</summary>
-    private static void Flush()
+    /// <summary>在 Claude 裡打開。</summary>
+    public static void Reveal(string id)
     {
-        if (chat.Unreachable() is not { Length: > 0 } waiting) return;
-        var running = Conversations.Running(Store.Home).Select(r => r.Id).ToHashSet();
-        foreach (var session in waiting)
-            if (!running.Contains(session) && Library.Find(c => c.Id == session) is { } conversation) Wake(conversation, Known(running));
-    }
-
-    /// <summary>現在已經有的對話：清單上的，加上正在執行、不一定在清單上的。</summary>
-    private static HashSet<string> Known(IEnumerable<string> running) => [.. running, .. Library.Select(c => c.Id)];
-
-    private static async void Wake(Conversation conversation, HashSet<string> known)
-    {
-        var text = With(c =>
+        if (Library.Find(c => c.Id == id) is not { } conversation) return;
+        try { Claude.Open(Claude.Existing(conversation)); }
+        catch (ServiceError problem)
         {
-            var words = c.Take(conversation.Id);
-            if (words is not null) c.Starting(conversation.Id, words, conversation.Title, conversation.Cwd, known);
-            return words;
-        });
-        if (text is null) return;
+            With(c => c.CouldNotOpen(id, problem.Message));
+            Stage.Note(problem.Message);
+        }
+    }
+
+    /// <summary>在 Claude 開一個新對話，話放在輸入框裡，由使用者在那裡送出；打不開就告訴使用者，並把那句話還給他。</summary>
+    public static void Start(string folder, string text)
+    {
+        var known = Library.Select(c => c.Id).ToHashSet();
+        var session = With(c => c.Start(text, known));
+        var (link, whole) = Claude.Begin(folder, text);
         try
         {
-            await Claude.Wake(conversation, text);
-            chat.Launched(conversation.Id);
+            if (!whole && !Ui.Copy(text)) throw new ServiceError("這句話太長，要先複製，可是剪貼簿被別的程式占著。請再試一次。");
+            Claude.Open(link);
+            var how = whole ? Placed : Copied;
+            With(c => c.Placed(session, how));
+            Stage.Note(how);
         }
-        catch (Exception problem)
+        catch (ServiceError problem)
         {
-            With(c => c.CouldNotStart(conversation.Id, problem.Message));
-        }
-    }
-
-    /// <summary>開一個新對話；送不出去就告訴使用者，並把那句話還給他。</summary>
-    public static async void Start(string folder, string text)
-    {
-        var known = Known(Conversations.Running(Store.Home).Select(r => r.Id));
-        var session = With(c => c.Start(text, Claude.Name(text), folder, known));
-        try
-        {
-            await Claude.Start(folder, text);
-            chat.Launched(session);
-        }
-        catch (Exception problem)
-        {
-            With(c => c.CouldNotStart(session, problem.Message));
+            With(c => c.CouldNotOpen(session, problem.Message));
             GiveBack(session, problem.Message);
         }
     }
@@ -412,17 +401,11 @@ static class App
         if (chat.Queue.FirstOrDefault(q => q.Session == session) is { } first && Talk.GiveBack(first.Text)) With(c => c.Cancel(first.Id));
     }
 
-    /// <summary>從 App 開始的對話真的動起來了。</summary>
+    /// <summary>從 App 開的新對話，使用者在 Claude 送出第一句了。</summary>
     private static void Began()
     {
-        if (chat.TakeStarted() is not { } started) return;
-        Holding(h => h.Add(started.Id));
-        if (Library.All(c => c.Id != started.Id))
-        {
-            try { Conversations.Remember(Store.Folder, new(started.Id, started.Title, started.Folder, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())); }
-            catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { Log(problem); }
-        }
-        if (started.First is { } words) Talk.Began(started.Id, words);
+        if (chat.TakeStarted() is not { } id) return;
+        Talk.Began(id, chat.Queue.FirstOrDefault(q => q.Session == id)?.Text ?? "");
         Browse();
     }
 
@@ -449,65 +432,12 @@ static class App
         {
             browsing = false; // 這次讀不了，下次照樣能再讀
         }
-        Flush();
     }
 
-    /// <summary>名單有變就存起來，重開之後才記得要放手。</summary>
-    private static T Holding<T>(Func<Held, T> work)
-    {
-        var before = held.Ids;
-        var result = work(held);
-        try { if (!held.Ids.SequenceEqual(before)) Store.SaveHeld(held.Ids); }
-        catch (Exception problem) when (problem is IOException or UnauthorizedAccessException) { Log(problem); }
-        return result;
-    }
-
-    private static void Holding(Action<Held> work) => Holding(h =>
-    {
-        work(h);
-        return true;
-    });
-
-    /// <summary>整理：送到一陣子的不再顯示，太久沒回報的讓使用者決定，不需要再佔著的背景對話就放手。</summary>
+    /// <summary>整理：送到一陣子的不再顯示。</summary>
     private static void Tidy()
     {
         if (chat.ForgetDelivered()) Refresh();
-        foreach (var session in chat.Late())
-        {
-            With(c => c.GiveUp(session));
-            if (session.StartsWith(Queued.New)) GiveBack(session, "新對話等了一陣子還沒有開始，不確定剛才那句話有沒有送到。要不要再送一次，由你決定。");
-            else Holding(h => h.Add(session)); // 沒認出來，但背景那一個可能真的開了，一樣要記得放手
-        }
-        Flush();
-        if (held.Ids.Length == 0) return;
-        var running = Conversations.Running(Store.Home);
-        foreach (var id in Holding(h => h.Done(running, chat.Working))) Release(id);
-
-        static async void Release(string id)
-        {
-            await Claude.Release(id);
-            Browse();
-        }
-    }
-
-    /// <summary>在 Claude 裡打開。</summary>
-    public static async void Reveal(string id)
-    {
-        if (Library.Find(c => c.Id == id) is not { } conversation) return;
-        if (held.Has(id) && chat.Working(id))
-        {
-            Stage.Note("Claude 還在忙，等它說完再打開。");
-            return;
-        }
-        try
-        {
-            if (Holding(h => h.Remove(id, Conversations.Running(Store.Home)))) await Claude.Release(id); // 先放手，再交給 Claude
-            await Claude.Reveal(conversation);
-        }
-        catch (Exception problem)
-        {
-            Stage.Note(problem.Message);
-        }
     }
 
     // ---- 其他程式要它做的事 ----
@@ -541,11 +471,10 @@ static class App
             var id = await main.InvokeAsync(() =>
             {
                 var hidden = !preferences.Visible;
-                if (hidden && held.Has(what.Session)) SetVisible(true); // 在背景的對話沒有打開的畫面，把人物叫出來問
                 return With(c =>
                 {
-                    var asked = c.Ask(what, answer, held.Ids);
-                    if (hidden) c.Conceal(held.Ids);
+                    var asked = c.Ask(what, answer);
+                    if (hidden) c.Conceal();
                     return asked;
                 });
             });

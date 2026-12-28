@@ -24,7 +24,7 @@ static class Talk
     private static Place place = new Place.Categories();
     /// <summary>剛才開新對話送出的那句話。離開那個畫面就清掉：之後才開始或沒開成，都不能動到使用者現在的畫面。</summary>
     internal static string? Sent { get; set; }
-    /// <summary>Claude Code 已經信任的資料夾；新對話只能開在這些地方。</summary>
+    /// <summary>Claude Code 已經信任的資料夾。還沒有對話的也要列出來，才能在那裡開新對話。</summary>
     public static HashSet<string> Trusted { get; private set; } = [];
 
     public static Place Where
@@ -62,8 +62,8 @@ static class Talk
 
     public static Category? Find(string id) => Categories().Find(c => c.Id == id);
 
-    /// <summary>沒有地方送的話：對話封存或刪掉了，或新對話沒有開成。清單還沒讀完之前不判斷。</summary>
-    public static Queued[] Stranded() => !App.Browsed ? [] : [.. App.State.Queue.Where(q => q.State is Delivery.Waiting or Delivery.Unsure
+    /// <summary>不在任何對話裡的話：對話封存或刪掉了，或新對話還沒有開始。清單還沒讀完之前不判斷。</summary>
+    public static Queued[] Stranded() => !App.Browsed ? [] : [.. App.State.Queue.Where(q => (q.State is Delivery.Waiting or Delivery.Unsure || q.First)
         && App.Library.All(c => c.Id != q.Session) && App.State.Sessions.All(s => s.Id != q.Session))];
 
     // ---- 送出 ----
@@ -77,7 +77,7 @@ static class Talk
         switch (place)
         {
             case Place.Fresh(var folder, _):
-                (Sent, Text, Note) = (words, "", $"正在開新對話，{How}");
+                (Sent, Text, Note) = (words, "", "正在打開 Claude……");
                 App.Start(folder, words);
                 break;
             case Place.Existing(var session, _): // 先排進去，由主程式保管到確定送到為止
@@ -88,7 +88,7 @@ static class Talk
         Ui.Refresh();
     }
 
-    /// <summary>新對話開始了。是剛才送出的那一個，之後就對著它說。</summary>
+    /// <summary>使用者在 Claude 送出，新對話開始了。是剛才寫的那一個，之後就對著它說。</summary>
     public static void Began(string session, string words)
     {
         if (Sent != words || place is not Place.Fresh(_, var from)) return;
@@ -121,10 +121,10 @@ static class ChatView
             Place.Existing(var session, var from) => Compose(session, "", from),
             _ => Categories(),
         }),
-        new Live(() => Talk.Note, () => Talk.Note.Length == 0 ? null : Kit.Column(4, Kit.Caption(Talk.Note).Muted(), Install(Talk.Note))));
+        new Live(() => Talk.Note, () => Talk.Note.Length == 0 ? null : Kit.Column(4, Kit.Caption(Talk.Note).Muted(), Download(Talk.Note))));
 
-    /// <summary>原因是還沒安裝終端機版的，放一個可以按的連結：文字裡的網址按不了。</summary>
-    internal static UIElement? Install(string reason) => reason.Contains(Claude.Guide) ? Small("打開安裝說明", () => Ui.Browse(Claude.Guide)).Left() : null;
+    /// <summary>原因是打不開桌面版的，放一個可以按的連結：文字裡的網址按不了。</summary>
+    internal static UIElement? Download(string reason) => reason.Contains(Setup.Download) ? Small("下載 Claude 桌面版", () => Ui.Browse(Setup.Download)).Left() : null;
 
     /// <summary>對話框上面那一排：回上一步、標題、收起來。</summary>
     private static UIElement Bar(Func<string> title, Func<string>? detail = null, Action? back = null, UIElement? badge = null) => Kit.Row(8,
@@ -153,9 +153,9 @@ static class ChatView
             new Live(Talk.Stranded, () => Stranded(Talk.Stranded())));
     }
 
-    /// <summary>沒有地方送的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。</summary>
+    /// <summary>不在任何對話裡的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。</summary>
     private static UIElement? Stranded(Queued[] items) => items.Length == 0 ? null : Kit.Column(6, Kit.Line(),
-        Kit.Column(1, Kit.Callout("沒有地方送的話"), Kit.Caption("對話封存或刪掉了，或新對話沒有開成。").Muted()),
+        Kit.Column(1, Kit.Callout("還沒送到的話"), Kit.Caption("新對話還沒有開始，或對話封存、刪掉了。").Muted()),
         Scroll(items.Select(item => (UIElement)Kit.Row(10,
             Kit.Column(1, Kit.Caption(item.Text.ReplaceLineEndings(" ")).One(), Reason(item) is { Length: > 0 } reason ? Kit.Small(reason).Ink("Warn").One() : null).Fill().Tip($"{item.Text}\n\n{Reason(item)}".Trim()),
             Small("複製", () =>
@@ -174,14 +174,13 @@ static class ChatView
     // MARK: - 第二步：開新對話或既有的對話
 
     private static UIElement List(string id) => Kit.Column(8, Bar(() => Talk.Find(id)?.Name ?? "分類", back: () => Talk.Where = new Place.Categories()),
-        new Live(() => Talk.Find(id) is { } c ? new { c.Folder, trusted = c.Folder is not null && Talk.Trusted.Contains(c.Folder), all = c.Conversations.Select(l => new { l, status = App.Status(l.Id), waiting = Waiting(l.Id), ago = Show.Ago(l.Used / 1000.0) }) } : null, () =>
+        new Live(() => Talk.Find(id) is { } c ? new { c.Folder, all = c.Conversations.Select(l => new { l, status = App.Status(l.Id), waiting = Waiting(l.Id), ago = Show.Ago(l.Used / 1000.0) }) } : null, () =>
         {
             var category = Talk.Find(id);
             var rows = new List<UIElement>();
             if (category?.Folder is { } folder)
             {
-                var trusted = Talk.Trusted.Contains(folder);
-                rows.Add(Row(Sign.Add, "開新對話", trusted ? "" : "還沒被 Claude Code 信任，先在那裡用過一次 claude", () => Talk.Where = new Place.Fresh(folder, id)).With(r => r.IsEnabled = trusted));
+                rows.Add(Row(Sign.Add, "開新對話", "", () => Talk.Where = new Place.Fresh(folder, id)));
                 rows.Add(Kit.Line());
             }
             if (category?.Conversations is { Length: > 0 } all)
@@ -238,7 +237,7 @@ static class ChatView
     private static UIElement Queue(string session)
     {
         Queued[] Items() => [.. App.State.Queue.Where(q => q.Session == session)];
-        return new Live(Items, () =>
+        return new Live(() => new { items = Items(), hint = Hint(session) }, () =>
         {
             var items = Items();
             if (items.Length == 0) return null;
@@ -262,10 +261,19 @@ static class ChatView
             }).ToList();
             if (items.Length > shown.Length) rows.Add(Kit.Small($"前面還有 {items.Length - shown.Length} 句").Muted());
             if (items.FirstOrDefault(i => i.State == Delivery.Waiting && i.Problem.Length > 0) is { } stuck)
-                rows.Add(Kit.Column(3, Kit.Row(8, Kit.Caption(stuck.Problem).Ink("Warn").Fill(), Small("再試一次", () => App.Retry(session))), Install(stuck.Problem)));
+                rows.Add(Kit.Column(3, Kit.Row(8, Kit.Caption(stuck.Problem).Ink("Warn").Fill(), Small("再試一次", () => App.Retry(session))), Download(stuck.Problem)));
+            if (items.Any(i => i.State == Delivery.Waiting && i.Problem.Length == 0) && Hint(session) is { } hint) rows.Add(Kit.Caption(hint).Muted());
             return new Border { CornerRadius = new(10), Padding = new(9), Child = Kit.Column(5, [.. rows]) }.Use(Border.BackgroundProperty, "FieldBack");
         });
     }
+
+    /// <summary>對話沒接上時，怎麼讓它醒來。Claude 同時開著太多對話時，打開還不會醒，要在輸入框打字才會。</summary>
+    private static string? Hint(string session) => App.Status(session) switch
+    {
+        "asleep" => "這個對話還沒醒，醒了就會自動送過去。沒有動靜時，在 Claude 打開它，在輸入框打一個字就會醒。",
+        "elsewhere" => "這個對話在 Claude 裡開著，還沒接上。等一下還是沒接上的話，把 Claude 結束再重新打開一次。",
+        _ => null,
+    };
 
     // MARK: - 還沒打開「跟人物對話」
 

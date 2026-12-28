@@ -7,10 +7,10 @@ mod login;
 mod render;
 mod ui;
 
-use crate::chat::{Answer, Chat, NEW};
+use crate::chat::{Answer, Chat};
 use crate::control::{self, Command};
 use crate::face::Faces;
-use crate::library::{self, Conversation, Held, Own};
+use crate::library::{self, Conversation};
 use crate::protocol::{AvatarInfo, Status};
 use crate::store::{self, Avatar, Loading, Settings};
 use block2::RcBlock;
@@ -21,7 +21,7 @@ use objc2::{AllocAnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, defi
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSApplicationDidChangeScreenParametersNotification, NSApplicationWillTerminateNotification,
     NSBackingStoreType, NSColor, NSControlStateValueOff, NSControlStateValueOn, NSImage, NSMenu, NSMenuDelegate, NSMenuItem,
-    NSNormalWindowLevel, NSPanel, NSScreen, NSStatusBar, NSStatusItem,
+    NSNormalWindowLevel, NSPanel, NSPasteboard, NSPasteboardTypeString, NSScreen, NSStatusBar, NSStatusItem,
     NSStatusWindowLevel, NSView, NSWindow, NSWindowCollectionBehavior, NSWindowDidChangeOcclusionStateNotification, NSWindowDidMoveNotification,
     NSWindowOcclusionState, NSWindowStyleMask,
 };
@@ -32,18 +32,20 @@ use render::{Message, Notice, Surface};
 use serde::Deserialize;
 use serde_json::json;
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::thread;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 const PIXELS_PER_POINT: f64 = 2.0;
 const HEIGHT_RATIO: f64 = 1.32;
 const EDGE: f64 = 20.0;
 const CAPTION: f64 = 40.0;
 const ICON: &[u8] = include_bytes!("../../assets/menubar.png");
+/// 新對話的第一句由使用者在 Claude 送出：連結只能填好輸入框，不能替他按。
+const PLACED: &str = "放在 Claude 的輸入框裡了，在那裡確認資料夾、按 Enter 才會送出。";
+const COPIED: &str = "這句話太長，放不進 Claude 的輸入框，已經幫你複製。在 Claude 的新對話貼上、按 Enter 才會送出。";
 /// 拖動人物時，停下來這麼久才存位置。
 const SETTLED: Duration = Duration::from_millis(500);
 /// 螢幕的配置變了之後，這段時間裡的移動當成系統搬的，不是使用者擺的。
@@ -64,7 +66,6 @@ struct State {
     error: Option<String>,
     chat: Chat,
     library: Vec<Conversation>,
-    held: Held,
     loading: Loading,
 }
 
@@ -313,62 +314,31 @@ impl Controller {
         result
     }
 
-    /// 有話要送、對話卻沒在執行：叫醒它。正在 Claude 裡開著的不能叫，等它接上。
-    fn flush(&self) {
-        let waiting = self.ivars().state.borrow().chat.unreachable();
-        if waiting.is_empty() {
-            return;
+    /// 有話要送、對話卻在休息：在 Claude 裡打開它，醒了就會接上，話自己送過去。
+    /// 只在使用者按了之後叫：Claude 的視窗會跑到前面，不能自己一直跳出來。
+    fn wake(&self, session: &str) {
+        if self.ivars().state.borrow().chat.asleep(session) && !library::running(&library::home()).contains(session) {
+            self.reveal(session);
         }
-        let running = running();
-        for session in waiting {
-            let Some(conversation) = self.conversation(&session) else { continue };
-            if running.contains(&session) {
-                continue;
-            }
-            let known = self.known(running.clone());
-            on_main(move |controller| controller.wake(conversation, known));
-        }
-    }
-
-    /// 現在已經有的對話：清單上的，加上正在執行、不一定在清單上的。
-    fn known(&self, mut running: HashSet<String>) -> HashSet<String> {
-        running.extend(self.ivars().state.borrow().library.iter().map(|conversation| conversation.id.clone()));
-        running
-    }
-
-    fn wake(&self, conversation: Conversation, known: HashSet<String>) {
-        let Some(text) = self.chat(|chat| {
-            let text = chat.take(&conversation.id)?;
-            chat.starting(&conversation.id, &text, &conversation.title, &conversation.cwd, known);
-            Some(text)
-        }) else {
-            return;
-        };
-        thread::spawn(move || {
-            let result = claude::wake(&conversation, &text);
-            on_main(move |controller| {
-                controller.chat(|chat| match result {
-                    Ok(()) => chat.launched(&conversation.id),
-                    Err(error) => chat.could_not_start(&conversation.id, &error),
-                });
-            });
-        });
     }
 
     fn act(&self, action: Action) {
         match action {
             Action::Say { session, text } => {
                 self.chat(|chat| chat.say(&session, &text));
-                self.flush();
+                self.wake(&session);
             }
             Action::Cancel { id } => self.chat(|chat| chat.cancel(id)),
             Action::Again { id } => {
                 self.chat(|chat| chat.again(id));
-                self.flush();
+                let session = self.ivars().state.borrow().chat.queue().iter().find(|item| item.id == id).map(|item| item.session.clone());
+                if let Some(session) = session {
+                    self.wake(&session);
+                }
             }
             Action::Retry { session } => {
                 self.chat(|chat| chat.retry(&session));
-                self.flush();
+                self.wake(&session);
             }
             Action::Start { folder, text } => self.start(folder, text),
             Action::Browse => {
@@ -377,12 +347,7 @@ impl Controller {
             }
             Action::Reveal { session } => self.reveal(&session),
             Action::Answer { ask, answer } => self.chat(|chat| chat.answer(ask, &answer)),
-            Action::Dismiss { ask } => {
-                let ours = self.ivars().state.borrow().held.ids();
-                if self.chat(|chat| chat.put_away(ask, &ours)) {
-                    ui::update(&json!({"note": "這個對話只能在這裡回答，已經告訴 Claude 你先不回答。"}));
-                }
-            }
+            Action::Dismiss { ask } => self.chat(|chat| chat.dismiss(ask)),
             Action::Avatar { id } => self.set_avatar(&id),
             Action::Visible { on } => self.set_visible(on),
             Action::OnTop { on } => self.set_on_top(on),
@@ -398,16 +363,24 @@ impl Controller {
         self.ivars().state.borrow().library.iter().find(|conversation| conversation.id == id).cloned()
     }
 
-    /// 開一個新對話；送不出去就告訴使用者，並把那句話還給他。
+    /// 在 Claude 開一個新對話，話放在輸入框裡，由使用者在那裡送出；打不開就告訴使用者，並把那句話還給他。
     fn start(&self, folder: PathBuf, text: String) {
-        let known = self.known(running());
-        let session = self.chat(|chat| chat.start(&text, &claude::name(&text), &folder, known));
+        let known = self.ivars().state.borrow().library.iter().map(|conversation| conversation.id.clone()).collect();
+        let session = self.chat(|chat| chat.start(&text, known));
+        let (link, whole) = claude::begin(&folder, &text);
         thread::spawn(move || {
-            let result = claude::start(&folder, &text);
+            let result = claude::open(&link);
             on_main(move |controller| match result {
-                Ok(()) => controller.chat(|chat| chat.launched(&session)),
+                Ok(()) => {
+                    if !whole {
+                        copy(&text);
+                    }
+                    let how = if whole { PLACED } else { COPIED };
+                    controller.chat(|chat| chat.placed(&session, how));
+                    ui::update(&json!({"note": how}));
+                }
                 Err(error) => {
-                    controller.chat(|chat| chat.could_not_start(&session, &error));
+                    controller.chat(|chat| chat.could_not_open(&session, &error));
                     controller.give_back(&session, &error);
                 }
             });
@@ -423,86 +396,30 @@ impl Controller {
         }
     }
 
-    /// 從 App 開始的對話真的動起來了。
+    /// 從 App 開的新對話，使用者在 Claude 送出第一句了。
     fn began(&self) {
-        let Some(started) = self.chat(Chat::take_started) else { return };
-        self.hold(|held, _| held.add(&started.id));
-        {
-            let state = self.ivars().state.borrow();
-            if !state.library.iter().any(|conversation| conversation.id == started.id) {
-                let used = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64);
-                let own = Own { id: started.id.clone(), title: started.title, folder: started.folder, used };
-                if let Err(error) = library::remember(&state.folder, own) {
-                    log(format!("記不下這個對話：{error}"));
-                }
-            }
+        if let Some(id) = self.chat(Chat::take_started) {
+            ui::update(&json!({"started": id}));
+            browse();
         }
-        if started.first.is_some() {
-            ui::update(&json!({"started": started.id}));
-        }
-        browse();
     }
 
-    /// 名單有變就存起來，重開之後才記得要放手。
-    fn hold<T>(&self, work: impl FnOnce(&mut Held, &Chat) -> T) -> T {
-        let mut state = self.ivars().state.borrow_mut();
-        let State { folder, chat, held, .. } = &mut *state;
-        let before = held.ids();
-        let result = work(held, chat);
-        let now = held.ids();
-        if now != before
-            && let Err(error) = store::save_held(folder, &now)
-        {
-            log(format!("背景的對話記不下來：{error}"));
-        }
-        result
-    }
-
-    /// 整理：送到一陣子的不再顯示，太久沒回報的讓使用者決定，不需要再佔著的背景對話就放手。
+    /// 整理：送到一陣子的不再顯示。
     fn tidy(&self) {
         if self.ivars().state.borrow_mut().chat.forget_delivered() {
             self.show_state();
         }
-        let late = self.ivars().state.borrow().chat.late();
-        for session in late {
-            self.chat(|chat| chat.give_up(&session));
-            if session.starts_with(NEW) {
-                self.give_back(&session, "新對話等了一陣子還沒有開始，不確定剛才那句話有沒有送到。要不要再送一次，由你決定。");
-            } else {
-                self.hold(|held, _| held.add(&session)); // 沒認出來，但背景那一個可能真的開了，一樣要記得放手
-            }
-        }
-        self.flush();
-        let holding = !self.ivars().state.borrow().held.ids().is_empty();
-        if !holding {
-            return;
-        }
-        let running = library::running(&library::home());
-        for id in self.hold(|held, chat| held.done(&running, |id| chat.working(id), Instant::now())) {
-            thread::spawn(move || {
-                claude::release(&id);
-                browse();
-            });
-        }
     }
 
+    /// 在 Claude 裡打開。
     fn reveal(&self, id: &str) {
         let Some(conversation) = self.conversation(id) else { return };
-        let busy = {
-            let state = self.ivars().state.borrow();
-            state.held.has(id) && state.chat.working(id)
-        };
-        if busy {
-            return ui::update(&json!({"note": "Claude 還在忙，等它說完再打開。"}));
-        }
-        let running = library::running(&library::home());
-        let held = self.hold(|held, _| held.remove(id, &running));
         thread::spawn(move || {
-            if held {
-                claude::release(&conversation.id); // 先放手，再交給 Claude
-            }
-            if let Err(error) = claude::reveal(&conversation) {
-                on_main(move |_| ui::update(&json!({"note": error})));
+            if let Err(error) = claude::open(&claude::existing(&conversation)) {
+                on_main(move |controller| {
+                    controller.chat(|chat| chat.could_not_open(&conversation.id, &error));
+                    ui::update(&json!({"note": error}));
+                });
             }
         });
     }
@@ -521,8 +438,7 @@ impl Controller {
             self.ivars().panel.orderFrontRegardless();
         } else {
             self.ivars().panel.orderOut(None);
-            let ours = self.ivars().state.borrow().held.ids();
-            self.chat(|chat| chat.conceal(&ours));
+            self.chat(Chat::conceal);
         }
         self.update_drawing();
     }
@@ -670,17 +586,11 @@ impl Controller {
                 browse(); // 有沒有在執行跟著變了
             }
             Command::Ask { info, answer, asked } => {
-                let (visible, ours) = {
-                    let state = self.ivars().state.borrow();
-                    (state.settings.visible, state.held.ids())
-                };
-                if !visible && ours.contains(&info.session) {
-                    self.set_visible(true); // 在背景的對話沒有打開的畫面，把人物叫出來問
-                }
+                let visible = self.ivars().state.borrow().settings.visible;
                 let _ = asked.send(self.chat(|chat| {
-                    let id = chat.ask(info, answer, &ours);
+                    let id = chat.ask(info, answer);
                     if !visible {
-                        chat.conceal(&ours);
+                        chat.conceal();
                     }
                     id
                 }));
@@ -732,7 +642,6 @@ fn browse() {
                 ui::update(&json!({"library": all}));
                 controller.ivars().state.borrow_mut().library = all;
                 controller.chat(|chat| chat.shelve(&archived));
-                controller.flush();
             });
         });
     });
@@ -764,9 +673,11 @@ fn save_when_settled() {
     });
 }
 
-/// 正在執行的對話，不管是誰開的。
-fn running() -> HashSet<String> {
-    library::running(&library::home()).into_iter().map(|(id, _)| id).collect()
+/// 太長的話放不進連結，改放剪貼簿。
+fn copy(text: &str) {
+    let board = NSPasteboard::generalPasteboard();
+    board.clearContents();
+    board.setString_forType(&NSString::from_str(text), unsafe { NSPasteboardTypeString });
 }
 
 /// 「跟人物對話」打開了沒：Claude Code 靠這個連結載入外掛。
@@ -925,11 +836,10 @@ pub fn run() {
     let status = NSStatusBar::systemStatusBar().statusItemWithLength(-2.0); // 跟選單列一樣高的正方形
     let mut chat = Chat::default();
     chat.restore(store::load_queue(&folder));
-    let held = Held::restore(store::load_held(&folder), Instant::now());
     let loading = Loading::new(store::load_loading(&folder));
     let state = State {
         folder, settings, moved: None, screens: screens(mtm), rearranged: None, avatars: Vec::new(), render, on_screen: true, error: None, chat,
-        library: Vec::new(), held, loading,
+        library: Vec::new(), loading,
     };
     let controller = Controller::new(mtm, Ivars { panel: panel.clone(), status, state: RefCell::new(state) });
     let menu = NSMenu::new(mtm);
