@@ -71,8 +71,6 @@ zh.ConfirmUninstall=確定要移除%1嗎？%n%n人物、設定、紀錄和你填
 Type: filesandordirs; Name: "{app}\dotnet"; Check: Upgrading
 Type: filesandordirs; Name: "{app}\mod"; Check: Upgrading
 Type: filesandordirs; Name: "{app}\backend"; Check: Upgrading
-; 2.1.1 以前的捷徑用舊的名稱，不刪的話開始功能表會有兩個
-Type: files; Name: "{autoprograms}\助教阿蛇.lnk"
 
 [Files]
 Source: "{#Art}\*.png"; Excludes: "back-*"; Flags: dontcopy

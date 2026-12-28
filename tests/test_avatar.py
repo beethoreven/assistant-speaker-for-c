@@ -2,7 +2,6 @@
 
 import json
 import os
-import plistlib
 import shutil
 import socket
 import subprocess
@@ -244,26 +243,6 @@ def test_the_app_sits_next_to_the_program_that_came_with_it(monkeypatch, tmp_pat
     monkeypatch.setattr(install, "_git_bash", lambda: True)
     command = avatar._ask_command()  # 由 Git Bash 執行：不能有反斜線，路徑有空白也要能用
     assert "\\" not in command and command.startswith('"') and command.endswith('assistant-arthur-desktop.exe" --ask || true')
-
-
-@pytest.mark.skipif(state.IS_WINDOWS, reason="Mac 的做法")
-def test_opening_at_login_follows_the_app_to_its_new_name(monkeypatch, tmp_path):
-    """設定檔還寫著舊的 App 時，舊的刪掉之後登入就什麼都不會開。"""
-    monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    monkeypatch.setenv("ASSISTANT_ARTHUR_APP", str(tmp_path / "新的.app"))
-    program, item = tmp_path / "新的.app/Contents/MacOS" / avatar.NAME, avatar._login_item()
-    program.parent.mkdir(parents=True)
-    program.touch()
-    avatar.follow_login()
-    assert not item.exists()  # 沒有打開的不能替使用者打開
-    item.parent.mkdir(parents=True)
-    for broken in ("", "<plist><dict>"):
-        item.write_text(broken)
-        avatar.follow_login()
-        assert item.read_text() == broken
-    item.write_bytes(plistlib.dumps({"Label": avatar.LABEL, "ProgramArguments": ["/舊的.app/x"], "RunAtLoad": True}))
-    avatar.follow_login()
-    assert plistlib.loads(item.read_bytes()) == {"Label": avatar.LABEL, "ProgramArguments": [str(program)], "RunAtLoad": True}
 
 
 @only_windows

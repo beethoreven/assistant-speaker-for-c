@@ -162,14 +162,6 @@ def test_an_update_stops_before_deleting_when_a_program_cannot_be_written():
     assert missing < prepare.index("if not Replacing then Exit") < stop < present  # 還沒停服務就先看；全新安裝也要看
 
 
-def test_an_update_removes_the_shortcut_with_the_old_name():
-    """App 換過名稱，新的捷徑不會蓋掉舊的，開始功能表會有兩個。"""
-    script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
-    name = re.search(r'^#define Name "(.+)"', script, re.M)[1]
-    removed = re.findall(r'^Type: files; Name: "\{autoprograms\}\\(.+)\.lnk"', script.split("[InstallDelete]")[1].split("[Files]")[0], re.M)
-    assert removed == ["助教阿蛇"] and name not in removed
-
-
 def test_a_half_finished_update_is_still_ours():
     """更新到一半失敗，App 的執行檔和 build.json 都不在了，重裝時也要認得，不然會說資料夾裡有別的東西、裝不回去。"""
     script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
