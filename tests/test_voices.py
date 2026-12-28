@@ -61,11 +61,11 @@ def test_failed_preview_is_not_replaced_by_the_builtin_voice(played, monkeypatch
 
 def test_each_character_remembers_its_last_voice():
     voices.set_voice(ZHE)
-    assert voices.select_character("arthur") == ZHE  # 沒有紀錄的人物維持目前的聲音
+    assert voices.select_character("tiger") == ZHE  # 沒有紀錄的人物維持目前的聲音
     voices.set_voice(CHEN)
     assert voices.select_character("snake") == CHEN
     voices.set_voice(YU)
-    assert voices.select_character("arthur") == CHEN and voices.current() == CHEN
+    assert voices.select_character("tiger") == CHEN and voices.current() == CHEN
     assert voices.select_character("snake") == YU
     voices.select_character("")  # 不用人物時換聲音，不會動到人物的紀錄
     voices.set_voice(ZHE)
@@ -133,7 +133,7 @@ def rows(*voices_):
 
 def test_deleted_voice_is_gone_everywhere_and_can_come_back(monkeypatch):
     dialects = voices.find("曉曉方言版")
-    voices.select_character("arthur")
+    voices.select_character("tiger")
     voices.set_voice(dialects)
     voices.select_character("")
     assert voices.remove(dialects) == YU

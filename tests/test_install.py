@@ -65,6 +65,20 @@ def test_link_skills_skips_real_folder(tmp_path):
     assert install.link_skills(tmp_path) == [m for m in messages if "略過" in m]  # 再跑一次不重建
 
 
+def test_a_skill_of_another_program_with_the_same_name_is_not_replaced(tmp_path):
+    """別的程式也可能有叫 speak 的 skill。那個連結不是我們放的：裝的時候不能換掉，關掉功能、移除的時候也不能拿掉。"""
+    other = tmp_path / "another-program" / "skills" / "speak"
+    other.mkdir(parents=True)
+    (other.parent.parent / "another_program").mkdir()
+    link = tmp_path / ".claude" / "skills" / "speak"
+    link.parent.mkdir(parents=True)
+    install.make_link(link, other)
+
+    messages = install.link_skills(tmp_path)
+    assert link.resolve() == other.resolve() and [m for m in messages if "speak" in m and "沒有換掉" in m]
+    assert "speak" not in install.unlink_skills(tmp_path) and link.resolve() == other.resolve()
+
+
 def test_merge_updates_moved_repo_path():
     """repo 搬了位置或換了電腦：認得是我們的 hook，把舊路徑換成新的，不另外加一條。"""
     settings = {}

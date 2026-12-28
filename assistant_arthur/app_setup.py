@@ -72,8 +72,8 @@ def _end_the_rest() -> None:
     if state.IS_WINDOWS and state.packaged():
         state.run_hidden(
             [*winsched.POWERSHELL, "Get-Process python, pythonw, uv -ErrorAction SilentlyContinue | Where-Object {"
-             " $_.Id -ne $env:AA_ME -and $_.Path -and $_.Path.StartsWith($env:AA_HERE, 'OrdinalIgnoreCase') } | Stop-Process -Force"],
-            capture_output=True, env={**os.environ, "AA_ME": str(os.getpid()), "AA_HERE": f"{state.venv_python().parent}\\"})
+             " $_.Id -ne $env:ARG_ME -and $_.Path -and $_.Path.StartsWith($env:ARG_HERE, 'OrdinalIgnoreCase') } | Stop-Process -Force"],
+            capture_output=True, env={**os.environ, "ARG_ME": str(os.getpid()), "ARG_HERE": f"{state.venv_python().parent}\\"})
 
 
 def carry_over() -> None:

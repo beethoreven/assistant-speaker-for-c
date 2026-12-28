@@ -171,7 +171,7 @@ mod tests {
     use serde_json::json;
 
     fn setup(name: &str) -> (PathBuf, PathBuf) {
-        let home = env::temp_dir().join(format!("aad-library-{name}-{}", std::process::id()));
+        let home = env::temp_dir().join(format!("desktop-library-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&home);
         let state = home.join("state");
         for folder in [home.join(DESKTOP).join("account/organisation"), home.join(LIVE), home.join("code/a"), state.clone()] {

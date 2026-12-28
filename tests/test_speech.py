@@ -184,7 +184,7 @@ def test_a_mac_without_the_usual_voice_uses_another_chinese_one(tmp_path, monkey
 def test_windows_picks_a_chinese_voice(cultures, wanted, silent):
     """用假的語音清單跑挑選的那一段。"""
     voices_listed = ",".join(f"[pscustomobject]@{{Enabled=$true; VoiceInfo=[pscustomobject]@{{Name='v-{c}'; Culture=[pscustomobject]@{{Name='{c}'}}}}}}" for c in cultures)
-    pick = speech._SAPI[speech._SAPI.index("else {"):speech._SAPI.index("if ($env:AA_SAVE)")].strip()
+    pick = speech._SAPI[speech._SAPI.index("else {"):speech._SAPI.index("if ($env:ARG_SAVE)")].strip()
     script = ("$s = New-Object psobject; $s | Add-Member ScriptMethod GetInstalledVoices { @(" + voices_listed + ") };"
               "$s | Add-Member ScriptMethod SelectVoice { param($n) 'chose=' + $n | Out-Host };\nif ($false) {} " + pick)
     said = subprocess.run([state.system_tool("powershell"), "-NoProfile", "-NonInteractive", "-Command", script], capture_output=True, text=True)

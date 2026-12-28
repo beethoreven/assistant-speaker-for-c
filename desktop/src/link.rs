@@ -177,7 +177,7 @@ mod tests {
 
     #[test]
     fn a_renamed_conversation_shows_its_new_name() {
-        let path = env::temp_dir().join(format!("aad-title-{}.jsonl", process::id()));
+        let path = env::temp_dir().join(format!("desktop-title-{}.jsonl", process::id()));
         fs::write(
             &path,
             "{\"type\":\"ai-title\",\"aiTitle\":\"舊的\"}\n{\"type\":\"user\",\"text\":\"custom-title\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"新的\"}\n",

@@ -36,8 +36,8 @@ def _run(script: str, env: dict[str, str]) -> subprocess.CompletedProcess:
 def exists(name: str) -> bool:
     path, task = _split(name)
     result = _run(
-        "if (Get-ScheduledTask -TaskPath $env:AA_PATH -TaskName $env:AA_TASK -ErrorAction SilentlyContinue) { 'yes' }",
-        {"AA_PATH": path, "AA_TASK": task},
+        "if (Get-ScheduledTask -TaskPath $env:ARG_PATH -TaskName $env:ARG_TASK -ErrorAction SilentlyContinue) { 'yes' }",
+        {"ARG_PATH": path, "ARG_TASK": task},
     )
     return result.stdout.strip() == "yes"
 
@@ -47,9 +47,9 @@ def folder(name: str) -> Path | None:
     path, task = _split(name)
     # 路徑可能有中文：轉成 base64 再輸出，不受主控台字碼頁影響
     result = _run(
-        "$t = Get-ScheduledTask -TaskPath $env:AA_PATH -TaskName $env:AA_TASK -ErrorAction SilentlyContinue;"
+        "$t = Get-ScheduledTask -TaskPath $env:ARG_PATH -TaskName $env:ARG_TASK -ErrorAction SilentlyContinue;"
         "if ($t) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$t.Actions[0].WorkingDirectory)) }",
-        {"AA_PATH": path, "AA_TASK": task},
+        {"ARG_PATH": path, "ARG_TASK": task},
     )
     where = base64.b64decode(result.stdout.strip()).decode("utf-8")
     return Path(where) if where else None
@@ -58,15 +58,15 @@ def folder(name: str) -> Path | None:
 # 停掉工作不一定停得掉它開出來的 pythonw：照參數找出舊的程序結束掉。venv 的 pythonw 是啟動器，
 # 真正跑的是它的子程序（指令列裡是 uv 的 Python 路徑、沒有 repo 路徑），所以只比對參數，兩個都停。
 _STOP = [
-    "Stop-ScheduledTask -TaskPath $env:AA_PATH -TaskName $env:AA_TASK -ErrorAction SilentlyContinue",
-    "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | Where-Object { $_.CommandLine -like ('*' + $env:AA_ARGS) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
+    "Stop-ScheduledTask -TaskPath $env:ARG_PATH -TaskName $env:ARG_TASK -ErrorAction SilentlyContinue",
+    "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | Where-Object { $_.CommandLine -like ('*' + $env:ARG_ARGS) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }",
 ]
 
 
 def stop(name: str, args: list[str]) -> None:
     """停掉正在跑的那個，工作還留著（下次登入或時間到照樣會跑）。沒有在跑就不做事。"""
     path, task = _split(name)
-    _run(";".join(_STOP), {"AA_PATH": path, "AA_TASK": task, "AA_ARGS": subprocess.list2cmdline(args)})
+    _run(";".join(_STOP), {"ARG_PATH": path, "ARG_TASK": task, "ARG_ARGS": subprocess.list2cmdline(args)})
 
 
 def remove(name: str, args: list[str]) -> None:
@@ -75,12 +75,12 @@ def remove(name: str, args: list[str]) -> None:
     result = _run(";".join([
         "$ErrorActionPreference = 'Stop'",
         *_STOP,
-        "$t = Get-ScheduledTask -TaskPath $env:AA_PATH -TaskName $env:AA_TASK -ErrorAction SilentlyContinue",
+        "$t = Get-ScheduledTask -TaskPath $env:ARG_PATH -TaskName $env:ARG_TASK -ErrorAction SilentlyContinue",
         "if ($t) { $t | Unregister-ScheduledTask -Confirm:$false }",
         "$s = New-Object -ComObject Schedule.Service; $s.Connect()",
-        "try { $s.GetFolder('\\').DeleteFolder($env:AA_PATH.Trim('\\'), 0) } catch {}",  # 裡面還有別的工作就刪不掉，留著
+        "try { $s.GetFolder('\\').DeleteFolder($env:ARG_PATH.Trim('\\'), 0) } catch {}",  # 裡面還有別的工作就刪不掉，留著
         "exit 0",  # 不寫的話，上面刪不掉資料夾也會變成結束代碼 1；真的出錯時不會走到這裡
-    ]), {"AA_PATH": path, "AA_TASK": task, "AA_ARGS": subprocess.list2cmdline(args)})
+    ]), {"ARG_PATH": path, "ARG_TASK": task, "ARG_ARGS": subprocess.list2cmdline(args)})
     if result.returncode != 0:
         raise RuntimeError(f"排程刪除失敗：{(result.stderr or result.stdout).strip()[:300]}")
 
@@ -93,7 +93,7 @@ def install(name: str, args: list[str], *, done: str, daily_at: str | None = Non
     restart：重新安裝時先停掉正在跑的那個再啟動，才會跑到新的程式碼。"""
     path, task = _split(name)
     trigger = (
-        "$t = New-ScheduledTaskTrigger -Daily -At $env:AA_AT" if daily_at
+        "$t = New-ScheduledTaskTrigger -Daily -At $env:ARG_AT" if daily_at
         else "$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME"
     )
     settings = (
@@ -104,17 +104,17 @@ def install(name: str, args: list[str], *, done: str, daily_at: str | None = Non
     script = ";".join([
         "$ErrorActionPreference = 'Stop'",
         *(_STOP if restart else []),
-        "$a = New-ScheduledTaskAction -Execute $env:AA_EXE -Argument $env:AA_ARGS -WorkingDirectory $env:AA_CWD",
+        "$a = New-ScheduledTaskAction -Execute $env:ARG_EXE -Argument $env:ARG_ARGS -WorkingDirectory $env:ARG_CWD",
         trigger,
         settings,
         "$p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Limited",
-        "Register-ScheduledTask -TaskPath $env:AA_PATH -TaskName $env:AA_TASK -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null",
-    ] + (["Start-ScheduledTask -TaskPath $env:AA_PATH -TaskName $env:AA_TASK"] if at_logon else []))
+        "Register-ScheduledTask -TaskPath $env:ARG_PATH -TaskName $env:ARG_TASK -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null",
+    ] + (["Start-ScheduledTask -TaskPath $env:ARG_PATH -TaskName $env:ARG_TASK"] if at_logon else []))
     result = _run(script, {
-        "AA_PATH": path, "AA_TASK": task, "AA_AT": daily_at or "",
-        "AA_EXE": str(state.venv_python(windowed=True)),
-        "AA_ARGS": subprocess.list2cmdline(args),
-        "AA_CWD": str(state.REPO),
+        "ARG_PATH": path, "ARG_TASK": task, "ARG_AT": daily_at or "",
+        "ARG_EXE": str(state.venv_python(windowed=True)),
+        "ARG_ARGS": subprocess.list2cmdline(args),
+        "ARG_CWD": str(state.REPO),
     })
     if result.returncode != 0:
         return f"排程建立失敗：{(result.stderr or result.stdout).strip()[:300]}"

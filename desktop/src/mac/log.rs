@@ -44,7 +44,7 @@ mod tests {
 
     #[test]
     fn problems_are_dated_and_a_long_log_starts_over() {
-        let state = std::env::temp_dir().join(format!("aad-log-{}", std::process::id()));
+        let state = std::env::temp_dir().join(format!("desktop-log-{}", std::process::id()));
         let _ = fs::remove_dir_all(&state);
         write(&state, "移除之後");
         assert!(!state.exists());

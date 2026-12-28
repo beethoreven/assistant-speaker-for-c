@@ -22,7 +22,7 @@ public class ShareTests
     [TestMethod]
     public void The_app_does_not_stay_in_the_folder_a_file_was_opened_from()
     {
-        var (before, folder) = (Environment.CurrentDirectory, Directory.CreateTempSubdirectory("aad-").FullName);
+        var (before, folder) = (Environment.CurrentDirectory, Directory.CreateTempSubdirectory("desktop-").FullName);
         try
         {
             Environment.CurrentDirectory = folder;

@@ -211,14 +211,14 @@ _SAPI = r"""
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Speech
 $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-if ($env:AA_VOICE) { $s.SelectVoice($env:AA_VOICE) }
+if ($env:ARG_VOICE) { $s.SelectVoice($env:ARG_VOICE) }
 else {
   $all = @($s.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object { $_.VoiceInfo })
   $v = @($all | Where-Object { $_.Culture.Name -eq 'zh-TW' }) + @($all | Where-Object { $_.Culture.Name -like 'zh-*' }) | Select-Object -First 1
   if ($v) { $s.SelectVoice($v.Name) } else { 'no-chinese' }
 }
-if ($env:AA_SAVE) { $s.SetOutputToWaveFile($env:AA_SAVE) }
-$s.Speak([IO.File]::ReadAllText($env:AA_TEXT, [Text.Encoding]::UTF8))
+if ($env:ARG_SAVE) { $s.SetOutputToWaveFile($env:ARG_SAVE) }
+$s.Speak([IO.File]::ReadAllText($env:ARG_TEXT, [Text.Encoding]::UTF8))
 $s.Dispose()
 """
 
@@ -257,7 +257,7 @@ def _builtin(text: str, save_to: str = "") -> int:
             result = state.run_hidden(
                 [state.system_tool("powershell"), "-NoProfile", "-NonInteractive", "-Command", _SAPI],
                 capture_output=True, text=True,
-                env={**os.environ, "AA_TEXT": path, "AA_SAVE": save_to, "AA_VOICE": os.environ.get("ASSISTANT_ARTHUR_VOICE", "")},
+                env={**os.environ, "ARG_TEXT": path, "ARG_SAVE": save_to, "ARG_VOICE": os.environ.get("ASSISTANT_ARTHUR_VOICE", "")},
             )
         finally:
             Path(path).unlink(missing_ok=True)

@@ -80,11 +80,11 @@ Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs i
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}"
 
 [Registry]
-; 點兩下 .asfcm 就用這個 App 匯入。只登記給目前的使用者，移除時一起拿掉
+; 點兩下 .asfcm 就用這個 App 匯入。只登記給目前的使用者，移除時一起拿掉（.asfcm 用誰打開由 CurUninstallStepChanged 拿掉）
 Root: HKCU; Subkey: "Software\Classes\{#Model}"; ValueType: string; ValueData: "{#Name}的模型"; Flags: uninsdeletekey
 Root: HKCU; Subkey: "Software\Classes\{#Model}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Exe},0"
 Root: HKCU; Subkey: "Software\Classes\{#Model}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}"" ""%1"""
-Root: HKCU; Subkey: "Software\Classes\.asfcm"; ValueType: string; ValueData: "{#Model}"; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKCU; Subkey: "Software\Classes\.asfcm"; ValueType: string; ValueData: "{#Model}"; Flags: uninsdeletekeyifempty
 Root: HKCU; Subkey: "Software\Classes\.asfcm\OpenWithProgids"; ValueType: string; ValueName: "{#Model}"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
@@ -122,7 +122,7 @@ var
   Known: String;
 begin
   Folder := AddBackslash(Folder);
-  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\build.json') or
+  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\assistant_arthur\__init__.py') or
     (DirExists(Folder) and RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1', 'InstallLocation', Known) and
      (CompareText(AddBackslash(Known), Folder) = 0));
 end;
@@ -240,6 +240,15 @@ function InitializeUninstall: Boolean;
 begin
   SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1');
   Result := True;
+end;
+
+{ 之後裝的別的程式可能改成由它打開 .asfcm：只拿掉自己登記的。 }
+procedure CurUninstallStepChanged(Step: TUninstallStep);
+var
+  Known: String;
+begin
+  if (Step = usUninstall) and RegQueryStringValue(HKCU, 'Software\Classes\.asfcm', '', Known) and (Known = '{#Model}') then
+    RegDeleteValue(HKCU, 'Software\Classes\.asfcm', '');
 end;
 
 { ---- 外觀：左邊是背景圖裡的色塊，內容排在右邊。數字是 100% 縮放時的點數 ---- }

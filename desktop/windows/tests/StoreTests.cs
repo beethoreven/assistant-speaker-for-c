@@ -11,7 +11,7 @@ public class StoreTests
     [TestInitialize]
     public void Begin()
     {
-        home = Directory.CreateTempSubdirectory("aad-").FullName;
+        home = Directory.CreateTempSubdirectory("desktop-").FullName;
         (state, list, live) = (Path.Combine(home, "state"), Path.Combine(home, "list"), Path.Combine(home, ".claude", "sessions"));
         foreach (var folder in new[] { state, Path.Combine(list, "account", "organisation"), live, Path.Combine(home, "code", "a") }) Directory.CreateDirectory(folder);
     }

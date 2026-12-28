@@ -24,7 +24,7 @@ def pytest_configure(config):
     spare = REPO / ".pytest-tmp" if sys.platform == "win32" else None  # 不放 AppData 的原因跟下面一樣
     if spare:
         spare.mkdir(exist_ok=True)
-    config.stand_in = tempfile.mkdtemp(prefix="arthur-tests-", dir=spare)
+    config.stand_in = tempfile.mkdtemp(prefix="tests-", dir=spare)
     for name, folder in (("HOME", "home"), ("USERPROFILE", "home"), ("XDG_CONFIG_HOME", "config"), ("XDG_STATE_HOME", "state")):
         os.environ[name] = str(Path(config.stand_in) / folder)
         Path(os.environ[name]).mkdir(exist_ok=True)

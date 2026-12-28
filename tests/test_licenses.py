@@ -163,11 +163,20 @@ def test_an_update_stops_before_deleting_when_a_program_cannot_be_written():
 
 
 def test_a_half_finished_update_is_still_ours():
-    """更新到一半失敗，App 的執行檔和 build.json 都不在了，重裝時也要認得，不然會說資料夾裡有別的東西、裝不回去。"""
+    """更新到一半失敗，App 的執行檔和背景程式都不在了，重裝時也要認得，不然會說資料夾裡有別的東西、裝不回去。"""
     script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
     ours = script.split("function Ours(")[1].split("\nend;")[0]
     assert r"\CurrentVersion\Uninstall\{#Id}_is1', 'InstallLocation'" in ours and f'#define Id "{avatar.NAME}"' in script  # 跟 avatar._installed_in 看同一個
     assert "'unins000.exe'" not in script
+    assert rf"'backend\{avatar.__package__}\__init__.py'" in ours and "build.json" not in ours  # 要認得出是哪一個程式的：認錯會刪掉別人的東西
+
+
+def test_removing_it_leaves_a_file_type_taken_over_by_another_program():
+    """.asfcm 改由別的程式打開之後，移除這一個不能把那個設定也拿掉。"""
+    script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
+    line, = re.findall(r'^Root: HKCU; Subkey: "Software\\Classes\\\.asfcm";.*', script, re.M)
+    removing = script.split("procedure CurUninstallStepChanged(")[1].split("\nend;")[0]
+    assert "uninsdeletevalue" not in line and removing.index("(Known = '{#Model}')") < removing.index("RegDeleteValue(")
 
 
 def test_closing_the_app_never_waits_for_a_window():

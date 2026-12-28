@@ -61,7 +61,7 @@ class FakeApp:
 @pytest.fixture
 def home(monkeypatch, tmp_path):
     # Mac 的 socket 路徑不能太長，pytest 的暫存資料夾放不下
-    base = tmp_path if state.IS_WINDOWS else Path(tempfile.mkdtemp(prefix="aa-", dir="/tmp"))
+    base = tmp_path if state.IS_WINDOWS else Path(tempfile.mkdtemp(prefix="t-", dir="/tmp"))
     monkeypatch.setenv("XDG_STATE_HOME", str(base))
     yield state.state_dir()
     if base != tmp_path:

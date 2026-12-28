@@ -506,13 +506,13 @@ def notify(title: str, message: str) -> None:
         script = (
             "[Windows.UI.Notifications.ToastNotificationManager,Windows.UI.Notifications,ContentType=WindowsRuntime]|Out-Null;"
             "$x=[Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
-            "$t=$x.GetElementsByTagName('text');$t.Item(0).InnerText=$env:AA_TITLE;$t.Item(1).InnerText=$env:AA_MSG;"
+            "$t=$x.GetElementsByTagName('text');$t.Item(0).InnerText=$env:ARG_TITLE;$t.Item(1).InnerText=$env:ARG_MSG;"
             "$app='{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
             "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))"
         )
         run_hidden(
             [system_tool("powershell"), "-NoProfile", "-NonInteractive", "-Command", script],
-            capture_output=True, env={**os.environ, "AA_TITLE": title, "AA_MSG": message},
+            capture_output=True, env={**os.environ, "ARG_TITLE": title, "ARG_MSG": message},
         )
         return
     # 文字用參數傳，不拼進腳本：不用跳脫，中文也不會變成 AppleScript 看不懂的 \uXXXX

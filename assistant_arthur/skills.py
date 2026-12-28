@@ -214,7 +214,7 @@ def list_skills() -> list[dict]:
             "description": description,
             "group": group,
             "sub": sub,
-            "needs_repo": linked and REPO in real.parents,
+            "needs_repo": linked and REPO / "skills" in real.parents,
             "files": len(files),
             "size": sum(f.stat().st_size for f in files),
             "updated": max((f.stat().st_mtime for f in files), default=real.stat().st_mtime),  # 空的資料夾也要有時間：App 收到 null 會整頁讀不出來
@@ -286,9 +286,9 @@ def package(names: list[str]) -> tuple[bytes, list[str], list[str]]:
         sh.external_attr = 0o755 << 16
         zf.writestr(sh, INSTALL_SH)
         listing = "\n".join(f"- `{n}`：{available[n]['short']}" for n in chosen)
-        arthur = [n for n in chosen if available[n]["needs_repo"]]
-        if arthur:
-            listing += ("\n\n注意：" + "、".join(f"`{n}`" for n in arthur) +
+        ours = [n for n in chosen if available[n]["needs_repo"]]
+        if ours:
+            listing += ("\n\n注意：" + "、".join(f"`{n}`" for n in ours) +
                         " 是語音助教（assistant-arthur）的 skill，要先照 assistant-arthur 的 README 安裝好，才執行得了裡面的指令。")
         skipped_text = "\n".join(f"- {s}" for s in skipped) or "- （無）"
         personal_text = "\n".join(f"- {s}" for s in personal) or "- （無）"

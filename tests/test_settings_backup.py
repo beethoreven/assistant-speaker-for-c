@@ -430,7 +430,7 @@ def pretend_running_from(old, monkeypatch):
     calls = []
     if state.IS_WINDOWS:
         def run(script, env):
-            calls.append((env["AA_TASK"], script))
+            calls.append((env["ARG_TASK"], script))
             return subprocess.CompletedProcess([], 0, base64.b64encode(str(old).encode()).decode() + "\n", "")
 
         monkeypatch.setattr(winsched, "_run", run)

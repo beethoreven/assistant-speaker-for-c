@@ -218,7 +218,7 @@ mod tests {
 
     fn folder(name: &str) -> PathBuf {
         // socket 路徑有長度上限（約 100 字），所以不用很長的暫存路徑
-        let path = PathBuf::from("/tmp").join(format!("aad-{name}-{}", std::process::id()));
+        let path = PathBuf::from("/tmp").join(format!("desktop-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path

@@ -26,7 +26,8 @@ HOOKS = {
     "PostToolUse": {"marker": "hooks/step_hook.py", "timeout": 10, "matcher": "mcp__ccd_turn__update_plan|TodoWrite|TaskCreate|TaskUpdate"},
 }
 OLD_MATCHER = "mcp__ccd_turn__update_plan|TodoWrite"  # 以前裝的，更新時換成現在的
-BACKUPS = 5  # settings.json 改之前的樣子留幾份
+KEPT = "bak"  # settings.json 改之前的樣子，檔名在後面加上這個和時間
+BACKUPS = 5  # 最多留幾份
 PATIENCE = 1  # 秒；settings.json 看不懂時，可能是別的程式剛好寫到一半，等一下再看
 
 
@@ -254,7 +255,7 @@ def _replace(path: Path, before: bytes | None, settings: dict) -> None:
         if _content(path) != before:
             raise ValueError("一直有別的程式在改")
 
-    kept, written = path.with_name(f"{path.name}.bak-{datetime.now():%Y%m%d%H%M%S-%f}"), False
+    kept, written = path.with_name(f"{path.name}.{KEPT}-{datetime.now():%Y%m%d%H%M%S-%f}"), False
     try:
         if before is not None:
             shutil.copy2(path, kept)
@@ -266,7 +267,7 @@ def _replace(path: Path, before: bytes | None, settings: dict) -> None:
     if before is not None:
         shutil.copymode(kept, real)  # 換上去的是新的檔案，權限要照原本的
     # 只清這裡留的：使用者自己留的、從備份還原時留的，檔名都不是這個樣子
-    for old in sorted(item for item in path.parent.iterdir() if re.fullmatch(rf"{re.escape(path.name)}\.bak-\d{{14}}-\d{{6}}", item.name))[:-BACKUPS]:
+    for old in sorted(item for item in path.parent.iterdir() if re.fullmatch(rf"{re.escape(path.name)}\.{KEPT}-\d{{14}}-\d{{6}}", item.name))[:-BACKUPS]:
         with contextlib.suppress(OSError):
             old.unlink()
 
@@ -355,6 +356,9 @@ def link_skills(home: Path) -> list[str]:
             continue
         if link.is_symlink() or link.is_junction():
             if link.resolve() == skill.resolve():
+                continue
+            if link.exists() and not _is_ours(link):
+                messages.append(f"略過 {skill.name}：~/.claude/skills/{skill.name} 是別的程式放的（{os.path.realpath(link)}），沒有換掉。")
                 continue
             remove_link(link)
         elif link.exists() and skill.name == credential_guard.SKILL:  # 以前自己裝的那一份管的是另一支 hook，留著會按了沒有作用
