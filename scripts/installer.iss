@@ -113,11 +113,20 @@ var
 
 { ---- 裝在哪裡、換掉舊的 ---- }
 
-{ 這裡裝著舊的。不能只看 App 的執行檔：它可能被防毒收走了，重裝就是為了修好它，照樣要先停掉背景服務、清掉舊檔。 }
+{ .NET 的檔案不見時，App 會跳視窗請人安裝 .NET，安裝程式就一直等它。設成 1 就不跳，直接結束。 }
+function SetEnvironmentVariable(Name, Value: String): Boolean;
+external 'SetEnvironmentVariableW@kernel32.dll stdcall';
+
+{ 這裡裝著舊的。不能只看 App 的執行檔：它可能被防毒收走了，重裝就是為了修好它，照樣要先停掉背景服務、清掉舊檔。
+  更新到一半失敗時兩個檔案都可能不在，所以也看上次登記裝在哪裡。不能看 unins000.exe：別的軟體也有，會刪到別人的東西。 }
 function Ours(Folder: String): Boolean;
+var
+  Known: String;
 begin
   Folder := AddBackslash(Folder);
-  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\build.json');
+  Result := FileExists(Folder + '{#Exe}') or FileExists(Folder + 'backend\build.json') or
+    (DirExists(Folder) and RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{#Id}_is1', 'InstallLocation', Known) and
+     (CompareText(AddBackslash(Known), Folder) = 0));
 end;
 
 function Upgrading: Boolean;
@@ -216,13 +225,23 @@ begin
   // 執行中的檔案換不掉：先停背景服務，再請 App 和每個對話連著的那支結束
   Exec(Folder + '\backend\.venv\Scripts\python.exe', '-m assistant_arthur.app_setup stop', Folder + '\backend', SW_HIDE, ewWaitUntilTerminated, Code);
   // 1 才是還在執行（Link.Exit）。別的代碼是檔案壞了、跑不起來，照樣要裝，不然就沒辦法靠重裝修好
-  if Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 1) then
+  SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1');
+  if not Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Code := 0;
+  SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', ''); // 裝好之後打開的 App 出錯時，還是要看得到
+  if Code = 1 then
     Result := '{#Name}還在執行，沒辦法更新。請在螢幕右下角的圖示按右鍵、選「結束」。'
   else
   begin
     Name := Refused(Folder, True);
     if Name <> '' then Result := '「' + Name + '」還在使用中，換不掉。等一下再試，還是不行就重新開機。' + #13#10#13#10 + '現在什麼都還沒換掉。';
   end;
+end;
+
+{ 移除時也會請 App 結束。 }
+function InitializeUninstall: Boolean;
+begin
+  SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1');
+  Result := True;
 end;
 
 { ---- 外觀：左邊是背景圖裡的色塊，內容排在右邊。數字是 100% 縮放時的點數 ---- }

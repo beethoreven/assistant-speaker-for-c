@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 from conftest import posix_shell
 
+from assistant_arthur import avatar
 from assistant_arthur.modeling import rig
 
 REPO = Path(__file__).resolve().parent.parent
@@ -167,6 +168,23 @@ def test_an_update_removes_the_shortcut_with_the_old_name():
     name = re.search(r'^#define Name "(.+)"', script, re.M)[1]
     removed = re.findall(r'^Type: files; Name: "\{autoprograms\}\\(.+)\.lnk"', script.split("[InstallDelete]")[1].split("[Files]")[0], re.M)
     assert removed == ["助教阿蛇"] and name not in removed
+
+
+def test_a_half_finished_update_is_still_ours():
+    """更新到一半失敗，App 的執行檔和 build.json 都不在了，重裝時也要認得，不然會說資料夾裡有別的東西、裝不回去。"""
+    script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
+    ours = script.split("function Ours(")[1].split("\nend;")[0]
+    assert r"\CurrentVersion\Uninstall\{#Id}_is1', 'InstallLocation'" in ours and f'#define Id "{avatar.NAME}"' in script  # 跟 avatar._installed_in 看同一個
+    assert "'unins000.exe'" not in script
+
+
+def test_closing_the_app_never_waits_for_a_window():
+    """.NET 的檔案不見時，App 會跳視窗請人安裝 .NET，安裝程式會一直等。更新和移除都不能讓它跳。"""
+    script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
+    quiet = "SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1')"
+    prepare = script.split("function PrepareToInstall(")[1].split("\nend;")[0]
+    assert prepare.index(quiet) < prepare.index("'--exit'") < prepare.index("SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '')")
+    assert quiet in script.split("function InitializeUninstall")[1].split("\nend;")[0]
 
 
 def test_choosing_a_folder_warns_about_shared_computers():
