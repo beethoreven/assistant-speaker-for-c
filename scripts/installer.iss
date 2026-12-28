@@ -204,10 +204,38 @@ begin
   end;
 end;
 
+{ 從這個資料夾執行的 App 和每個對話連著的那支，還有沒有在執行。Force 是 True 就直接結束它們。
+  只看這個資料夾裡的：別的地方可能也有同名的。查不到就當作沒有，後面試寫檔案時還會再擋一次。 }
+function Running(Exe: String; Force: Boolean): Boolean;
+var
+  Found, One: Variant;
+  Item, Count: Integer;
+  Place: String;
+begin
+  Result := False;
+  try
+    Found := CreateOleObject('WbemScripting.SWbemLocator');
+    Found := Found.ConnectServer('.', 'root\cimv2');
+    Found := Found.ExecQuery('SELECT * FROM Win32_Process WHERE Name = "{#Exe}"');
+    Count := Found.Count;
+    for Item := 0 to Count - 1 do
+    begin
+      One := Found.ItemIndex(Item);
+      if VarIsNull(One.ExecutablePath) then Continue;
+      Place := One.ExecutablePath;
+      if CompareText(Place, Exe) <> 0 then Continue;
+      Result := True;
+      if Force then One.Terminate();
+    end;
+  except
+    Log('Win32_Process: ' + GetExceptionMessage);
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Folder, Name: String;
-  Code: Integer;
+  Code, Round: Integer;
 begin
   Result := '';
   Folder := ExpandConstant('{app}');
@@ -222,12 +250,18 @@ begin
   if not Replacing then Exit;
   // 執行中的檔案換不掉：先停背景服務，再請 App 和每個對話連著的那支結束
   Exec(Folder + '\backend\.venv\Scripts\python.exe', '-m assistant_speaker_for_c.app_setup stop', Folder + '\backend', SW_HIDE, ewWaitUntilTerminated, Code);
-  // 1 才是還在執行（Link.Exit）。別的代碼是檔案壞了、跑不起來，照樣要裝，不然就沒辦法靠重裝修好
+  // 不等這支結束：App 卡住時，舊版的會一直等 App 回答。10 秒後還在執行的就直接結束
   SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', '1');
-  if not Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewWaitUntilTerminated, Code) then Code := 0;
+  Exec(Folder + '\{#Exe}', '--exit', '', SW_HIDE, ewNoWait, Code);
   SetEnvironmentVariable('DOTNET_DISABLE_GUI_ERRORS', ''); // 裝好之後打開的 App 出錯時，還是要看得到
-  if Code = 1 then
-    Result := '{#Name}還在執行，沒辦法更新。請在螢幕右下角的圖示按右鍵、選「結束」。'
+  Round := 0;
+  while (Round < 60) and Running(Folder + '\{#Exe}', Round = 40) do
+  begin
+    Round := Round + 1;
+    Sleep(250);
+  end;
+  if Round = 60 then
+    Result := '{#Name}還在執行，沒辦法更新。請在工作管理員結束它，再試一次。'
   else
   begin
     Name := Refused(Folder, True);

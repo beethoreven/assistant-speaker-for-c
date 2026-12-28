@@ -188,6 +188,14 @@ def test_closing_the_app_never_waits_for_a_window():
     assert quiet in script.split("function InitializeUninstall")[1].split("\nend;")[0]
 
 
+def test_an_update_never_waits_for_the_installed_app_to_answer():
+    """App 卡住時，裝著的舊版可能會一直等它回答。安裝程式不能跟著等：自己看還有沒有在執行，時間到了就直接結束它。"""
+    prepare = (SCRIPTS / "installer.iss").read_text(encoding="utf-8").split("function PrepareToInstall(")[1].split("\nend;")[0]
+    asked, = re.findall(r"Exec\([^;]*'--exit'[^;]*;", prepare)
+    limit, force = (int(re.search(pattern, prepare)[1]) for pattern in (r"while \(Round < (\d+)\) and Running\(", r"Round = (\d+)\) do"))
+    assert "ewNoWait" in asked and force < limit and f"if Round = {limit} then" in prepare
+
+
 def test_choosing_a_folder_warns_about_shared_computers():
     script = (SCRIPTS / "installer.iss").read_text(encoding="utf-8")
     assert re.search(r"^zh\.SelectDirBrowseLabel=多人共用.*預設位置", script, re.M) and "SelectDirBrowseLabel.Hide" not in script
