@@ -967,6 +967,29 @@ def project_changes(name: str) -> dict:
     return {"name": name, "state": "changed" if files else "same", "files": files}
 
 
+SKIPPED_TITLE = "## 沒有備份的檔案"
+SKIPPED_SHOWN = 3  # 結果裡最多寫出幾個，其他的看 README
+
+
+def _skipped_before(out: Path) -> set[str]:
+    """上次備份的 README 列出來的「沒有備份的檔案」。"""
+    listed = (_text(out / "README.md") or "").partition(f"\n{SKIPPED_TITLE}")[2]
+    return {line[2:] for line in listed.splitlines() if line.startswith("- ")}
+
+
+def _skipped_note(skipped: list[str], before: set[str], target: str) -> str:
+    """只寫出上次沒說過的。每次都一樣的整串印出來，真的該看的那一個反而會被蓋過去。"""
+    if not skipped:
+        return ""
+    where = f"，清單在 {target}/README.md。"
+    new = [one for one in skipped if one not in before]
+    if not new:
+        return f" 有 {len(skipped)} 個檔案沒有備份，跟上次一樣{where}"
+    new.sort(key=lambda one: one.endswith("：不是文字檔"))  # 疑似金鑰、本機資訊的先寫
+    more = f"…等 {len(new)} 個" if len(new) > SKIPPED_SHOWN else ""
+    return f" 有 {len(skipped)} 個檔案沒有備份，這次新增的：{'；'.join(new[:SKIPPED_SHOWN])}{more}{where}"
+
+
 def _project_backup_locked(project: Path, push: bool) -> str:
     project = project.resolve()
     home = _home()
@@ -983,6 +1006,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     slot, claimed = github.claim(ws)
     target = f"{PROJECT_ROOT}/{slot}/{name}"
     out = ws / target
+    before = _skipped_before(out)
     if out.exists():
         shutil.rmtree(_long(out))
     contents, skipped, external = _project_contents(project, home)
@@ -1021,14 +1045,13 @@ def _project_backup_locked(project: Path, push: bool) -> str:
 
 {external_text}
 
-## 沒有備份的檔案（疑似祕密、本機資訊或連結，請自己處理）
+{SKIPPED_TITLE}（不是文字檔、疑似祕密、本機資訊或連結，請自己處理）
 
 {skipped_text}
 """,
     )
     _git("add", "-A", "--", target, *claimed, cwd=ws, check=True)
     ignored = _ignored(ws, target)
-    skipped += [f"{f}：被 gitignore 擋掉，沒有進 git" for f in ignored]
     saved = len(copied) - len(set(ignored) & set(copied))
     sent = {rel: confirm.blob(text.encode("utf-8")) for rel, text in contents.items() if rel in copied and rel not in ignored}
     if not github.staged(ws, target, *claimed):
@@ -1051,8 +1074,9 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     if push:
         result += _confirm(target, sent, ("README.md",))  # 不一樣會拋錯，不能記成備份過了
     _mark_project_backup(name)
-    if skipped:
-        result += f" 有 {len(skipped)} 個檔案沒有備份：" + "；".join(skipped)
+    result += _skipped_note(skipped, before, target)
+    if ignored:  # README 寫好之後才知道，清單裡沒有，所以每次都寫出來
+        result += f" 有 {len(ignored)} 個檔案被 gitignore 擋掉，沒有進 git：" + "；".join(ignored)
     return result
 
 

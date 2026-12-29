@@ -161,6 +161,25 @@ def test_project_backup(home, tmp_path, monkeypatch):
     assert "`Codebase/my-project" in (out / "README.md").read_text(encoding="utf-8")
 
 
+def test_skipped_files_are_only_named_the_first_time(home, tmp_path, monkeypatch):
+    use(monkeypatch, _git_repo(tmp_path / "repo"))
+    proj = home / "Codebase" / "my-project"
+    skill = proj / ".claude" / "skills" / "deploy"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("部署\n", encoding="utf-8")
+    for number in range(5):
+        (skill / f"{number}.mp3").write_bytes(b"\xff\xfe\x00\x81")
+    (skill / "z.md").write_text("手機 192.168.77.5\n", encoding="utf-8")
+    first = backup.project_backup(proj, push=False)
+    assert "有 6 個檔案沒有備份" in first and "…等 6 個" in first and "README.md" in first
+    assert "z.md" in first and "4.mp3" not in first  # 該看的先寫，不是整串都印
+    again = backup.project_backup(proj, push=False)
+    assert "有 6 個檔案沒有備份，跟上次一樣" in again and ".mp3" not in again and "z.md" not in again
+    (skill / "new.md").write_text("手機 192.168.77.6\n", encoding="utf-8")
+    third = backup.project_backup(proj, push=False)
+    assert "new.md" in third and ".mp3" not in third and "z.md" not in third
+
+
 def test_only_personal_emails_count_as_local_info():
     assert backup.find_local_info("聯絡 someone@gmail.com") == ["個人信箱"]
     assert backup.find_local_info("git@github.com-work:me/repo.git") == []
@@ -596,7 +615,7 @@ def test_every_reported_project_file_is_committed(home, tmp_path, monkeypatch):
                            capture_output=True, text=True, encoding="utf-8").stdout.split()
     base = f"project_backup/{PLAT}/my-project/"
     assert {f.removeprefix(base) for f in files} == {"README.md", "CLAUDE.md", "CLAUDE.local.md.txt", "claude/skills/deploy/SKILL.md"}
-    assert "已備份 3 個檔案" in result and "a.skip：被 gitignore 擋掉" in result
+    assert "已備份 3 個檔案" in result and "被 gitignore 擋掉" in result and "a.skip" in result
 
 
 def test_failed_push_is_not_a_project_backup(home, tmp_path, monkeypatch):
