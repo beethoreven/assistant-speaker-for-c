@@ -1,4 +1,7 @@
 import io
+import socket
+import urllib.error
+from http.client import IncompleteRead
 from xml.etree import ElementTree
 
 import pytest
@@ -151,3 +154,92 @@ def test_list_voices_keeps_released_standard_voices(monkeypatch):
     found = azure_tts.list_voices({"AZURE_SPEECH_KEY": "k", "AZURE_SPEECH_REGION": "East Asia"})
     assert asked == ["https://eastasia.tts.speech.microsoft.com/cognitiveservices/voices/list"]
     assert [(v["id"], v["taiwanese"]) for v in found] == [("en-US-AvaMultilingualNeural", True), ("en-US-OldNeural", False)]
+
+
+# ---- 失敗時怎麼處理 ----
+
+CONFIG = {"AZURE_SPEECH_KEY": "fakekey1234", "AZURE_SPEECH_REGION": "japaneast"}
+
+
+class Cut(io.BytesIO):
+    """收到一半斷線。"""
+
+    def read(self, *args):
+        raise IncompleteRead(b"half")
+
+
+def refused(code, body=b""):
+    return lambda: urllib.error.HTTPError("https://example.com", code, "", {}, io.BytesIO(body))
+
+
+@pytest.fixture
+def service(tmp_path, monkeypatch):
+    """假的微軟服務：照順序給每次請求的結果，用完之後都成功。記下送了幾次、等了幾秒、播了和用內建聲音念了什麼。"""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    log = {"results": [], "sent": 0, "waits": [], "heard": [], "builtin": []}
+
+    def urlopen(request, timeout):
+        log["sent"] += 1
+        result = log["results"].pop(0)() if log["results"] else io.BytesIO(b"audio")
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(azure_tts.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(azure_tts.time, "sleep", log["waits"].append)
+    monkeypatch.setattr(speech, "_play_file", lambda path, face=None, text="": log["heard"].append(text) or 0)
+    monkeypatch.setattr(speech, "_say", lambda text: log["builtin"].append(text) or 0)
+    return log
+
+
+def problem():
+    """控制台「互動」頁會顯示的說明。"""
+    from assistant_speaker_for_c import dashboard
+
+    return dashboard.speech_state()["problem"]
+
+
+OFFLINE = lambda: urllib.error.URLError(socket.gaierror(8, "not known"))
+TEXT = "第一段。" * 20 + "第二段。" * 55 + "第三段。" * 55  # 切成三段
+TEMPORARY = [OFFLINE, lambda: TimeoutError("timed out"), lambda: urllib.error.URLError(TimeoutError("timed out")),
+             lambda: ConnectionResetError(), lambda: Cut(), refused(500), refused(503), refused(408)]
+LASTING = [(refused(401), "金鑰錯誤"), (refused(403), "金鑰錯誤"), (refused(429), "超過用量"),
+           (refused(403, b'{"error":{"message":"Out of call volume quota for F0"}}'), "超過用量")]
+
+
+@pytest.mark.parametrize("failure", TEMPORARY)
+def test_temporary_failure_is_retried_and_nothing_is_read_twice(service, failure):
+    service["results"] = [lambda: io.BytesIO(b"audio"), failure, failure]  # 第二段失敗兩次，第三次成功
+    state.emit("speak_start", engine="azure", voice=voices.VOICES[0].id, text=TEXT)
+    assert speech._play_voice(TEXT, voices.VOICES[0], CONFIG) == 0
+    assert len(service["heard"]) == 3 and "".join(service["heard"]) == TEXT and not service["builtin"]
+    assert service["sent"] == 5 and service["waits"] == [0.5, 1.5]
+    assert not problem()
+
+
+@pytest.mark.parametrize("failure", TEMPORARY)
+def test_builtin_voice_reads_only_the_rest_after_two_retries(service, failure):
+    service["results"] = [lambda: io.BytesIO(b"audio"), failure, failure, failure]
+    state.emit("speak_start", engine="azure", voice=voices.VOICES[0].id, text=TEXT)
+    speech._play_voice(TEXT, voices.VOICES[0], CONFIG)
+    assert service["sent"] == 4 and len(service["waits"]) == 2  # 第三段不再送出去
+    assert len(service["heard"]) == len(service["builtin"]) == 1
+    assert service["heard"][0] + service["builtin"][0] == TEXT  # 不少念，也不重複
+
+
+@pytest.mark.parametrize("failure, shown", LASTING)
+def test_bad_key_and_quota_are_not_retried_and_are_explained(service, failure, shown):
+    service["results"] = [lambda: io.BytesIO(b"audio"), failure]
+    state.emit("speak_start", engine="azure", voice=voices.VOICES[0].id, text=TEXT)
+    speech._play_voice(TEXT, voices.VOICES[0], CONFIG)
+    assert service["sent"] == 2 and not service["waits"]
+    assert service["heard"][0] + service["builtin"][0] == TEXT
+    assert shown in problem() and "改用系統內建聲音" in problem()
+    written = "".join(p.read_text(encoding="utf-8") for p in state.state_dir().glob("e*.*"))
+    assert "fakekey" not in written and "call volume" not in written
+
+
+def test_failed_preview_is_retried_but_not_replaced(service):
+    service["results"] = [OFFLINE] * 3
+    assert speech._play_voice("試聽。", voices.VOICES[0], CONFIG, preview=True) == 1
+    assert service["sent"] == 3 and not service["heard"] and not service["builtin"]

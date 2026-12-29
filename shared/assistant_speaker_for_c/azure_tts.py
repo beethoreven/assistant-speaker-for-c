@@ -12,7 +12,10 @@ import json
 import os
 import re
 import sys
+import time
+import urllib.error
 import urllib.request
+from http.client import HTTPException
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -26,7 +29,8 @@ OUTPUT_FORMAT = WAV_FORMAT if sys.platform == "win32" else MP3_FORMAT
 
 def file_suffix() -> str:
     return ".wav" if OUTPUT_FORMAT == WAV_FORMAT else ".mp3"
-TIMEOUT_SECONDS = 20
+TIMEOUT_SECONDS = 10  # 會重試，所以一次不能等太久：三次都逾時，加上間隔約半分鐘才輪到備用聲音
+RETRY_WAITS = (0.5, 1.5)  # 第一次、第二次重試之前各等幾秒
 LIST_TIMEOUT_SECONDS = 8
 
 
@@ -57,6 +61,49 @@ def _parse(content: bytes) -> dict[str, str] | None:
     return None
 
 
+class SpeechError(RuntimeError):
+    """產生失敗的原因，訊息會直接顯示給使用者。retry：過一下再試可能就好了。"""
+
+    def __init__(self, message: str, retry: bool = False):
+        super().__init__(message)
+        self.retry = retry
+
+
+def _explain(error: Exception) -> SpeechError:
+    """把連線的錯誤分成：金鑰錯誤、超過用量（重試沒有用），和斷網、逾時、伺服器錯誤（可以重試）。"""
+    if not isinstance(error, urllib.error.HTTPError):
+        reason = getattr(error, "reason", error)
+        if isinstance(reason, TimeoutError):
+            return SpeechError("微軟語音服務太久沒有回應", retry=True)
+        return SpeechError(f"連不上微軟語音服務，請檢查網路（{type(reason).__name__}）", retry=True)
+    code = error.code
+    try:  # 免費額度用完時也可能回 403，要看內容才分得出來；內容只拿來判斷，不顯示也不記錄
+        quota = code == 429 or code == 403 and b"quota" in error.read(4096).lower()
+    except (OSError, HTTPException):
+        quota = False
+    finally:
+        error.close()
+    if quota:
+        return SpeechError(f"微軟語音服務超過用量：額度用完了，或短時間內用太多（HTTP {code}）")
+    if code in (401, 403):
+        return SpeechError(f"微軟語音金鑰錯誤：請檢查金鑰和區域是不是同一個語音資源的（HTTP {code}）")
+    return SpeechError(f"微軟語音服務回報錯誤（HTTP {code}）", retry=code == 408 or code >= 500)
+
+
+def _fetch(request: urllib.request.Request) -> bytes:
+    """送出並收完整個音檔。收完才交出去，所以重試時不會有念到一半的內容。"""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
+                return response.read()
+        except (OSError, HTTPException) as error:
+            problem = _explain(error)
+            if wait is None or not problem.retry:
+                raise problem from None
+        time.sleep(wait)
+    raise AssertionError("不會走到這裡")
+
+
 def _endpoint(config: dict[str, str], path: str) -> str:
     region = re.sub(r"[^a-z0-9]", "", config["AZURE_SPEECH_REGION"].lower())
     return f"https://{region}.tts.speech.microsoft.com/cognitiveservices/{path}"
@@ -66,7 +113,7 @@ def _headers(config: dict[str, str]) -> dict[str, str]:
     """貼金鑰時可能夾到看不見的字元，連線前先擋下來：放進標頭才失敗的話，例外會帶著整把金鑰，會被寫進錯誤紀錄。"""
     key = config["AZURE_SPEECH_KEY"]
     if not (key.isascii() and key.isprintable()):
-        raise RuntimeError("微軟語音金鑰裡有不該出現的字元（可能看不見），請重新貼一次金鑰")
+        raise SpeechError("微軟語音金鑰裡有不該出現的字元（可能看不見），請重新貼一次金鑰")
     return {"Ocp-Apim-Subscription-Key": key, "User-Agent": "assistant-speaker-for-c"}
 
 
@@ -122,7 +169,7 @@ def synthesize(
     rate: str = "+0%",
     pause_ms: int | None = None,
 ) -> bytes:
-    """把一段文字轉成音檔（Mac：mp3，Windows：WAV）；失敗時拋出例外，由呼叫端決定退回哪個聲音。"""
+    """把一段文字轉成音檔（Mac：mp3，Windows：WAV）；暫時的問題會自己重試，還是失敗就拋出例外，由呼叫端決定退回哪個聲音。"""
     # 每段開頭、結尾的空白歸零：回覆是分段產生再接著播，不歸零的話段與段之間會多出將近一秒。
     silences = (
         "<mstts:silence type='Leading-exact' value='0ms'/>"
@@ -143,10 +190,9 @@ def synthesize(
         method="POST",
         headers=_headers(config) | {"Content-Type": "application/ssml+xml", "X-Microsoft-OutputFormat": OUTPUT_FORMAT},
     )
-    with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as response:
-        audio = response.read()
+    audio = _fetch(request)
     if not audio:
-        raise RuntimeError("微軟語音服務回傳空的音檔")
+        raise SpeechError("微軟語音服務回傳空的音檔")
     return audio
 
 
