@@ -149,6 +149,69 @@ def test_a_voice_this_computer_does_not_have_is_not_a_change(at):
     assert (vault.folder() / "characters/red/voice.txt").read_text(encoding="utf-8").strip() == voice.id
 
 
+def voice():
+    return voices.by_character()[RED]
+
+
+def test_a_voice_chosen_on_one_computer_reaches_the_other(at):
+    """沒換過聲音的那台，備份時不能用舊的蓋掉。"""
+    old, new, other = (voices.find(name).id for name in ("曉臻", "雲哲", "曉雨"))
+    at("mac")
+    characters.save(RED, {"voice": old})
+    vault.backup()
+    at("windows")
+    characters.save(RED, {"voice": old})
+    vault.backup()
+    at("mac")
+    characters.save(RED, {"voice": new})
+    vault.backup()
+    at("windows")
+    assert "沒有蓋掉" in vault.backup() and said("newer") == ["赤鬼"] and said("pending") == []
+    vault.restore()
+    assert voice() == new and said("newer") == said("pending") == said("apart") == []
+    assert [path.read_text(encoding="utf-8").strip() for path in state.state_dir().glob("before-restore/*/characters/red/voice.txt")] == [old]
+    characters.save(RED, {"voice": other})  # 這台自己換的，照樣備份
+    assert "已經備份到 GitHub：赤鬼" in vault.backup()
+    at("mac")
+    vault.restore()
+    assert voice() == other
+
+
+@pytest.mark.parametrize("use", ["here", "backup"])
+def test_the_user_picks_the_voice_when_both_chose_one(at, use):
+    start, theirs, mine = (voices.find(name).id for name in ("曉臻", "雲哲", "曉雨"))
+    for computer in ("mac", "windows"):
+        at(computer)
+        characters.save(RED, {"voice": start})
+        vault.backup()
+    at("mac")
+    characters.save(RED, {"voice": theirs})
+    vault.backup()
+    at("windows")
+    characters.save(RED, {"voice": mine})
+    assert "兩台都改過" in vault.backup() and voice() == mine
+    vault.choose(RED, use)
+    after = mine if use == "here" else theirs
+    assert voice() == after and said("apart") == said("newer") == said("pending") == []
+    at("mac")
+    vault.restore()
+    assert voice() == after
+
+
+def test_a_voice_saved_with_windows_line_endings_is_the_same_voice(at, tmp_path):
+    at("mac")
+    characters.save(RED, {"voice": voices.find("雲哲").id})
+    vault.backup()
+    git("clone", "-q", tmp_path / "characters.git", tmp_path / "other")
+    path = tmp_path / "other" / f"{IN}characters/red/voice.txt"
+    path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
+    git("-C", tmp_path / "other", "-c", "core.autocrlf=false", "commit", "-qam", "CRLF")
+    git("-C", tmp_path / "other", "push", "-q")
+    vault.daily()
+    assert said("pending") == said("newer") == []
+    assert "備份成功" in vault.backup()
+
+
 def test_the_drawing_style_follows_the_same_rule(at, tmp_path):
     def write(text):
         (tmp_path / "dna.md").write_text(text, encoding="utf-8")

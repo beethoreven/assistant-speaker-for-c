@@ -102,22 +102,28 @@ class Unit:
     @property
     def fresh(self) -> bool:
         """備份裡沒有這個。以前備份過也一樣算：備份裡整個不見，不能當成要刪掉這台的。"""
-        saved = _contents(self.saved)
+        saved = self.contents()[1]
         return "character.p2lrt" not in saved if self.key != STYLE else not saved
 
+    def contents(self) -> tuple[merge.Files, merge.Files]:
+        """這台的、備份裡的。配的聲音記在 voice.json，不是角色資料夾裡的檔案，在這裡當成一個檔案一起比，才知道是哪一邊換的。
+        這台沒有配，或備份裡的這一版程式認不得，就不比：不算改過，也不蓋掉備份裡的。"""
+        here, saved = _content(self.here), _content(self.saved) if self.saved.is_dir() else {}
+        here.pop(VOICE, None)
+        saved.pop(VOICE, None)
+        voice = _saved_voice(self.saved)
+        if self.voice and (not voice or voices.known(voice)):
+            here[VOICE] = self.voice
+            if voice:
+                saved[VOICE] = voice
+        return here, saved
+
+    def read(self, name: str) -> bytes:
+        """這台的檔案，放進備份時的內容。"""
+        return f"{self.voice}\n".encode() if name == VOICE else (self.here / name).read_bytes()
+
     def compared(self, base: dict[str, merge.Files]) -> merge.Compared:
-        return merge.compare(_content(self.here), _contents(self.saved), {} if self.fresh else base.get(self.key, {}))
-
-    @property
-    def new_voice(self) -> bool:
-        """這台沒有配聲音，或選單上沒有原本的，都不算改過。"""
-        return bool(self.voice) and _saved_voice(self.saved) != self.voice
-
-
-def _contents(saved: Path) -> merge.Files:
-    found = _content(saved) if saved.is_dir() else {}
-    found.pop(VOICE, None)
-    return found
+        return merge.compare(*self.contents(), {} if self.fresh else base.get(self.key, {}))
 
 
 def _units() -> list[Unit]:
@@ -152,7 +158,7 @@ def status() -> dict:
         if found.both:
             apart.append({"id": unit.key, "name": unit.name})
             continue
-        if found.mine or unit.new_voice:
+        if found.mine:
             pending.append(unit.name)
         if found.theirs:
             newer.append(unit.name)
@@ -227,13 +233,15 @@ def _agree(learn: bool = False) -> None:
     for unit in _units():
         if unit.fresh:
             continue
-        here, saved = _content(unit.here), _contents(unit.saved)
-        base[unit.key] = merge.agreed(here, saved, before.get(unit.key, {}))
+        here, saved = unit.contents()
+        known = before.get(unit.key, {})
+        voice = {VOICE: known[VOICE]} if VOICE in known else {}  # 這次沒有比聲音的話，上次記的要留著
+        base[unit.key] = voice | merge.agreed(here, saved, known)
         if learn:
             where = unit.saved.relative_to(tree).as_posix()
             base[unit.key] = merge.learn(
                 here, saved, base[unit.key],
-                lambda name: github.git("hash-object", "--no-filters", str(unit.here / name), cwd=tree, check=True).stdout.strip(),
+                lambda name: confirm.blob(unit.read(name)),
                 lambda name: merge.blobs(github.git("log", "--raw", "--no-abbrev", "--format=", "--", f"{where}/{name}", cwd=tree, check=True).stdout))
     if base != before:
         merge.write(base, address())
@@ -333,9 +341,9 @@ def choose(key: str, use: str) -> str:
             if not unit or use not in ("here", "backup"):
                 raise BackupError("沒有這個角色。")
             if use == "here":
-                merge.write(merge.read() | {key: _contents(unit.saved)}, address())  # 備份的樣子看過了，不一樣的都算這台改的
+                merge.write(merge.read() | {key: unit.contents()[1]}, address())  # 備份的樣子看過了，不一樣的都算這台改的
                 return _backup(characters_too=True)
-            _take(unit, sorted({*_content(unit.here), *_contents(unit.saved)}))
+            _take(unit, sorted(set().union(*unit.contents())))
             _agree()
     except TimeoutError as error:
         raise BackupError("另一個備份正在執行，稍後再試。") from error
@@ -345,8 +353,15 @@ def choose(key: str, use: str) -> str:
 
 def _take(unit: Unit, names: list[str]) -> None:
     """用備份裡的換掉這台的這幾個檔案。原本的整份留在 before-restore/。"""
-    shutil.copytree(unit.here, merge.folder(time.strftime("%Y%m%d-%H%M%S"), "characters", unit.key), dirs_exist_ok=True)
+    kept = merge.folder(time.strftime("%Y%m%d-%H%M%S"), "characters", unit.key)
+    shutil.copytree(unit.here, kept, dirs_exist_ok=True)
+    if VOICE in names:
+        (kept / VOICE).write_bytes(unit.read(VOICE))
     for name in names:
+        if name == VOICE:
+            if voice := voices.known(_saved_voice(unit.saved)):
+                voices.remember(unit.key, voice)
+            continue
         source, target = unit.saved / name, unit.here / name
         if source.is_file():
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -368,14 +383,13 @@ def _give(unit: Unit, names: list[str]) -> None:
     """把這台的這幾個檔案放進備份。"""
     for name in names:
         source, target = unit.here / name, unit.saved / name
-        if source.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if name == VOICE:
+            target.write_bytes(unit.read(name))
+        elif source.is_file():
             shutil.copyfile(source, target)
         else:
             target.unlink(missing_ok=True)
-    if unit.new_voice:
-        unit.saved.mkdir(parents=True, exist_ok=True)
-        (unit.saved / VOICE).write_text(unit.voice + "\n", encoding="utf-8")
 
 
 NOT_SAVED = "個檔案沒有備份"
@@ -437,11 +451,13 @@ def _backup_once(characters_too: bool) -> tuple[str, str, dict[str, str]]:
         for unit in _units() if characters_too else ():
             found = unit.compared(base)
             if not found.both:
-                _give(unit, found.mine)
+                # 備份比較新的沒有蓋掉，本來就不一樣，不用核對
+                ours = [name for name in unit.contents()[0] if name not in found.theirs]
+                # 聲音沒換也重寫一次：Windows 寫的可能是 CRLF，代號一樣但檢查碼不同，核對會說不一樣
+                _give(unit, sorted({*found.mine, *(name for name in ours if name == VOICE)}))
                 place = unit.saved.relative_to(tree).as_posix()
                 written.append(place)
-                # 備份比較新的沒有蓋掉，本來就不一樣
-                sent |= {f"{place}/{name}": confirm.blob((unit.here / name).read_bytes()) for name in _content(unit.here) if name not in found.theirs}
+                sent |= {f"{place}/{name}": confirm.blob(unit.read(name)) for name in ours}
         changed = _stage(tree, written)
         if lost := _ignored(tree, "."):
             raise BackupError(f"這些檔案被 git 的忽略規則擋掉，沒有備份：{'、'.join(lost[:3])}")
