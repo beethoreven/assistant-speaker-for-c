@@ -202,7 +202,7 @@ def test_a_voice_saved_with_windows_line_endings_is_the_same_voice(at, tmp_path)
     at("mac")
     characters.save(RED, {"voice": voices.find("雲哲").id})
     vault.backup()
-    git("clone", "-q", tmp_path / "characters.git", tmp_path / "other")
+    git("clone", "-q", "-c", "core.autocrlf=false", tmp_path / "characters.git", tmp_path / "other")
     path = tmp_path / "other" / f"{IN}characters/red/voice.txt"
     path.write_bytes(path.read_bytes().replace(b"\n", b"\r\n"))
     git("-C", tmp_path / "other", "-c", "core.autocrlf=false", "commit", "-qam", "CRLF")
