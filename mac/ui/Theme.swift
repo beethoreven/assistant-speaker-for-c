@@ -399,11 +399,14 @@ private struct FoldStyle: DisclosureGroupStyle {
 struct Pill: ButtonStyle {
     enum Kind { case quiet, main, danger }
     var kind = Kind.quiet
+    /// 放在一行字旁邊的。
+    var small = false
 
-    func makeBody(configuration: Configuration) -> some View { Label(kind: kind, configuration: configuration) }
+    func makeBody(configuration: Configuration) -> some View { Label(kind: kind, small: small, configuration: configuration) }
 
     private struct Label: View {
         let kind: Kind
+        let small: Bool
         let configuration: ButtonStyleConfiguration
         @Environment(\.isEnabled) private var enabled
         @State private var hovering = false
@@ -411,9 +414,9 @@ struct Pill: ButtonStyle {
         var body: some View {
             let theme = Look.shared.theme
             let danger = kind == .danger || configuration.role == .destructive
-            configuration.label.font(.callout.weight(.medium)).lineLimit(1)
+            configuration.label.font((small ? Font.caption : .callout).weight(.medium)).lineLimit(1)
                 .foregroundStyle(kind == .main ? theme.onAccent : danger ? .red : theme.text)
-                .padding(.horizontal, 13).padding(.vertical, 6.5)
+                .padding(.horizontal, small ? 10 : 13).padding(.vertical, small ? 3 : 6.5)
                 .background(kind == .main ? AnyShapeStyle(theme.gradient) : AnyShapeStyle(danger ? Color.red.opacity(0.12) : theme.track.opacity(theme.dark ? 0.9 : 0.75)), in: Capsule())
                 .overlay(Capsule().fill(.white.opacity(hovering ? (theme.dark ? 0.08 : 0.25) : 0)).allowsHitTesting(false))
                 .shadow(color: kind == .main ? theme.glowColor : .clear, radius: 7)

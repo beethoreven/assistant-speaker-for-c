@@ -126,6 +126,11 @@ impl Chat {
     fn follow(&mut self, old: &str, new: &str) {
         for item in self.queue.iter_mut().filter(|item| item.session == old && item.state != Delivery::Delivered) {
             item.session = new.into();
+            if item.state == Delivery::Sending && item.text.starts_with('/') {
+                item.state = Delivery::Delivered; // 換對話的就是這個指令
+                item.delivered = Some(Instant::now());
+                continue;
+            }
             if item.state == Delivery::Waiting {
                 item.problem = "這句是換對話之前說的，先停著沒有送".into();
             }
@@ -269,12 +274,20 @@ impl Chat {
     }
 
     /// 把某個對話正在排隊的合成一段，標成正在送。同一時間只送一批，才知道哪些真的到了。
+    /// 斜線指令自己送一次：跟別的話合在一起就不會執行。
     fn take(&mut self, session: &str) -> Option<String> {
         let busy = self.queue.iter().any(|item| item.session == session && item.state == Delivery::Sending);
         let mut texts = Vec::new();
         for item in self.queue.iter_mut().filter(|item| !busy && item.session == session && item.state == Delivery::Waiting && item.problem.is_empty()) {
+            let alone = item.text.starts_with('/');
+            if alone && !texts.is_empty() {
+                break;
+            }
             item.state = Delivery::Sending;
             texts.push(item.text.clone());
+            if alone {
+                break;
+            }
         }
         (!texts.is_empty()).then(|| texts.join("\n\n"))
     }
@@ -681,6 +694,27 @@ mod tests {
         assert!(chat.work("a", WorkState::Done, None));
         // 接著在 Claude 裡直接打的
         assert!(!chat.work("a", WorkState::Thinking, Some("第一句\n\n第二句")));
+    }
+
+    #[test]
+    fn a_command_goes_out_on_its_own() {
+        let mut chat = Chat::default();
+        let (send, sent) = channel();
+        chat.open(1, info("a"), send.clone());
+        for text in ["第一句", "看 /Users/a", "/speak on", "第二句", "/clear"] {
+            chat.say("a", text);
+        }
+        status(&mut chat, 1, "idle");
+        for expected in [r"第一句\n\n看 /Users/a", "/speak on", "第二句", "/clear"] {
+            assert!(sent.try_recv().unwrap().contains(&format!("\"{expected}\"")), "{expected}");
+            assert!(sent.try_recv().is_err());
+            if expected != "/clear" {
+                chat.event(1, SessionEvent::Sent { id: 1, error: None });
+                chat.pump();
+            }
+        }
+        chat.open(2, SessionInfo { from: "a".into(), ..info("b") }, send); // 對話換掉了，就是 /clear 執行了
+        assert_eq!(states(&chat), [Delivery::Delivered; 5]);
     }
 
     #[test]

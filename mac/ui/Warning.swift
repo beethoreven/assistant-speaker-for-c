@@ -38,20 +38,22 @@ enum Missing: Equatable {
     }
 }
 
-/// 放在對話框標題的右邊。
+/// 放在對話框標題的右邊：紅字只說明哪個沒開，旁邊的「on」才是按鈕。
 struct WarningView: View {
     let session: String?
     @State private var working = false
 
     var body: some View {
         if let missing = Missing.now(for: session) {
-            Button {
-                working = true
-                Task { await missing.turnOn(); working = false }
-            } label: {
-                Text(missing.text).font(.caption.bold()).foregroundStyle(.red).contentShape(Rectangle())
+            HStack(spacing: 6) {
+                Text(missing.text).font(.caption.bold()).foregroundStyle(.red)
+                Button("on") {
+                    working = true
+                    Task { await missing.turnOn(); working = false }
+                }
+                .buttonStyle(Pill(kind: .main, small: true)).disabled(working).help("打開").accessibilityLabel("\(missing.text)，打開")
             }
-            .buttonStyle(.plain).disabled(working).fixedSize().help("點一下就打開").accessibilityLabel("\(missing.text)，點一下就打開")
+            .fixedSize()
         }
     }
 }

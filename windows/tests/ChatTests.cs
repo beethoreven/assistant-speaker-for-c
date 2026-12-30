@@ -60,6 +60,24 @@ public class ChatTests
     }
 
     [TestMethod]
+    public void A_command_goes_out_on_its_own()
+    {
+        chat.Open(1, Info("a"), Send);
+        foreach (var text in new[] { "第一句", "看 /Users/a", "/speak on", "第二句", "/clear" }) chat.Say("a", text);
+        Status(1, "idle");
+        foreach (var expected in new[] { @"第一句\n\n看 /Users/a", "/speak on", "第二句", "/clear" })
+        {
+            Assert.Contains($"\"{expected}\"", sent.Single());
+            if (expected == "/clear") break;
+            sent.Clear();
+            chat.Event(1, new SessionEvent.Sent(1, null));
+            chat.Pump();
+        }
+        chat.Open(2, Info("b") with { From = "a" }, Send); // 對話換掉了，就是 /clear 執行了
+        CollectionAssert.AreEqual(Enumerable.Repeat(Delivery.Delivered, 5).ToArray(), States);
+    }
+
+    [TestMethod]
     public void Nothing_is_lost_when_the_connection_or_the_app_goes_away()
     {
         chat.Open(1, Info("a"), Send);

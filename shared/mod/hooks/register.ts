@@ -27,12 +27,23 @@ async function tell($: EngineInterface, event: Record<string, unknown>, to = bri
   }
 }
 
+/** 執行斜線指令，例如 /speak on。Claude Code 不收「/」開頭的一般訊息，所以不是指令的（例如路徑）只能說明原因。 */
+async function run($: EngineInterface, prompt: string) {
+  const [, name, args = ''] = /^\/(\S+)\s*([\s\S]*)$/.exec(prompt) ?? []
+  if (name === undefined || !(await $.command.list()).some((one) => one.name === name)) throw '這個對話沒有這個指令。不是指令的話，開頭不能是「/」，前面加幾個字就可以送'
+  await $.command.run({ command: name, args })
+}
+
 /** 使用者親手在 App 裡輸入的，所以當成使用者自己說的話；對話正在忙就等它空下來。 */
 async function deliver($: EngineInterface, from: Child, id: number, prompt: string) {
   let error: string | null = null
   try {
-    const result = await $.prompt.submit({ text: prompt, asUser: true })
-    if ('drop' in result && result.drop) error = String(result.drop)
+    if (prompt.startsWith('/')) {
+      await run($, prompt)
+    } else {
+      const result = await $.prompt.submit({ text: prompt, asUser: true })
+      if ('drop' in result && result.drop) error = String(result.drop)
+    }
   } catch (reason) {
     error = String(reason)
   }

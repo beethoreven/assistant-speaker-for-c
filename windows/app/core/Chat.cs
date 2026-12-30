@@ -107,6 +107,7 @@ sealed class Chat(Func<double> now)
     /// <summary>同一個視窗換了對話（例如 /clear）：還沒送到的跟過去，但是先停著。那是對著換掉之前的內容說的，要不要再送由使用者決定。</summary>
     private void Follow(string old, string session)
     {
+        Change(q => q.Session == old && q.State == Delivery.Sending && q.Text.StartsWith('/'), q => q with { Session = session, State = Delivery.Delivered, Problem = "", Arrived = now() }); // 換對話的就是這個指令
         Change(q => q.Session == old && q.State != Delivery.Delivered, q => q with
         {
             Session = session, State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "這句是換對話之前說的，先停著沒有送" : q.Problem,
@@ -207,14 +208,17 @@ sealed class Chat(Func<double> now)
         Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { Problem = "" });
     }
 
-    /// <summary>把某個對話正在排隊的合成一段，標成正在送。同一時間只送一批，才知道哪些真的到了。</summary>
+    /// <summary>把某個對話正在排隊的合成一段，標成正在送。同一時間只送一批，才知道哪些真的到了。
+    /// 斜線指令自己送一次：跟別的話合在一起就不會執行。</summary>
     private string? Take(string session)
     {
         if (queue.Any(q => q.Session == session && q.State == Delivery.Sending)) return null;
         bool Ready(Queued q) => q.Session == session && q.State == Delivery.Waiting && q.Problem.Length == 0;
-        var texts = queue.Where(Ready).Select(q => q.Text).ToArray();
-        Change(Ready, q => q with { State = Delivery.Sending });
-        return texts.Length == 0 ? null : string.Join("\n\n", texts);
+        var ready = queue.Where(Ready).ToArray();
+        var batch = ready.TakeWhile((q, at) => at == 0 || !(q.Text.StartsWith('/') || ready[0].Text.StartsWith('/'))).ToArray();
+        var ids = batch.Select(q => q.Id).ToHashSet();
+        Change(q => ids.Contains(q.Id), q => q with { State = Delivery.Sending });
+        return batch.Length == 0 ? null : string.Join("\n\n", batch.Select(q => q.Text));
     }
 
     /// <summary>送給有空的對話。</summary>

@@ -18,13 +18,15 @@ record Missing(string Text, string Path, object Body)
     }
 }
 
+/// <summary>紅字只說明哪個沒開，旁邊的「on」才是按鈕。</summary>
 static class WarningView
 {
     private static Missing? Now(string? session) => Service.State is not { } state ? null : Missing.First(state.Features.Select(f => (f.Key, f.Name, f.On)), state.Speech.Sessions ?? [], session);
 
     public static UIElement Build(string? session) => new Live(() => Now(session)?.Text, () => Now(session) is not { } missing ? null
-        : new Button { Content = Kit.Caption(missing.Text).Ink("Bad").With(t => t.FontWeight = FontWeights.SemiBold), Style = (Style)Kit.Styles["Plain"] }
-            .Busy(() => Service.Act(missing.Path, missing.Body)).Tip("點一下就打開").Named($"{missing.Text}，點一下就打開"));
+        : Kit.Row(6, Kit.Caption(missing.Text).Ink("Bad").With(t => t.FontWeight = FontWeights.SemiBold),
+            new Button { Content = "on", Style = (Style)Kit.Styles["MainPill"], Height = 22, Padding = new(10, 0, 10, 1), FontSize = 11.5 }
+                .Busy(() => Service.Act(missing.Path, missing.Body)).Tip("打開").Named($"{missing.Text}，打開")));
 }
 
 /// <summary>開關可能在別的地方改（控制台、在對話裡輸入 /speak on），檔案一變就重新讀。由系統通知，不用一直查。</summary>

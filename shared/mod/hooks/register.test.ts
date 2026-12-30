@@ -1,8 +1,8 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 
-/** 假的對話和 App：pieces 是 App 送進來的東西，回傳對話那邊看到的。 */
-function pretend(on: Parameters<TestBody>[1], platform: string, pieces: { stream: string; text: string }[]) {
-  const seen = { opened: [] as string[][], closed: [] as unknown[], retries: 0, submitted: [] as unknown[], sent: [] as string[] }
+/** 假的對話和 App：pieces 是 App 送進來的東西，回傳對話那邊看到的。replies 是 App 要收到幾個回報才算說完。 */
+function pretend(on: Parameters<TestBody>[1], platform: string, pieces: { stream: string; text: string }[], replies = 1) {
+  const seen = { opened: [] as string[][], closed: [] as unknown[], retries: 0, submitted: [] as unknown[], ran: [] as unknown[], sent: [] as string[] }
   let session = 1
   let finish = () => {}
   let again = () => {}
@@ -43,13 +43,17 @@ function pretend(on: Parameters<TestBody>[1], platform: string, pieces: { stream
     return { value: pieces.shift() ?? { exit: { code: 0, signal: null } } } as never
   })
   on('process.send', (_, e) => {
-    seen.sent.push(e.text)
-    finish()
+    if (seen.sent.push(e.text) >= replies) finish()
     return { value: undefined } as never
   })
   on('prompt.submit', (_, e) => {
     seen.submitted.push(e)
     return { text: e.text }
+  })
+  on('command.list', () => ({ value: [{ name: 'speak', description: '', source: 'user' }] }) as never)
+  on('command.run', (_, e) => {
+    seen.ran.push([e.command, e.args])
+    return { text: '' }
   })
   return { seen, finished, retried, opens }
 }
@@ -68,6 +72,20 @@ test('what the person types in the app enters the conversation as their own word
   expect((seen.submitted[0] as { text: string }).text).toBe('今天做了什麼？')
   expect((seen.submitted[0] as { origin: { asUser?: boolean } }).origin.asUser).toBe(true)
   expect(JSON.parse(seen.sent[0] ?? '{}')).toEqual({ event: 'sent', id: 1, error: null })
+})
+
+test('a slash command is run, and what is not a command says why it was not sent', async ($, on) => {
+  const lines = ['/speak on', '/speak', '請用 /speak on', '/沒有這個指令', '/speak/on 是什麼'].map((prompt, id) => ({ stream: 'stdout', text: JSON.stringify({ id, prompt }) + '\n' }))
+  const { seen, finished } = pretend(on, 'macos', lines, lines.length)
+
+  await $.session.start({ cwd: '/code/a', surface: 'desktop', isInteractive: true })
+  await finished
+
+  expect(seen.ran).toEqual([['speak', 'on'], ['speak', '']])
+  expect(seen.submitted.map((e) => (e as { text: string }).text)).toEqual(['請用 /speak on'])
+  const problems = seen.sent.map((line) => JSON.parse(line)).sort((a, b) => a.id - b.id).map((one) => one.error)
+  expect(problems.slice(0, 3)).toEqual([null, null, null])
+  for (const problem of problems.slice(3)) expect(problem).toContain('沒有這個指令')
 })
 
 test('on Windows the program is found next to the folder this plugin is linked from, and the line is picked up again after an update', async ($, on) => {
