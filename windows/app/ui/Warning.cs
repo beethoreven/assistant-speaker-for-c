@@ -26,7 +26,7 @@ static class WarningView
     public static UIElement Build(string? session) => new Live(() => Now(session)?.Text, () => Now(session) is not { } missing ? null
         : Kit.Row(6, Kit.Caption(missing.Text).Ink("Bad").With(t => t.FontWeight = FontWeights.SemiBold),
             new Button { Content = "on", Style = (Style)Kit.Styles["MainPill"], Height = 22, Padding = new(10, 0, 10, 1), FontSize = 11.5 }
-                .Busy(() => Service.Act(missing.Path, missing.Body)).Tip("打開").Named($"{missing.Text}，打開")));
+                .Busy(() => Talk.TurnOn(missing.Path, missing.Body)).Tip("打開").Named($"{missing.Text}，打開")));
 }
 
 /// <summary>開關可能在別的地方改（控制台、在對話裡輸入 /speak on），檔案一變就重新讀。由系統通知，不用一直查。</summary>

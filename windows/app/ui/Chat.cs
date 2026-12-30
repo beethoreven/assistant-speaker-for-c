@@ -121,6 +121,18 @@ static class Talk
         Ui.Refresh();
         return back;
     }
+
+    /// <summary>對話框裡的「打開」和「on」：還在等、沒打開的原因都寫在對話框下面。</summary>
+    internal static async Task TurnOn(string path, object body)
+    {
+        void Say(string text)
+        {
+            Note = text;
+            Ui.Refresh();
+        }
+        var problem = await Service.TurnOn(path, body, () => Say(Service.Starting));
+        if (problem.Length > 0 || Note == Service.Starting) Say(problem);
+    }
 }
 
 static class ChatView
@@ -297,8 +309,7 @@ static class ChatView
         Kit.Callout("要先打開「跟人物對話」。它會在 Claude 的全域設定加上一個外掛和一個 hook，讓你在這裡說話、回答 Claude 的問題；隨時可以在控制台的「互動」關掉。"),
         Kit.Row(0, Kit.Spacer(), new Button { Content = "打開", Style = (Style)Kit.Styles["MainPill"] }.Busy(async () =>
         {
-            await Service.Act("/api/feature", new { key = "avatar_chat", on = true });
+            await Talk.TurnOn("/api/feature", new { key = "avatar_chat", on = true });
             App.Browse();
-            if (Service.Toast.Length > 0) App.Stage.Note(Service.Toast);
         })));
 }

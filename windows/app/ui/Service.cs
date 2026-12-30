@@ -284,6 +284,33 @@ static class Service
         await Refresh();
     }
 
+    public const string Starting = "背景服務啟動中，好了會自動打開。";
+    /// <summary>連不上時多久再試一次、最多等多久。更新之後背景服務會比 App 晚好，電腦忙的時候更久。</summary>
+    internal static (TimeSpan Pause, TimeSpan Limit) Patience { get; set; } = (TimeSpan.FromSeconds(0.5), TimeSpan.FromSeconds(60));
+
+    /// <summary>打開一個開關。連不上背景服務就等它，好了自己做完；開始等的時候叫一次 waiting。回傳沒打開的原因，打開了是空的。
+    /// 送到一半斷線的也會再送，所以只能用在重送沒有關係、等的時候不能再按的按鈕。</summary>
+    public static async Task<string> TurnOn(string path, object body, Action waiting)
+    {
+        var (problem, told, clock) = ("", false, Stopwatch.StartNew());
+        while (true)
+        {
+            try { await Post(path, body); }
+            catch (HttpRequestException) when (clock.Elapsed < Patience.Limit)
+            {
+                if (!told) waiting();
+                told = true;
+                await Task.Delay(Patience.Pause);
+                continue;
+            }
+            catch (HttpRequestException) { problem = "背景服務一直沒有啟動。到控制台的「設定」按「重新啟動」，再回來打開。"; }
+            catch (Exception error) { problem = Explain(error); }
+            break;
+        }
+        await Refresh();
+        return problem;
+    }
+
     /// <summary>金鑰檔防護的關掉和開放。由 App 直接執行後端的程式，背景服務不接受：那個服務 Claude 也連得到。</summary>
     public static async Task Credential(params string[] arguments)
     {

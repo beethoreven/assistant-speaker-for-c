@@ -94,6 +94,49 @@ public class ModelingTests
         Assert.IsNull(Service.Offline);
     }
 
+    // ---- 背景服務還沒好就按「打開」 ----
+
+    /// <summary>按一次「打開」。answer 收到的是第幾次送，回傳過程中對話框下面寫過的字，最後一個是做完之後的。</summary>
+    private static string[] TurnOn(Func<int, string> answer)
+    {
+        var (sent, before, notes) = (0, Service.Patience, new List<string>());
+        Service.Patience = (TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(200));
+        Talk.Note = "";
+        FakeService.Start(path =>
+        {
+            if (path != "/api/feature") return Task.FromException<string>(new HttpRequestException("沒有回應"));
+            notes.Add(Talk.Note);
+            return Task.FromResult(answer(++sent));
+        });
+        try { Talk.TurnOn("/api/feature", new { key = "avatar_chat", on = true }).Wait(); }
+        finally { Service.Patience = before; }
+        return [.. notes.Append(Talk.Note).Distinct()];
+    }
+
+    [TestMethod]
+    public void Turning_something_on_waits_for_the_service_and_then_finishes_by_itself()
+    {
+        CollectionAssert.AreEqual(new[] { "", Service.Starting }, TurnOn(round => round < 4 ? throw new HttpRequestException("No connection could be made") : "{}"));
+        Assert.AreEqual("", Talk.Note); // 好了就不能還寫著啟動中
+        Assert.HasCount(4, FakeService.Sent("/api/feature"));
+        Assert.HasCount(1, FakeService.Sent("/api/feature").Distinct());
+    }
+
+    [TestMethod]
+    public void A_service_that_never_starts_is_explained()
+    {
+        Assert.Contains("一直沒有啟動", TurnOn(_ => throw new HttpRequestException("No connection could be made")).Last());
+        Assert.IsGreaterThan(1, FakeService.Sent("/api/feature").Length);
+    }
+
+    [TestMethod]
+    public void A_service_that_says_no_is_not_asked_again()
+    {
+        CollectionAssert.AreEqual(new[] { "", "要先打開「桌面人物」。" }, TurnOn(_ => throw new ServiceError("要先打開「桌面人物」。")));
+        Assert.HasCount(1, FakeService.Sent("/api/feature"));
+        Talk.Note = "";
+    }
+
     // ---- 多久更新一次、什麼時候停 ----
 
     [TestMethod]
