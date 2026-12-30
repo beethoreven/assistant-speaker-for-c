@@ -341,6 +341,33 @@ struct Latest {
         await refresh()
     }
 
+    /// 從對話框打開一個開關。剛更新完，背景服務要一下子才會好：連不上就等它，好了自動完成，不用使用者再按一次。
+    /// 只用在「設成開」這種重送也沒關係的。
+    func turnOn(_ path: String, _ body: [String: Any]) async {
+        let talk = App.shared.stage?.talk
+        let starting = "背景服務啟動中，好了會自動打開。"
+        var problem = ""
+        let until = Date.now + 60
+        while true {
+            do {
+                try await post(path, body)
+                break
+            } catch let error as URLError where [.cannotConnectToHost, .networkConnectionLost].contains(error.code) {
+                guard Date.now < until else {
+                    problem = "背景服務一直沒有啟動。到控制台的「設定」按「重新啟動」，再回來打開。"
+                    break
+                }
+                talk?.note = starting
+                try? await Task.sleep(for: .milliseconds(500))
+            } catch {
+                problem = error.localizedDescription
+                break
+            }
+        }
+        await refresh()
+        if !problem.isEmpty { App.shared.stage?.note(problem) } else if talk?.note == starting { talk?.note = "" }
+    }
+
     /// 金鑰檔防護的關掉和開放。由 App 直接執行後端的程式，背景服務不接受：那個服務 Claude 也連得到。
     func credential(_ arguments: String...) async {
         do { say(try await Setup.shared.credential(arguments)) } catch { say(error.localizedDescription) }

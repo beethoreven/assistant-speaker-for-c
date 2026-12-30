@@ -26,8 +26,8 @@ enum Missing: Equatable {
 
     @MainActor func turnOn() async {
         switch self {
-        case .feature(let key, _): await Service.shared.act("/api/feature", ["key": key, "on": true])
-        case .speak(let session): await Service.shared.act("/api/speak/session", ["session": session, "on": true])
+        case .feature(let key, _): await Service.shared.turnOn("/api/feature", ["key": key, "on": true])
+        case .speak(let session): await Service.shared.turnOn("/api/speak/session", ["session": session, "on": true])
         }
     }
 

@@ -564,10 +564,9 @@ private struct ConnectView: View {
                 Button("打開") {
                     working = true
                     Task {
-                        await Service.shared.act("/api/feature", ["key": "avatar_chat", "on": true])
+                        await Service.shared.turnOn("/api/feature", ["key": "avatar_chat", "on": true])
                         App.shared.send("browse")
                         working = false
-                        if !Service.shared.toast.isEmpty { App.shared.stage?.note(Service.shared.toast) }
                     }
                 }
                 .buttonStyle(.borderedProminent).disabled(working)
