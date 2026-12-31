@@ -2,6 +2,7 @@
 
 mod audio;
 mod claude;
+mod load;
 mod log;
 mod login;
 mod render;
@@ -28,7 +29,7 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSData, NSNotification, NSNotificationCenter, NSPoint, NSRect, NSSize, NSString};
 use objc2_metal::MTLPixelFormat;
-use objc2_quartz_core::CAMetalLayer;
+use objc2_quartz_core::{CALayer, CAMetalLayer};
 use render::{Message, Notice, Surface};
 use serde::Deserialize;
 use serde_json::json;
@@ -825,15 +826,22 @@ pub fn run() {
     let panel = make_panel(&settings, mtm);
     let size = panel.frame().size;
     let (width, height) = ((size.width * PIXELS_PER_POINT) as u32, (size.height * PIXELS_PER_POINT) as u32);
-    let layer = CAMetalLayer::new();
-    layer.setDevice(Some(&metal));
-    layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
-    layer.setOpaque(false);
-    layer.setFramebufferOnly(false);
-    layer.setContentsScale(PIXELS_PER_POINT);
-    layer.setDrawableSize(NSSize::new(f64::from(width), f64::from(height)));
     let view = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), size));
-    view.setLayer(Some(&layer));
+    let layers = CALayer::new();
+    let [layer, spare] = [(); 2].map(|()| {
+        let layer = CAMetalLayer::new();
+        layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        layer.setOpaque(false);
+        layer.setFramebufferOnly(false);
+        layer.setContentsScale(PIXELS_PER_POINT);
+        layer.setDrawableSize(NSSize::new(f64::from(width), f64::from(height)));
+        layer.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), size));
+        layers.addSublayer(&layer);
+        layer
+    });
+    layer.setDevice(Some(&metal));
+    spare.setHidden(true);
+    view.setLayer(Some(&layers));
     view.setWantsLayer(true);
     // 人物直接由顯示晶片畫在自己的圖層上，按鈕另外疊在上面
     let stage = NSView::initWithFrame(NSView::alloc(mtm), NSRect::new(NSPoint::new(0.0, 0.0), size));
@@ -841,7 +849,7 @@ pub fn run() {
     panel.setContentView(Some(&stage));
 
     let (render, messages) = channel();
-    let surface = Surface { layer, width, height };
+    let surface = Surface { layer, spare, width, height };
     let metal = SendDevice(metal);
     thread::Builder::new()
         .name("render".into())

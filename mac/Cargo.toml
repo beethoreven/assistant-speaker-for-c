@@ -30,11 +30,11 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSObject", "NSOperation", "NSString", "NSURL",
 ] }
 objc2-metal = { version = "0.3.2", default-features = false, features = [
-    "std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLDrawable",
+    "std", "block2", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLDrawable",
     "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
-    "std", "objc2-core-foundation", "objc2-metal", "CALayer", "CAMetalLayer",
+    "std", "objc2-core-foundation", "objc2-metal", "CALayer", "CAMetalLayer", "CATransaction",
 ] }
 
 [target."cfg(unix)".dependencies]
