@@ -12,6 +12,8 @@ const SLOW: Duration = Duration::from_millis(30);
 const BUSY: u32 = 15;
 /// 塞滿時「畫好了」的通知要好幾秒才會來，所以還沒畫好的也要看。
 const HUNG: Duration = Duration::from_millis(250);
+/// 這麼久都沒畫好就不是忙，是壞了。
+const BROKEN: Duration = Duration::from_secs(2);
 /// 平常也會零星慢一張，連續這麼多張才算又忙起來。
 const NOT_CALM: u32 = 3;
 
@@ -20,6 +22,7 @@ pub struct Load {
     unfinished: VecDeque<Instant>,
     slow: u32,
     calm_since: Option<Instant>,
+    failed: bool,
 }
 
 impl Load {
@@ -41,22 +44,32 @@ impl Load {
         }
     }
 
+    /// 系統說這一張畫失敗了。
+    pub fn failed(&mut self) {
+        self.failed = true;
+    }
+
     pub fn unfinished(&self) -> usize {
         self.unfinished.len()
     }
 
     pub fn busy(&self, now: Instant) -> bool {
-        self.slow >= BUSY || self.hung(now)
+        self.slow >= BUSY || self.waited(now) > HUNG
     }
 
-    fn hung(&self, now: Instant) -> bool {
-        self.unfinished.front().is_some_and(|sent| now.duration_since(*sent) > HUNG)
+    pub fn broken(&self, now: Instant) -> bool {
+        self.failed || self.waited(now) > BROKEN
+    }
+
+    /// 最早送出去、還沒畫好的那張等了多久。
+    fn waited(&self, now: Instant) -> Duration {
+        self.unfinished.front().map_or(Duration::ZERO, |sent| now.duration_since(*sent))
     }
 
     /// 已經順了這麼久。
     pub fn calm_for(&self, now: Instant) -> Duration {
         match self.calm_since {
-            Some(since) if !self.hung(now) => now.duration_since(since),
+            Some(since) if self.waited(now) <= HUNG => now.duration_since(since),
             _ => Duration::ZERO,
         }
     }
@@ -99,6 +112,20 @@ mod tests {
         assert!(load.busy(now + Duration::from_millis(300)));
         load.finished(now, now + Duration::from_millis(300));
         assert_eq!(load.unfinished(), 1);
+    }
+
+    #[test]
+    fn slow_is_not_broken_but_never_finishing_or_failing_is() {
+        let mut load = Load::default();
+        let now = draw(&mut load, Instant::now(), 60, 1500);
+        assert!(load.busy(now) && !load.broken(now));
+        load.sent(now);
+        assert!(!load.broken(now + Duration::from_millis(1900)));
+        assert!(load.broken(now + Duration::from_millis(2100)));
+        load.finished(now, now + Duration::from_millis(2200));
+        assert!(!load.broken(now + Duration::from_millis(2200)));
+        load.failed();
+        assert!(load.broken(now));
     }
 
     #[test]

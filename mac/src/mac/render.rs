@@ -14,7 +14,7 @@ use block2::RcBlock;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_metal::{
-    MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue, MTLCopyAllDevices, MTLCreateSystemDefaultDevice,
+    MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder, MTLCommandQueue, MTLCopyAllDevices, MTLCreateSystemDefaultDevice,
     MTLDevice, MTLDrawable, MTLOrigin, MTLSize, MTLTexture,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
@@ -120,6 +120,12 @@ fn other_device(usual: u64) -> Option<Retained<ProtocolObject<dyn MTLDevice>>> {
     MTLCopyAllDevices().iter().find(|device| device.registryID() != usual)
 }
 
+struct Finished {
+    sent: Instant,
+    at: Instant,
+    failed: bool,
+}
+
 struct Gpu {
     metal: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
@@ -127,8 +133,8 @@ struct Gpu {
     target: *mut GpuRenderTarget,
     pages: Vec<u32>,
     load: Load,
-    /// 每一張畫好時送來：什麼時候送出去、什麼時候畫好。送的是系統的執行緒。
-    finished: (Sender<(Instant, Instant)>, Receiver<(Instant, Instant)>),
+    /// 每一張畫好時送來。送的是系統的執行緒。
+    finished: (Sender<Finished>, Receiver<Finished>),
 }
 
 // Metal 的物件可以跨執行緒使用；`Gpu` 不能複製，同一時間只有一條執行緒擁有它。
@@ -168,8 +174,11 @@ impl Gpu {
     /// 記下畫好的，回傳有幾張。
     fn collect(&mut self) -> u32 {
         let mut count = 0;
-        for (sent, at) in self.finished.1.try_iter() {
-            self.load.finished(sent, at);
+        for one in self.finished.1.try_iter() {
+            self.load.finished(one.sent, one.at);
+            if one.failed {
+                self.load.failed();
+            }
             count += 1;
         }
         count
@@ -226,8 +235,9 @@ impl Gpu {
             buffer.presentDrawable(drawable);
         }
         let finished = self.finished.0.clone();
-        let done = RcBlock::new(move |_: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-            let _ = finished.send((started, Instant::now()));
+        let done = RcBlock::new(move |buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
+            let failed = unsafe { buffer.as_ref() }.status() == MTLCommandBufferStatus::Error;
+            let _ = finished.send(Finished { sent: started, at: Instant::now(), failed });
         });
         unsafe { buffer.addCompletedHandler(RcBlock::as_ptr(&done)) };
         self.load.sent(started);
@@ -255,7 +265,7 @@ struct Chips {
     settling: Option<u32>,
     /// 正在背景準備另一顆：叫醒它、解開貼圖要好幾秒，這段時間照樣用原本那顆畫。
     preparing: Option<Receiver<Result<Option<Gpu>, String>>>,
-    /// 沒有另一顆，或是用不了。
+    /// 沒有另一顆，或是用不了。重新打開 App 才會再試。
     alone: bool,
     probed: Instant,
 }
@@ -273,6 +283,11 @@ impl Chips {
     fn draw(&mut self, actor: &Actor, surface: &Surface) -> bool {
         let (now, size) = (Instant::now(), (surface.width, surface.height));
         let done = (self.usual.collect(), self.other.as_mut().map_or(0, Gpu::collect));
+        if let Some(other) = self.other.as_ref().filter(|other| self.away && other.load.broken(now)) {
+            log(format!("{} 沒有反應，換回 {}，重新打開之前不再用它", other.metal.name(), self.usual.metal.name()));
+            self.rest(surface);
+            self.give_up();
+        }
         if let Some(count) = &mut self.settling {
             *count += if self.away { done.1 } else { done.0 };
             if *count >= SETTLED {
@@ -333,11 +348,13 @@ impl Chips {
         } else {
             show(&surface.spare, false);
             surface.spare.setDevice(None);
-            self.other = None;
+            if let Some(other) = self.other.take() {
+                thread::spawn(move || drop(other)); // 它如果壞了，放掉也可能卡住
+            }
         }
     }
 
-    /// 人物收起來了：不用等，直接換回平常那顆。
+    /// 人物收起來，或另一顆壞了：不用等，直接換回平常那顆。
     fn rest(&mut self, surface: &Surface) {
         self.preparing = None;
         if self.other.is_some() {
