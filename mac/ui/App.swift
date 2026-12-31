@@ -70,6 +70,10 @@ private struct Update: Decodable {
         let from: String
         let to: String
     }
+    struct Started: Decodable {
+        let id: String
+        let text: String
+    }
     let state: AppState?
     let saying: Saying?
     let caption: String?
@@ -77,8 +81,8 @@ private struct Update: Decodable {
     let note: String?
     /// 沒送出去的話，還給使用者。
     let unsent: String?
-    /// 剛從這裡開始的對話。
-    let started: String?
+    /// 剛從這裡開始的對話，和從這裡說的第一句。
+    let started: Started?
     /// 同一個視窗換了對話。
     let moved: Moved?
     let library: [Conversation]?
@@ -111,7 +115,7 @@ typealias Act = @Sendable @convention(c) (UnsafePointer<CChar>) -> Void
         if let text = update.caption { stage?.caption.read(text) }
         if update.quiet == true { stage?.caption.quiet() }
         if let library = update.library { stage?.talk.library = library }
-        if let started = update.started { stage?.talk.began(started) }
+        if let started = update.started { stage?.talk.began(started.id, words: started.text) }
         if let moved = update.moved { stage?.talk.moved(from: moved.from, to: moved.to) }
         if let unsent = update.unsent { stage?.talk.giveBack(unsent) }
         if update.look == true { Look.shared.reload() }

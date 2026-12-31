@@ -573,7 +573,13 @@ def act(path: str, body: dict) -> tuple[int, dict]:
         session = str(body.get("session", ""))
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", session) or not isinstance(body.get("on"), bool):
             return 400, {"error": "沒有這個對話。"}
-        state.set_speak_mode(session, "on" if body["on"] else "off")
+        if body["on"]:
+            state.set_speak_mode(session, "on")
+        else:
+            state.silence(session)
+            starts = [e for e in _events() if e.get("event") == "speak_start"]
+            if starts and starts[-1].get("session_id") == session:  # 正在念的是別的對話就不要打斷
+                speech.stop()
         return 200, {"ok": True}
     if path == "/api/speak/stop":
         return 200, {"ok": speech.stop()}

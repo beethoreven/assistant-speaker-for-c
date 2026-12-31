@@ -42,7 +42,7 @@ static class InteractionPage
         IEnumerable<Known> Off() => All().Where(k => !Speaking().Contains(k.Id));
 
         var add = Kit.Menu("加一個對話", () => Off().Take(25).Select(k => new Kit.Entry($"{Shorten(k.Name)}　{k.Place}", () => Ui.Run(() => Set(k.Id, true))))).Unless(() => !Off().Any());
-        return Kit.Card("哪些對話要念出來", "只列開著的，關掉就會從這裡消失。在人物旁邊問的，回覆一定會說出來，不用另外打開。", add,
+        return Kit.Card("哪些對話要念出來", "只列開著的，關掉就會從這裡消失。在人物旁邊問的，回覆一定會說出來，不用另外打開；做到一半關掉的，那一次只有字幕。", add,
             new Live(() => All().Where(k => Speaking().Contains(k.Id)).Select(k => new { k, status = App.Status(k.Id) }), () =>
             {
                 var on = All().Where(k => Speaking().Contains(k.Id)).ToArray();

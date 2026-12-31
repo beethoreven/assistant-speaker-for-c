@@ -56,7 +56,7 @@ private struct SpokenSessions: View {
         let all = known
         let on = all.filter { speaking.contains($0.id) }
         let off = all.filter { !speaking.contains($0.id) }
-        Card(title: "哪些對話要念出來", note: "只列開著的，關掉就會從這裡消失。在人物旁邊問的，回覆一定會說出來，不用另外打開。") {
+        Card(title: "哪些對話要念出來", note: "只列開著的，關掉就會從這裡消失。在人物旁邊問的，回覆一定會說出來，不用另外打開；做到一半關掉的，那一次只有字幕。") {
             Menu("加一個對話") {
                 ForEach(off.prefix(25)) { item in Button("\(item.name)　\(item.place)") { set(item.id, true) } }
             }

@@ -63,8 +63,8 @@ static class Talk
 
     public static Category? Find(string id) => Categories().Find(c => c.Id == id);
 
-    /// <summary>不在任何對話裡的話：對話封存或刪掉了，或新對話還沒有開始。清單還沒讀完之前不判斷。</summary>
-    public static Queued[] Stranded() => !App.Browsed ? [] : [.. App.State.Queue.Where(q => (q.State is Delivery.Waiting or Delivery.Unsure || q.First)
+    /// <summary>不在任何對話裡的話：對話封存或刪掉了。清單還沒讀完之前不判斷。</summary>
+    public static Queued[] Stranded() => !App.Browsed ? [] : [.. App.State.Queue.Where(q => q.State is Delivery.Waiting or Delivery.Unsure
         && App.Library.All(c => c.Id != q.Session) && App.State.Sessions.All(s => s.Id != q.Session))];
 
     // ---- 送出 ----
@@ -116,7 +116,6 @@ static class Talk
     {
         var back = Sent == words && Text.Length == 0;
         if (back) Text = words;
-        else Note += "\n那句話留在選分類的那一頁。";
         if (Sent == words) Sent = null;
         Ui.Refresh();
         return back;
@@ -182,7 +181,7 @@ static class ChatView
 
     /// <summary>不在任何對話裡的話。只能從分類走到對話，所以要列在這裡，不然看不到也取消不了。</summary>
     private static UIElement? Stranded(Queued[] items) => items.Length == 0 ? null : Kit.Column(6, Kit.Line(),
-        Kit.Column(1, Kit.Callout("還沒送到的話"), Kit.Caption("新對話還沒有開始，或對話封存、刪掉了。在 Claude 改過內容才送出的，這裡認不出來，按「不送了」就好。").Muted()),
+        Kit.Column(1, Kit.Callout("還沒送到的話"), Kit.Caption("對話封存或刪掉了，可以複製到別的對話，或按「不送了」。").Muted()),
         Scroll(items.Select(item => (UIElement)Kit.Row(10,
             Kit.Column(1, Kit.Caption(item.Text.ReplaceLineEndings(" ")).One(), Reason(item) is { Length: > 0 } reason ? Kit.Small(reason).Ink("Warn").One() : null).Fill().Tip($"{item.Text}\n\n{Reason(item)}".Trim()),
             Small("複製", () =>

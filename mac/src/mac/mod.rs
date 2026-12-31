@@ -374,7 +374,6 @@ impl Controller {
     fn start(&self, folder: PathBuf, text: String) {
         let mut known = library::running(&library::home());
         known.extend(self.ivars().state.borrow().library.iter().map(|conversation| conversation.id.clone()));
-        let session = self.chat(|chat| chat.start(&text, known));
         let (link, whole) = claude::begin(&folder, &text);
         thread::spawn(move || {
             let result = claude::open(&link);
@@ -383,31 +382,21 @@ impl Controller {
                     if !whole {
                         copy(&text);
                     }
-                    let how = if whole { PLACED } else { COPIED };
-                    controller.chat(|chat| chat.placed(&session, how));
-                    ui::update(&json!({"note": how}));
+                    controller.chat(|chat| chat.start(&text, known));
+                    ui::update(&json!({"note": if whole { PLACED } else { COPIED }}));
                 }
                 Err(error) => {
-                    controller.chat(|chat| chat.could_not_open(&session, &error));
-                    controller.give_back(&session, &error);
+                    ui::update(&json!({"note": error}));
+                    ui::update(&json!({"unsent": text}));
                 }
             });
         });
     }
 
-    /// 新對話沒有開成。輸入框放不回去的，那句話就留在排隊裡，在選分類的那一頁看得到。
-    fn give_back(&self, session: &str, reason: &str) {
-        ui::update(&json!({"note": reason}));
-        let first = self.ivars().state.borrow().chat.queue().iter().find(|item| item.session == session).map(|item| item.text.clone());
-        if let Some(text) = first {
-            ui::update(&json!({"unsent": text}));
-        }
-    }
-
     /// 從 App 開的新對話，使用者在 Claude 送出第一句了。
     fn began(&self) {
-        if let Some(id) = self.chat(Chat::take_started) {
-            ui::update(&json!({"started": id}));
+        if let Some((id, text)) = self.chat(Chat::take_started) {
+            ui::update(&json!({"started": {"id": id, "text": text}}));
             browse();
         }
     }

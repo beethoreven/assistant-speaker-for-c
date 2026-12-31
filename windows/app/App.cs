@@ -396,35 +396,26 @@ static class App
     public static void Start(string folder, string text)
     {
         var known = Library.Select(c => c.Id).Concat(Conversations.Running(Store.Home)).ToHashSet();
-        var session = With(c => c.Start(text, known));
         var (link, whole) = Claude.Begin(folder, text);
         try
         {
             Claude.Open(link);
             if (!whole && !Ui.Copy(text)) throw new ServiceError("Claude 打開了，可是這句話太長，要用複製的，剪貼簿卻被別的程式占著。請再送一次。");
-            var how = whole ? Placed : Copied;
-            With(c => c.Placed(session, how));
-            Stage.Note(how);
+            With(c => c.Start(text, known));
+            Stage.Note(whole ? Placed : Copied);
         }
         catch (ServiceError problem)
         {
-            With(c => c.CouldNotOpen(session, problem.Message));
-            GiveBack(session, problem.Message);
+            var kept = Talk.GiveBack(text) ? "" : Ui.Copy(text) ? "\n那句話已經幫你複製。" : $"\n剪貼簿被別的程式占著，沒辦法幫你複製。那句話是：{text}";
+            Stage.Note(problem.Message + kept);
         }
-    }
-
-    /// <summary>新對話沒有開成。輸入框放不回去的，那句話就留在排隊裡，在選分類的那一頁看得到。</summary>
-    private static void GiveBack(string session, string reason)
-    {
-        Stage.Note(reason);
-        if (chat.Queue.FirstOrDefault(q => q.Session == session) is { } first && Talk.GiveBack(first.Text)) With(c => c.Cancel(first.Id));
     }
 
     /// <summary>從 App 開的新對話，使用者在 Claude 送出第一句了。</summary>
     private static void Began()
     {
-        if (chat.TakeStarted() is not { } id) return;
-        Talk.Began(id, chat.Queue.FirstOrDefault(q => q.Session == id)?.Text ?? "");
+        if (chat.TakeStarted() is not (var id, var text)) return;
+        Talk.Began(id, text);
         Browse();
     }
 

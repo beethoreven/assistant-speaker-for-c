@@ -105,7 +105,7 @@ def main(argv: list[str]) -> int:
         print("已設定：下一則回覆會念出來。")
         _switch_note()
     elif command == "off":
-        state.set_speak_mode(session_id, "off")
+        state.silence(session_id)
         speech.stop()
         print("已關閉這個 session 的朗讀。")
     elif command == "stop":
@@ -145,7 +145,7 @@ def main(argv: list[str]) -> int:
             print(f"句子間停頓已設為 {pause} 毫秒，下一次朗讀開始生效。")
     elif command == "status":
         mode = state.speak_mode(session_id)
-        label = {"on": "每則都念", "once": "只念下一則", "next-pending": "只念下一則", "off": "關閉"}.get(mode, mode)
+        label = {"on": "每則都念", "once": "只念下一則", "next-pending": "只念下一則", "off": "關閉", "silent": "關閉"}.get(mode, mode)
         print(f"這個 session 的朗讀：{label}，聲音 {voices.saved().name}，語速 {state.speech_rate()}，句子間停頓 {state.pause_ms()} 毫秒")
         _voice_note()
         if mode != "off":

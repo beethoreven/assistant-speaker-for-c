@@ -15,9 +15,10 @@ const SHOW_DELIVERED: Duration = Duration::from_secs(5 * 60);
 /// 比對「剛送出的話」時只看開頭這麼多字，太長的內容不用整份傳來傳去。
 const COMPARE: usize = 2000;
 /// 對話一直沒有接上，排著的話最多等這麼久。放久的話不能哪天突然自己送出去。
+/// 從 App 開的新對話也只認這麼久：之後才出現的同一句話，多半不是從這裡開的那一個。
 const PATIENCE: Duration = Duration::from_secs(10 * 60);
-/// 新對話的編號由 Claude Code 決定，認出來之前 `session` 先用這個開頭的代號。
-pub const NEW: &str = "new-";
+/// 舊版把新對話的第一句也放進排隊，編號用這個開頭的代號。
+const OLD_NEW: &str = "new-";
 
 struct Session {
     connection: u64,
@@ -46,7 +47,7 @@ pub struct Queued {
     pub text: String,
     #[serde(default)]
     pub state: Delivery,
-    /// 送不進去的原因；有原因的先停著，等情況變了再送。新對話的第一句則是說明要在 Claude 做什麼。
+    /// 送不進去的原因；有原因的先停著，等情況變了再送。
     #[serde(default)]
     pub problem: String,
     #[serde(skip)]
@@ -59,13 +60,13 @@ struct Ask {
     answer: Sender<Value>,
 }
 
-/// 從 App 開的新對話，使用者還沒在 Claude 送出第一句。
+/// 從 App 開的新對話。第一句由使用者在 Claude 送出，不排隊；記著只是為了認出是哪一個對話。
 struct Fresh {
-    /// 先用的代號。
-    session: String,
     text: String,
     /// 那時候已經有的對話。
     known: HashSet<String>,
+    /// 照時鐘算，電腦睡著的時間也算在裡面。
+    since: SystemTime,
 }
 
 /// 使用者按下的回答。
@@ -85,8 +86,8 @@ pub struct Chat {
     asks: Vec<Ask>,
     queue: Vec<Queued>,
     fresh: Vec<Fresh>,
-    /// 剛認出來、還沒處理的那一個。
-    started: Option<String>,
+    /// 剛認出來、還沒處理的那一個，和從 App 說的第一句。
+    started: Option<(String, String)>,
     /// 正在處理的這一輪是從 App 問的。
     mine: HashSet<String>,
     /// 有話要送、還沒接上的對話，從什麼時候開始等。照時鐘算，電腦睡著的時間也算在裡面。
@@ -187,44 +188,23 @@ impl Chat {
         self.queue.push(Queued { id, session, text, state: Delivery::Waiting, problem: String::new(), delivered: None });
     }
 
-    /// 開新對話：第一句話放進 Claude 的輸入框，由使用者在那裡送出。回傳先用的代號。
-    pub fn start(&mut self, text: &str, mut known: HashSet<String>) -> String {
+    /// Claude 的新對話打開了，第一句在那裡的輸入框，由使用者送出：不排隊，只記著好認出是哪一個對話。
+    pub fn start(&mut self, text: &str, mut known: HashSet<String>) {
         known.extend(self.sessions.iter().map(|session| session.info.session.clone()));
-        let session = format!("{NEW}{}", self.next());
-        self.say(&session, text);
-        let text = self.take(&session).unwrap_or_default();
-        self.fresh.push(Fresh { session: session.clone(), text, known });
-        session
-    }
-
-    /// Claude 打開了；`how` 說明接下來要在那裡做什麼。
-    pub fn placed(&mut self, session: &str, how: &str) {
-        for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Sending) {
-            item.problem = how.into();
-        }
+        self.fresh.push(Fresh { text: text.trim().into(), known, since: SystemTime::now() });
     }
 
     /// 打不開 Claude，所以確定沒送到。
     pub fn could_not_open(&mut self, session: &str, problem: &str) {
-        self.fresh.retain(|one| one.session != session);
         // 已經接上的對話正在送的不能動，會變成送兩次
-        let unsent = |item: &&mut Queued| item.state == Delivery::Waiting || (item.state == Delivery::Sending && item.session.starts_with(NEW));
-        for item in self.queue.iter_mut().filter(|item| item.session == session).filter(unsent) {
-            item.state = Delivery::Waiting;
+        for item in self.queue.iter_mut().filter(|item| item.session == session && item.state == Delivery::Waiting) {
             item.problem = problem.into();
         }
     }
 
-    /// 還沒送出去的、不確定有沒有送到的，使用者可以不送了。新對話的第一句還在 Claude 的輸入框裡，也可以。
+    /// 還沒送出去的、不確定有沒有送到的，使用者可以不送了。
     pub fn cancel(&mut self, id: u64) {
-        let Self { queue, fresh, .. } = self;
-        queue.retain(|item| {
-            let keep = item.id != id || item.state == Delivery::Delivered || (item.state == Delivery::Sending && !item.session.starts_with(NEW));
-            if !keep {
-                fresh.retain(|one| one.session != item.session);
-            }
-            keep
-        });
+        self.queue.retain(|item| item.id != id || matches!(item.state, Delivery::Delivered | Delivery::Sending));
     }
 
     /// 不確定的那一句，使用者說再送一次。
@@ -250,12 +230,11 @@ impl Chat {
     /// 上次關掉 App 時還沒送到的。一律停著等使用者決定，不自己送：送出去的會當成使用者親口說的，
     /// 而檔案裡的內容別的程式也寫得進去，只有他現在按下去的才算數。
     pub fn restore(&mut self, queue: Vec<Queued>) {
-        self.queue = queue.into_iter().filter(|item| item.state != Delivery::Delivered).collect();
+        // 新對話的第一句只能由使用者在 Claude 送出，留著也沒有地方可以送
+        self.queue = queue.into_iter().filter(|item| item.state != Delivery::Delivered && !item.session.starts_with(OLD_NEW)).collect();
         for item in &mut self.queue {
             if item.state == Delivery::Waiting {
                 item.problem = "App 重開過，這句還沒有送".into();
-            } else if item.session.starts_with(NEW) {
-                item.problem = "App 重開過，認不出這個新對話開始了沒有".into();
             }
             item.state = Delivery::Unsure;
         }
@@ -312,7 +291,7 @@ impl Chat {
 
     /// 等太久、還沒接上的對話。有原因停著的也算：不然哪天對話接上了，還是會自己送出去。
     pub fn late(&mut self, now: SystemTime) -> Vec<String> {
-        let stuck = |item: &&Queued| item.state == Delivery::Waiting && !item.session.starts_with(NEW) && self.status(&item.session).is_none();
+        let stuck = |item: &&Queued| item.state == Delivery::Waiting && self.status(&item.session).is_none();
         let waiting: HashSet<String> = self.queue.iter().filter(stuck).map(|item| item.session.clone()).collect();
         self.since.retain(|session, _| waiting.contains(session));
         let mut waited = |session: &String| {
@@ -375,12 +354,12 @@ impl Chat {
             return false;
         };
         // 那時候已經有的對話，是使用者自己剛好說了同一句。送出之前在後面多打幾個字的也算
+        let now = SystemTime::now();
+        self.fresh.retain(|one| now.duration_since(one.since).is_ok_and(|waited| waited < PATIENCE));
         let find = |same: fn(&str, &str) -> bool| self.fresh.iter().position(|one| !one.known.contains(id) && same(&words, &opening(&one.text)));
         if let Some(at) = find(|said, first| said == first).or_else(|| find(|said, first| said.starts_with(first))) {
             let one = self.fresh.remove(at);
-            self.queue.iter_mut().filter(|item| item.session == one.session).for_each(|item| item.session = id.into());
-            self.arrived(id, Delivery::Sending);
-            self.started = Some(id.into());
+            self.started = Some((id.into(), one.text));
             self.mine.insert(id.into());
             return true;
         }
@@ -422,7 +401,7 @@ impl Chat {
         }
     }
 
-    pub fn take_started(&mut self) -> Option<String> {
+    pub fn take_started(&mut self) -> Option<(String, String)> {
         self.started.take()
     }
 
@@ -845,8 +824,6 @@ mod tests {
         chat.close(1);
         chat.say("b", "打不開");
         chat.could_not_open("b", "打不開");
-        let first = chat.start("開新對話", HashSet::new());
-        chat.could_not_open(&first, "打不開");
         let now = SystemTime::now();
         assert!(chat.late(now).is_empty());
         assert!(chat.late(now - PATIENCE).is_empty()); // 時鐘往回調過，從那時候重新算
@@ -854,7 +831,7 @@ mod tests {
         late.sort();
         assert_eq!(late, ["a", "b"]);
         late.iter().for_each(|session| chat.give_up(session));
-        assert_eq!(states(&chat), [Delivery::Unsure, Delivery::Unsure, Delivery::Waiting]); // 新對話的第一句沒有地方可以自己送
+        assert_eq!(states(&chat), [Delivery::Unsure, Delivery::Unsure]);
         chat.open(2, info("a"), send);
         status(&mut chat, 2, "idle");
         assert!(sent.try_recv().is_err());
@@ -864,7 +841,7 @@ mod tests {
     fn clearing_a_conversation_takes_the_words_along_but_does_not_send_them() {
         let mut chat = Chat::default();
         let (send, sent) = channel();
-        let first = chat.start("開始吧", HashSet::new());
+        chat.start("開始吧", HashSet::new());
         chat.open(1, info("old"), send.clone());
         for text in ["正在送", "排著"] {
             chat.say("old", text);
@@ -876,9 +853,9 @@ mod tests {
         status(&mut chat, 2, "idle");
         assert!(sent.try_recv().is_err());
         let now: Vec<_> = chat.queue().iter().map(|item| (item.session.as_str(), item.state, item.problem.as_str())).collect();
-        assert_eq!(now, [(first.as_str(), Delivery::Sending, ""), ("new", Delivery::Unsure, ""), ("new", Delivery::Unsure, "這句是換對話之前說的，先停著沒有送")]);
+        assert_eq!(now, [("new", Delivery::Unsure, ""), ("new", Delivery::Unsure, "這句是換對話之前說的，先停著沒有送")]);
         assert!(!chat.work("new", WorkState::Thinking, Some("開始吧"))); // 換過去的不是從這裡開的新對話
-        let id = chat.queue()[2].id;
+        let id = chat.queue()[1].id;
         chat.again(id);
         chat.pump();
         assert!(sent.try_recv().unwrap().contains("排著"));
@@ -908,7 +885,7 @@ mod tests {
     #[test]
     fn a_queue_saved_by_an_older_version_is_still_read() {
         let old = r#"[{"id": 1, "session": "a", "text": "排著", "state": "waiting", "problem": ""}, {"id": 2, "session": "a", "text": "在送", "state": "sending", "problem": ""},
-            {"id": 3, "session": "b", "text": "停著", "state": "waiting", "problem": "原因"}]"#;
+            {"id": 3, "session": "b", "text": "停著", "state": "waiting", "problem": "原因"}, {"id": 4, "session": "new-1", "text": "新對話的第一句", "state": "sending", "problem": ""}]"#;
         let mut chat = Chat::default();
         chat.restore(serde_json::from_str(old).unwrap());
         let read: Vec<_> = chat.queue().iter().map(|item| (item.text.as_str(), item.state, item.problem.as_str())).collect();
@@ -940,48 +917,32 @@ mod tests {
     fn a_new_conversation_is_recognised_when_the_person_sends_it_in_claude() {
         let mut chat = Chat::default();
         chat.open(1, info("linked"), channel().0); // 接著線，但是不在清單上
-        let session = chat.start("開始吧", set(&["known"]));
-        chat.placed(&session, "按 Enter");
-        assert_eq!((states(&chat), chat.queue()[0].problem.as_str()), (vec![Delivery::Sending], "按 Enter"));
+        chat.start("開始吧", set(&["known"]));
+        assert!(chat.queue().is_empty() && chat.unsent().is_empty()); // 由使用者在 Claude 送出，這裡不排隊
         assert!(!chat.work("other", WorkState::Thinking, Some("別的話")));
         for id in ["known", "linked"] {
             assert!(!chat.work(id, WorkState::Thinking, Some("開始吧"))); // 早就有的對話剛好說了同一句
         }
         assert!(chat.work("new", WorkState::Thinking, Some("開始吧")));
-        assert_eq!(chat.take_started().as_deref(), Some("new"));
-        let item = &chat.queue()[0];
-        assert_eq!((item.session.as_str(), item.state, item.problem.as_str()), ("new", Delivery::Delivered, ""));
+        assert_eq!(chat.take_started(), Some(("new".into(), "開始吧".into())));
         assert_eq!(chat.take_started(), None);
+        assert!(chat.queue().is_empty());
         assert!(chat.work("new", WorkState::Asking, None));
         assert!(!chat.work("later", WorkState::Thinking, Some("開始吧"))); // 只認一次
-
-        let failed = chat.start("開不起來", HashSet::new());
-        chat.could_not_open(&failed, "原因");
-        assert!(!chat.work("x", WorkState::Thinking, Some("開不起來")));
-        assert_eq!((chat.queue()[1].state, chat.queue()[1].problem.as_str()), (Delivery::Waiting, "原因"));
-        let id = chat.queue()[1].id;
-        chat.cancel(id); // 還給使用者之後就不留了
-        assert_eq!(chat.queue().len(), 1);
     }
 
     #[test]
-    fn new_conversations_opened_together_do_not_mix_and_can_be_given_up() {
+    fn new_conversations_opened_together_do_not_mix_and_are_not_expected_forever() {
         let mut chat = Chat::default();
-        for text in ["看一下", "看一下這個", "不要了"] {
+        for text in ["看一下", "看一下這個", "放著沒送"] {
             chat.start(text, HashSet::new());
         }
         assert!(chat.work("second", WorkState::Thinking, Some("看一下這個"))); // 一模一樣的優先
-        assert_eq!(states(&chat), [Delivery::Sending, Delivery::Delivered, Delivery::Sending]);
+        assert_eq!(chat.take_started(), Some(("second".into(), "看一下這個".into())));
         assert!(chat.work("first", WorkState::Thinking, Some("看一下 a.rs"))); // 送出之前多打了幾個字
-        let id = chat.queue()[2].id;
-        chat.cancel(id); // 只在 Claude 的輸入框裡，還可以反悔
-        assert!(!chat.work("third", WorkState::Thinking, Some("不要了")));
-        assert_eq!(chat.queue().len(), 2);
-
-        let session = chat.start("還沒按 Enter", HashSet::new());
-        chat.placed(&session, "按 Enter");
-        chat.restore(saved(&chat)); // 重開之後認不出來了，留著讓使用者決定
-        assert_eq!((states(&chat), chat.queue()[0].problem.as_str()), (vec![Delivery::Unsure], "App 重開過，認不出這個新對話開始了沒有"));
+        assert_eq!(chat.take_started(), Some(("first".into(), "看一下".into())));
+        chat.fresh[0].since -= PATIENCE;
+        assert!(!chat.work("third", WorkState::Thinking, Some("放著沒送"))); // 隔了很久，不當成從這裡開的
     }
 
     #[test]

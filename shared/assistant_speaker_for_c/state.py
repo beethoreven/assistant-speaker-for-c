@@ -325,7 +325,7 @@ def _safe(session_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", session_id)[:100] or "unknown"
 
 
-# ---- 朗讀開關：每個 session 一個檔，內容是 on 或 once ----
+# ---- 朗讀開關：每個 session 一個檔，內容是 on、once、next-pending 或 silent（見 silence） ----
 
 def speak_mode(session_id: str) -> str:
     path = state_dir() / "speak" / _safe(session_id)
@@ -343,6 +343,11 @@ def set_speak_mode(session_id: str, mode: str) -> None:
         path.unlink(missing_ok=True)
     else:
         path.write_text(mode, encoding="utf-8")
+
+
+def silence(session_id: str) -> None:
+    """使用者關掉朗讀：正在做的這一輪也不念，連在人物旁邊問的也是，只剩字幕。下次說話時由 prompt_hook 變回一般的關閉。"""
+    set_speak_mode(session_id, "silent")
 
 
 def speaking_sessions() -> list[str]:

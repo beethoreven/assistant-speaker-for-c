@@ -104,12 +104,12 @@ extension QueueItem {
         return conversation(id)?.live == true ? "elsewhere" : "asleep"
     }
 
-    /// 不在任何對話裡的話：對話封存或刪掉了，或新對話還沒有開始。清單還沒讀完之前不判斷。
+    /// 不在任何對話裡的話：對話封存或刪掉了。清單還沒讀完之前不判斷。
     var stranded: [QueueItem] {
         guard browsed else { return [] }
         let state = App.shared.state
         return state.queue.filter { item in
-            (item.state == "waiting" || item.state == "unsure" || item.session.hasPrefix("new-")) && conversation(item.session) == nil && !state.sessions.contains { $0.id == item.session }
+            (item.state == "waiting" || item.state == "unsure") && conversation(item.session) == nil && !state.sessions.contains { $0.id == item.session }
         }
     }
 
@@ -165,21 +165,20 @@ extension QueueItem {
     }
 
     /// 使用者在 Claude 送出，新對話開始了。是剛才寫的那一個，之後就對著它說。
-    func began(_ id: String) {
-        guard case .compose(let target, let category) = place, case .new = target,
-              App.shared.state.queue.contains(where: { $0.session == id && $0.text == sent }) else { return }
+    func began(_ id: String, words: String) {
+        guard sent == words, case .compose(let target, let category) = place, case .new = target else { return }
         place = .compose(.existing(id), from: category)
         note = "新對話開始了，\(how)"
     }
 
-    /// 沒送出去的話，還給使用者。已經離開那個畫面，或正在打別的，就不放回去，留在排隊裡。
+    /// 沒送出去的話，還給使用者。已經離開那個畫面，或正在打別的，就不放回去，改放剪貼簿。
     func giveBack(_ words: String) {
-        if sent == words, text.isEmpty,
-           let item = App.shared.state.queue.first(where: { $0.text == words && $0.session.hasPrefix("new-") && $0.state != "sending" }) {
+        if sent == words, text.isEmpty {
             text = words
-            App.shared.send("cancel", ["id": item.id])
         } else {
-            note += "\n那句話留在選分類的那一頁。"
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(words, forType: .string)
+            note += "\n那句話已經幫你複製。"
         }
         if sent == words { sent = nil }
     }
@@ -335,7 +334,7 @@ private struct Stranded: View {
         Divider()
         VStack(alignment: .leading, spacing: 1) {
             Text("還沒送到的話").font(.callout)
-            Text("新對話還沒有開始，或對話封存、刪掉了。在 Claude 改過內容才送出的，這裡認不出來，按「不送了」就好。")
+            Text("對話封存或刪掉了，可以複製到別的對話，或按「不送了」。")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         Scrolling(limit: 150) {

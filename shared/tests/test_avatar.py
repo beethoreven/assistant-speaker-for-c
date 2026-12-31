@@ -293,6 +293,17 @@ def test_what_is_asked_beside_the_character_is_answered_there(home):
     assert app.seen[-1] == {"cmd": "caption", "text": "你好，我在。"}
 
 
+def test_turning_it_off_halfway_leaves_only_the_caption_this_time(home):
+    app = FakeApp(home, lambda r: {"ok": True, "from_app": r["cmd"] == "work"})
+    reply = "## 我做了什麼\n改好了三個檔案。"
+    _hook(home, "prompt_hook.py", prompt="改三個檔案")
+    state.silence("s1")
+    _hook(home, "stop_hook.py", last_assistant_message=reply)
+    assert app.seen[-1] == {"cmd": "caption", "text": "改好了三個檔案。"}
+    _hook(home, "prompt_hook.py", prompt="再改一個")  # 只管那一次
+    assert state.speak_mode("s1") == "off"
+
+
 def test_other_conversations_stay_quiet(home):
     app = FakeApp(home)
     assert _hook(home, "prompt_hook.py", prompt="hi") == ""

@@ -4,7 +4,7 @@
 2. 交接紀錄：每次回完話覆寫這個 session 的精簡交接檔，和今天的那一份（見 assistant_speaker_for_c/handoff.py）。
 3. 桌面人物：告訴它 Claude 做完了，或需要使用者處理（不花額度）。
 4. 朗讀：這個 session 開了朗讀（/speak）就在背景念出回覆裡的三個固定區段。
-   在人物旁邊問的，不管有沒有 /speak 都由人物說出來；朗讀的總開關關著時，只用字幕顯示。
+   在人物旁邊問的，不管有沒有 /speak 都由人物說出來；朗讀的總開關關著，或做到一半把這個 session 的朗讀關掉時，只用字幕顯示。
 
 任何錯誤都一律放行（exit 0、不輸出），絕不能因為這支程式壞掉而卡住每個 session。
 """
@@ -68,7 +68,7 @@ def main() -> None:
     speak = state.speak_mode(session_id) if session_id else "off"
     if asked_here and reply:
         spoken = sections.extract(reply) or reply[:SHORT]
-        if features.enabled("speak"):
+        if features.enabled("speak") and speak != "silent":
             features.mark_run("speak")
             speech.speak_async(spoken, session_id)
         else:

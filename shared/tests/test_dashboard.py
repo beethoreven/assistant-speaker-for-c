@@ -454,6 +454,16 @@ def test_a_conversation_can_be_read_aloud_from_here(server):
     assert request(server + "/api/state")[1]["speech"]["sessions"] == []
 
 
+def test_turning_a_conversation_off_also_stops_what_it_is_saying(server, monkeypatch):
+    stopped = []
+    monkeypatch.setattr(dashboard.speech, "stop", lambda: stopped.append(True) or True)
+    dashboard.state.emit("speak_start", session_id="s1", text="一")
+    request(server + "/api/speak/session", {"session": "s2", "on": False}, POST)
+    assert not stopped  # 念的是別的對話
+    request(server + "/api/speak/session", {"session": "s1", "on": False}, POST)
+    assert stopped and dashboard.state.speak_mode("s1") == "silent"
+
+
 def test_rate_validation(server):
     assert request(server + "/api/speak/rate", {"rate": "+500%"}, POST)[0] == 400
     assert request(server + "/api/speak/rate", {"rate": "+20%"}, POST)[1]["rate"] == "+20%"

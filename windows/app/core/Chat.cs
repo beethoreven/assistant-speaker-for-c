@@ -16,15 +16,13 @@ enum Delivery { Waiting, Sending, Delivered, Unsure }
 /// <summary>使用者說的一句話。確定進到對話裡之前都留著，App 重開也不會不見。</summary>
 sealed record Queued(long Id, string Session, string Text)
 {
-    /// <summary>新對話的編號由 Claude Code 決定，認出來之前 Session 先用這個開頭的代號。</summary>
-    public const string New = "new-";
+    /// <summary>舊版把新對話的第一句也放進排隊，編號用這個開頭的代號。</summary>
+    public const string OldNew = "new-";
 
     [JsonConverter(typeof(JsonStringEnumConverter<Delivery>))] public Delivery State { get; init; }
-    /// <summary>送不進去的原因；有原因的先停著，等情況變了再送。新對話的第一句則是說明要在 Claude 做什麼。</summary>
+    /// <summary>送不進去的原因；有原因的先停著，等情況變了再送。</summary>
     public string Problem { get; init; } = "";
     [JsonIgnore] public double? Arrived { get; init; }
-    /// <summary>新對話的第一句，還沒認出是哪一個對話。</summary>
-    [JsonIgnore] public bool First => Session.StartsWith(New, StringComparison.Ordinal);
 }
 
 /// <summary>使用者按下的回答。Answers 是選擇題：題目 → 選的答案。</summary>
@@ -50,7 +48,8 @@ sealed class Chat(Func<double> now)
     private const double ShowDelivered = 5 * 60;
     /// <summary>比對「剛送出的話」時只看開頭這麼多字，太長的內容不用整份傳來傳去。</summary>
     private const int Compare = 2000;
-    /// <summary>對話一直沒有接上，排著的話最多等這麼久。放久的話不能哪天突然自己送出去。</summary>
+    /// <summary>對話一直沒有接上，排著的話最多等這麼久。放久的話不能哪天突然自己送出去。
+    /// 從 App 開的新對話也只認這麼久：之後才出現的同一句話，多半不是從這裡開的那一個。</summary>
     private const double Patience = 10 * 60;
 
     private sealed class Session(long connection, Request.Connect info, long used, Func<string, bool> send)
@@ -63,8 +62,9 @@ sealed class Chat(Func<double> now)
         public string Id => Info.Session;
     }
 
-    /// <summary>從 App 開的新對話，使用者還沒在 Claude 送出第一句。Session 是先用的代號；Known 是那時候已經有的對話。</summary>
-    private sealed record Fresh(string Session, string Text, HashSet<string> Known);
+    /// <summary>從 App 開的新對話。第一句由使用者在 Claude 送出，不排隊；記著只是為了認出是哪一個對話。
+    /// Known 是那時候已經有的對話。Since 照時鐘算，電腦睡著的時間也算在裡面。</summary>
+    private sealed record Fresh(string Text, HashSet<string> Known, double Since);
 
     private sealed record Asked(long Id, Request.Ask Info, TaskCompletionSource<JsonNode?> Answer);
 
@@ -76,8 +76,8 @@ sealed class Chat(Func<double> now)
     private readonly HashSet<string> mine = [];
     /// <summary>有話要送、還沒接上的對話，從什麼時候開始等。照時鐘算，電腦睡著的時間也算在裡面。</summary>
     private readonly Dictionary<string, double> since = [];
-    /// <summary>剛認出來、還沒處理的那一個。</summary>
-    private string? started;
+    /// <summary>剛認出來、還沒處理的那一個，和從 App 說的第一句。</summary>
+    private (string Id, string Text)? started;
     private long clock;
 
     public IReadOnlyList<Queued> Queue => queue;
@@ -151,32 +151,17 @@ sealed class Chat(Func<double> now)
         queue.Add(new(Math.Max(queue.Count == 0 ? 0 : queue.Max(q => q.Id) + 1, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()), session, text.Trim()));
     }
 
-    /// <summary>開新對話：第一句話放進 Claude 的輸入框，由使用者在那裡送出。回傳先用的代號。</summary>
-    public string Start(string text, IReadOnlySet<string> known)
-    {
-        var session = Queued.New + Guid.NewGuid().ToString("N");
-        Say(session, text);
-        fresh.Add(new(session, Take(session) ?? "", [.. known, .. sessions.Select(s => s.Id)]));
-        return session;
-    }
-
-    /// <summary>Claude 打開了；how 說明接下來要在那裡做什麼。</summary>
-    public void Placed(string session, string how) => Change(q => q.Session == session && q.State == Delivery.Sending, q => q with { Problem = how });
+    /// <summary>Claude 的新對話打開了，第一句在那裡的輸入框，由使用者送出：不排隊，只記著好認出是哪一個對話。</summary>
+    public void Start(string text, IReadOnlySet<string> known) => fresh.Add(new(text.Trim(), [.. known, .. sessions.Select(s => s.Id)], now()));
 
     /// <summary>打不開 Claude，所以確定沒送到。已經接上的對話正在送的不能動，會變成送兩次。</summary>
     public void CouldNotOpen(string session, string problem)
     {
-        fresh.RemoveAll(f => f.Session == session);
-        Change(q => q.Session == session && (q.State == Delivery.Waiting || (q.State == Delivery.Sending && q.First)), q => q with { State = Delivery.Waiting, Problem = problem });
+        Change(q => q.Session == session && q.State == Delivery.Waiting, q => q with { Problem = problem });
     }
 
-    /// <summary>還沒送出去的、不確定有沒有送到的，使用者可以不送了。新對話的第一句還在 Claude 的輸入框裡，也可以。</summary>
-    public void Cancel(long id)
-    {
-        if (queue.Find(q => q.Id == id) is not { } item || item.State == Delivery.Delivered || (item.State == Delivery.Sending && !item.First)) return;
-        queue.Remove(item);
-        fresh.RemoveAll(f => f.Session == item.Session);
-    }
+    /// <summary>還沒送出去的、不確定有沒有送到的，使用者可以不送了。</summary>
+    public void Cancel(long id) => queue.RemoveAll(q => q.Id == id && q.State is not (Delivery.Delivered or Delivery.Sending));
 
     /// <summary>不確定的那一句，使用者說再送一次。</summary>
     public void Again(long id)
@@ -195,8 +180,9 @@ sealed class Chat(Func<double> now)
     public void Restore(IEnumerable<Queued> saved)
     {
         queue.Clear();
-        queue.AddRange(saved.Where(q => q.State != Delivery.Delivered)
-            .Select(q => q with { State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "App 重開過，這句還沒有送" : q.First ? "App 重開過，認不出這個新對話開始了沒有" : q.Problem }));
+        // 新對話的第一句只能由使用者在 Claude 送出，留著也沒有地方可以送
+        queue.AddRange(saved.Where(q => q.State != Delivery.Delivered && !q.Session.StartsWith(Queued.OldNew, StringComparison.Ordinal))
+            .Select(q => q with { State = Delivery.Unsure, Problem = q.State == Delivery.Waiting ? "App 重開過，這句還沒有送" : q.Problem }));
     }
 
     /// <summary>要存起來的：還沒確定送到的。</summary>
@@ -234,7 +220,7 @@ sealed class Chat(Func<double> now)
     /// <summary>等太久、還沒接上的對話。有原因停著的也算：不然哪天對話接上了，還是會自己送出去。</summary>
     public string[] Late()
     {
-        var waiting = queue.Where(q => q.State == Delivery.Waiting && !q.First && Status(q.Session) is null).Select(q => q.Session).ToHashSet();
+        var waiting = queue.Where(q => q.State == Delivery.Waiting && Status(q.Session) is null).Select(q => q.Session).ToHashSet();
         foreach (var gone in since.Keys.Except(waiting).ToArray()) since.Remove(gone);
         foreach (var session in waiting) since[session] = Math.Min(since.GetValueOrDefault(session, now()), now()); // 時鐘往回調過，就從現在重新算
         return [.. waiting.Where(s => now() - since[s] >= Patience)];
@@ -277,13 +263,12 @@ sealed class Chat(Func<double> now)
         if (prompt is null) return false;
         var words = Opening(prompt);
         // 那時候已經有的對話，是使用者自己剛好說了同一句。送出之前在後面多打幾個字的也算
+        fresh.RemoveAll(f => now() - f.Since is < 0 or >= Patience);
         Fresh? Find(Func<string, bool> same) => fresh.Find(f => !f.Known.Contains(id) && same(Opening(f.Text)));
         if ((Find(first => words == first) ?? Find(first => words.StartsWith(first, StringComparison.Ordinal))) is { } one)
         {
             fresh.Remove(one);
-            Change(q => q.Session == one.Session, q => q with { Session = id });
-            Arrive(id, Delivery.Sending);
-            started = id;
+            started = (id, one.Text);
             return mine.Add(id);
         }
         // 不確定的，晚一點才收到也算送到。還在排隊的，使用者自己在 Claude 說了同一句，就不用再送一次
@@ -328,7 +313,7 @@ sealed class Chat(Func<double> now)
         ask.Answer.TrySetResult(Decision(ask.Info, answer));
     }
 
-    public string? TakeStarted()
+    public (string Id, string Text)? TakeStarted()
     {
         var found = started;
         started = null;

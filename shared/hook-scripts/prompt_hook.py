@@ -27,6 +27,8 @@ def main() -> None:
         asked_here = avatar.work(session_id, "thinking", str(data.get("prompt") or ""))
     except Exception as error:  # 人物壞了不影響朗讀的提醒
         state.log_error("avatar", error)
+    if session_id and state.speak_mode(session_id) == "silent":
+        state.set_speak_mode(session_id, "off")  # 關掉的是上一輪
     speaking = session_id and features.enabled("speak") and state.speak_mode(session_id) in ("on", "once", "next-pending")
     if speaking or asked_here:
         print(
