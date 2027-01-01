@@ -29,7 +29,7 @@ static class UsagePage
                 var usage = await Service.Get<Usage>($"/api/usage?period={period}");
                 if (mine != round) return; // 等的時候又換了期間
                 if (!usage.Sessions.Any(s => s.Project == folder)) folder = "";
-                shown = Kit.Column(16, [.. Summary(usage, Load), Charts(usage), Sessions(usage, () => folder, f => folder = f), Weeks(usage, Load)]);
+                shown = Kit.Column(16, [.. Summary(usage), Charts(usage), Sessions(usage, () => folder, f => folder = f), Weeks(usage, Load)]);
             }
             catch (Exception error)
             {
@@ -46,7 +46,7 @@ static class UsagePage
         return board;
     }
 
-    private static IEnumerable<UIElement> Summary(Usage usage, Action reload)
+    private static IEnumerable<UIElement> Summary(Usage usage)
     {
         yield return new Tiles { Columns = 3, Gap = 14 }.Sized([
             Kit.Tile(Sign.Sum, "這台電腦合計", Show.Tokens(usage.Total.Tokens), "token"),
@@ -55,9 +55,6 @@ static class UsagePage
         ]);
         if (usage.Promotion is { } offer)
             yield return Kit.Callout($"{offer.Name}進行中（到 {Show.Moment(offer.End)}），這期間的用量只算 {offer.Factor.ToString(CultureInfo.InvariantCulture)}，占比已經折算。").Muted();
-        if (usage.Unlisted.Length > 0)
-            yield return Kit.Card(Kit.Fold("usage-unlisted", $"{usage.Unlisted.Length} 個資料夾還沒列入計算", () => Kit.Column(8, [.. usage.Unlisted.Select(name =>
-                Kit.Item(name, Kit.Button("列入計算", () => Ui.Run(async () => { await Service.Act("/api/usage/add", new { name }, "已列入"); reload(); }))))])));
     }
 
     private static string Official(Usage.Reading? reading) => reading is null || reading.Expired ? "" : $"官方數字：已用 {Show.Ratio(reading.Percent / 100)}";

@@ -614,8 +614,7 @@ def test_usage_page_data(server, tmp_path, monkeypatch):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     status, data = request(server + "/api/usage?period=month")
-    assert status == 200 and data["period"] == "month" and data["sessions"] == [] and data["unlisted"] == []
-    assert request(server + "/api/usage/add", {"name": "../x"}, POST)[0] == 400
+    assert status == 200 and data["period"] == "month" and data["sessions"] == []
 
 
 def test_closed_tab_is_not_an_error(server, monkeypatch):

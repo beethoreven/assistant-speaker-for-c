@@ -55,17 +55,6 @@ struct UsagePage: View {
         if let promotion = usage.promotion {
             Text("\(promotion.name)進行中（到 \(Show.moment(promotion.end))），這期間的用量只算 \(promotion.factor.formatted())，占比已經折算。").font(.callout).foregroundStyle(Look.shared.theme.muted)
         }
-        if !usage.unlisted.isEmpty {
-            Card {
-                DisclosureGroup("\(usage.unlisted.count) 個資料夾還沒列入計算") {
-                    ForEach(usage.unlisted, id: \.self) { name in
-                        LabeledContent(name) {
-                            Button("列入計算") { Task { await service.act("/api/usage/add", ["name": name], done: "已列入"); round += 1 } }
-                        }
-                    }
-                }
-            }
-        }
     }
 
     private func official(_ reading: Usage.Official.Reading?) -> String {

@@ -60,7 +60,7 @@ record Part(string Name, double Cost, double Share, long? Tokens = null)
     [System.Text.Json.Serialization.JsonPropertyName("part")] public double Share { get; init; } = Share;
 }
 
-record Usage(double Since, Usage.Session[] Sessions, Usage.OfficialUse Official, Usage.Sum Total, string[] Unlisted, Usage.Week[] Weeks, bool WeeklyOn, Usage.Clock Reset, Usage.Offer? Promotion = null)
+record Usage(double Since, Usage.Session[] Sessions, Usage.OfficialUse Official, Usage.Sum Total, Usage.Week[] Weeks, bool WeeklyOn, Usage.Clock Reset, Usage.Offer? Promotion = null)
 {
     public record Ratio(double? Five = null, double? Week = null);
     public record Detail(Part[] Sources, Part[] Kinds, Part[] Models, Part[] Days);

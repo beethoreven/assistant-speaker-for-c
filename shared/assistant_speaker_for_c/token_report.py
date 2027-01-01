@@ -1,4 +1,4 @@
-"""把名單上所有專案的對話用量彙整起來：給結算、校正，和儀表板的「用量」頁用。純讀檔計算，不花 token。"""
+"""把所有專案的對話用量彙整起來：給結算、校正，和儀表板的「用量」頁用。純讀檔計算，不花 token。"""
 
 from __future__ import annotations
 
@@ -74,7 +74,7 @@ class Index:
 
 
 class Ledger:
-    """名單上所有專案的每一次呼叫，去重後依時間排好。"""
+    """所有專案的每一次呼叫，去重後依時間排好。"""
 
     def __init__(self, folders: Iterable[str], observations: list[dict], index_path: Path, plan_changed: datetime | None = None):
         self.observations = observations
@@ -334,7 +334,7 @@ def _uncovered(start: datetime, end: datetime, saved: Iterable[dict]) -> tuple[d
 def save_weeks(ledger: Ledger, path: Path, at: datetime) -> int:
     """把已經結束、對話紀錄還完整的每一週存起來，回傳這次新增或更新了幾週。
 
-    同一週重算後用量變多（例如後來把漏掉的資料夾列入名單）才更新；變少代表紀錄已經被清掉，保留原本的。"""
+    同一週重算後用量變多（例如後來多算了漏掉的專案）才更新；變少代表紀錄已經被清掉，保留原本的。"""
     saved = {w["start"]: w for w in read_weeks(path)}
     changed = 0
     end = ledger.week_start(at)

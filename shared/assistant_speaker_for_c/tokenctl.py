@@ -6,7 +6,7 @@
   index.json                 每個紀錄檔的用量摘要（快取，刪掉會自動重建）
   records.jsonl              結算過的紀錄（給儀表板讀；token_record.md 是給人看的同一份內容）
   weekly.json                每週總結，永久保留（對話紀錄約 30 天後會被 Claude Code 清掉）
-  projects.txt               校正時要加總的專案資料夾，一行一個
+  projects.txt               不在 Codebase 資料夾底下、也要加總的專案，一行一個
 """
 
 from __future__ import annotations
@@ -88,77 +88,31 @@ def add_projects(paths: list[str]) -> list[str]:
     return refused
 
 
-def unlisted() -> dict[str, Path]:
-    """最近在這台電腦跑過、但不在名單上的資料夾：編碼後的名稱 → 其中一個對話紀錄檔。
+def counted() -> list[str]:
+    """要加總的專案資料夾：放專案的資料夾底下每一個，加上名單上另外列的（放在別處的專案）。
 
-    只看 Stop hook 記下的紀錄檔位置，不列 projects 資料夾，也不讀檔案內容；要不要列入由使用者決定。"""
-    listed = [tu.encode(p) for p in projects()]
-    tops = {tu.encode(str(p)) for p in (state.codebase_dir(), Path.home())}  # 太上層，本來就不能列入
-    found = {}
-    for note in sorted((state.state_dir() / "transcripts").glob("*")):
-        try:
-            path = Path(note.read_text(encoding="utf-8").strip())
-        except OSError:
-            continue
-        name = path.parent.name
-        if name in tops or state.is_off_limits(name):
-            continue
-        if path.parent.parent == tu.projects_root() and not any(name == x or name.startswith(x + "-") for x in listed):
-            found[name] = path
-    return found
+    以最上層的專案資料夾為單位，子資料夾、submodule、worktree 裡的對話都算在它底下。列為不碰的連看都不看。"""
+    try:
+        inside = [str(p) for p in sorted(state.codebase_dir().iterdir()) if not state.is_off_limits(p) and p.is_dir()]
+    except OSError:
+        inside = []
+    return list(dict.fromkeys([*projects(), *inside]))
 
 
-def _covers(folder_path: str, name: str) -> bool:
-    """把這個資料夾列入名單後，projects 底下叫這個名稱的資料夾算不算在內。"""
-    encoded = tu.encode(folder_path)
-    return name == encoded or name.startswith(encoded + "-")
-
-
-def _folder_named(name: str, path: Path) -> str:
-    """projects 底下這個名稱的資料夾，原本是哪個專案資料夾。找不到就回傳空字串。
-
-    專案改過名時，紀錄開頭寫的可能已經是新的路徑，但紀錄還留在舊名稱底下。列入新的路徑對不上，
-    所以要找對得上名稱的那一個；整份紀錄都沒有，就用新路徑旁邊的舊名稱。"""
-    first = tu.parse_file(path).cwd
-    if not first or state.is_off_limits(first):
-        return ""
-    current = state.project_folder(first)
-    if _covers(current, name):
-        return current
-    with path.open(encoding="utf-8", errors="replace") as fh:
-        for line in fh:
-            if '"cwd"' not in line:
-                continue
-            try:
-                entry = json.loads(line)
-            except ValueError:
-                continue
-            cwd = entry.get("cwd") if isinstance(entry, dict) else None
-            # 要完全一致：上層資料夾也是名稱的開頭，列入它會把底下所有專案都算進來
-            if isinstance(cwd, str) and tu.encode(cwd) == name:
-                return state.project_folder(cwd)
-    beside = tu.encode(str(Path(current).parent)).rstrip("-") + "-"
-    return str(Path(current).parent / name[len(beside):]) if name.startswith(beside) and name != beside else ""
-
-
-def add_unlisted(name: str) -> str | None:
-    """把 unlisted() 裡的一個資料夾加進名單，回傳它的路徑。"""
-    path = unlisted().get(name)
-    folder_path = _folder_named(name, path) if path and path.is_file() else ""
-    if not folder_path:
-        return None
-    return None if add_projects([folder_path]) else folder_path
+def cwd_is_counted(cwd: str) -> bool:
+    """在某個有加總的專案底下，就不用另外列入名單，不然子資料夾會變成另一個專案。"""
+    return any(Path(cwd).is_relative_to(p) for p in counted())
 
 
 # ---- 目前的對話 ----
 
 def find_transcript(session_id: str) -> Path | None:
-    """只在記住的位置、目前資料夾、名單上的專案裡找，不掃其他專案。"""
+    """只在記住的位置、目前資料夾、有加總的專案裡找。"""
     remembered = state.transcript_for(session_id)
     if remembered and Path(remembered).is_file():
         return Path(remembered)
     root = tu.projects_root()
-    for place in (os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd(), *projects()):
+    for place in (os.environ.get("CLAUDE_PROJECT_DIR"), os.getcwd(), *counted()):
         if place:
             path = root / tu.encode(place) / f"{session_id}.jsonl"
             if path.is_file():
@@ -191,8 +145,8 @@ def plan_changed_at() -> datetime | None:
 
 
 def ledger() -> token_report.Ledger:
-    """這台電腦名單上所有專案的用量，加上官方百分比樣本。"""
-    return token_report.Ledger(projects(), observations(), folder() / "index.json", plan_changed_at())
+    """這台電腦所有專案的用量，加上官方百分比樣本。"""
+    return token_report.Ledger(counted(), observations(), folder() / "index.json", plan_changed_at())
 
 
 def weeks_path() -> Path:
@@ -251,7 +205,7 @@ def cmd_start(args) -> int:
         print(f"這個對話已經在記錄了，從 {local_time(started)} 開始。要結算請用 /stop-record-token；要放棄重來，先執行 cancel。")
         return 0
     at, found, cwd = now(), official(args), state.project_folder(tu.parse_file(transcript).cwd or os.getcwd())
-    refused = add_projects([cwd])
+    refused = [] if cwd_is_counted(cwd) else add_projects([cwd])
     data = {"start": at.isoformat(), "session": session, "transcript": str(transcript), "cwd": cwd, "official": found}
     state.write_atomic(active, json.dumps(data, ensure_ascii=False))
     observe(found, at)
@@ -339,7 +293,7 @@ def elsewhere(book, begun: dict, after: dict, at: datetime, cost: float, current
         if others >= 1:
             result.append(f"同一段時間，這台電腦的其他對話約占{label}上限 {others / 100:.2f}。")
         if rest >= 1:
-            result.append(f"另外至少約 {rest / 100:.2f} 的{label}上限來自別處（另一台電腦、網頁版 Claude，或沒列入名單的專案）。")
+            result.append(f"另外至少約 {rest / 100:.2f} 的{label}上限來自別處（另一台電腦、網頁版 Claude，或不在 Codebase 資料夾底下的專案）。")
     return result
 
 
@@ -358,11 +312,12 @@ def _recording() -> list[dict]:
 def cmd_status(args) -> int:
     for data in _recording():
         print(f"記錄中：{Path(data['cwd']).name}，從 {local_time(data['start'])} 開始")
-    current = ledger().rates(now())
+    book = ledger()
+    current = book.rates(now())
     for kind, label in (("five", "5 小時"), ("week", "週")):
         value = current[kind]
         print(f"{label}上限 1% 約等於：" + (f"${value[0]:.2f}～{value[1]:.2f}" if value else "資料不足"))
-    print(f"官方百分比樣本：{len(observations())} 筆；列入名單的專案：{'、'.join(Path(p).name for p in projects()) or '無'}")
+    print(f"官方百分比樣本：{len(observations())} 筆；有算進去的專案：{'、'.join(sorted({Path(s['folder']).name for s in book.sessions})) or '無'}")
     return 0
 
 

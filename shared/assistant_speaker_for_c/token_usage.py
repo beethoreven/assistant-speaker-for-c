@@ -265,10 +265,10 @@ def session_files(main: Path) -> list[Path]:
 
 
 def project_sessions(folders: Iterable[str]) -> dict[Path, str]:
-    """名單上每個資料夾（含它底下的子資料夾、worktree）的對話主紀錄 → 屬於名單上的哪個資料夾。
+    """每個專案資料夾（含它底下的子資料夾、worktree）的對話主紀錄 → 屬於哪個專案資料夾。
 
-    刻意只讀名單上的，不掃整個 projects 資料夾：使用者有明定不能碰的專案。
-    沒列入的用量會落在「別處」。名稱長的先認領，避免 a 把另外列名的 a-b 算成自己的。"""
+    只讀給的這幾個，不掃整個 projects 資料夾：使用者有明定不能碰的專案。
+    其他的用量會落在「別處」。名稱長的先認領，避免 a 把另一個專案 a-b 算成自己的。"""
     root = projects_root()
     found: dict[Path, str] = {}
     for folder in sorted(folders, key=len, reverse=True):

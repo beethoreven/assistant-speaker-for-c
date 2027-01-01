@@ -267,41 +267,30 @@ def test_index_notices_new_content(desk):
     assert report(clock)["total"]["cost"] == pytest.approx(before + 20)
 
 
-def test_only_listed_folders_are_read(desk):
+def test_projects_are_counted_from_their_top_folder(desk):
+    """Codebase 底下的專案不用列名單；子資料夾的對話算在專案底下，名稱開頭一樣的另一個專案分開算。"""
     tmp_path, _, clock = desk
-    other = write(tmp_path / ".claude" / "projects" / "-work-other" / "x.jsonl", line("x", 1))
-    tokenctl.add_projects(["/work/demo"])
-    report(clock)
-    assert str(other) not in (tokenctl.folder() / "index.json").read_text(encoding="utf-8")
+    code, root = state.codebase_dir(), tmp_path / ".claude" / "projects"
+    for name in ("meta", "meta-two", "hands-off"):
+        (code / name).mkdir(parents=True)
+    state.config_dir().mkdir(parents=True, exist_ok=True)
+    (state.config_dir() / "off-limits.txt").write_text("hands-off\n", encoding="utf-8")
+    for number, folder in enumerate((code / "meta", code / "meta" / "app", code / "meta-two", code / "hands-off", "/elsewhere/x")):
+        write(root / tu.encode(str(folder)) / f"s{number}.jsonl", line(f"m{number}", number))
+    assert sorted(s["project"] for s in report(clock)["sessions"]) == ["meta", "meta", "meta-two"]
+    index = (tokenctl.folder() / "index.json").read_text(encoding="utf-8")
+    assert "hands-off" not in index and "elsewhere" not in index
 
 
-def test_unlisted_folder_can_be_added(desk):
-    tmp_path, _, clock = desk
-    entry = json.loads(line("x", 1))
-    entry["cwd"] = "/work/other"
-    path = write(tmp_path / ".claude" / "projects" / tu.encode("/work/other") / "x.jsonl", json.dumps(entry))
-    tokenctl.add_projects(["/work/demo"])
-    tokenctl.state.remember_transcript("x", str(path))
-    assert list(tokenctl.unlisted()) == [tu.encode("/work/other")]
-    assert tokenctl.add_unlisted("nope") is None
-    assert tokenctl.add_unlisted(tu.encode("/work/other")) == "/work/other"
-    assert not tokenctl.unlisted() and len(report(clock)["sessions"]) == 2
-
-
-@pytest.mark.parametrize("later", ["/work/old-name", "/work/new/sub"])  # 紀錄裡有舊的路徑；只剩新的路徑
-def test_renamed_folder_can_be_added(desk, later):
-    tmp_path, _, clock = desk
-    entries = [json.loads(line("x", 1)), json.loads(line("y", 2)), json.loads(line("z", 3))]
-    for entry, cwd in zip(entries, ["/work/new", "/work", later]):
-        entry["cwd"] = cwd
-    name = tu.encode("/work/old-name")
-    path = write(tmp_path / ".claude" / "projects" / name / "x.jsonl", *map(json.dumps, entries))
-    tokenctl.add_projects(["/work/demo", "/work/new"])
-    tokenctl.state.remember_transcript("x", str(path))
-    assert list(tokenctl.unlisted()) == [name]
-    added = tokenctl.add_unlisted(name)
-    assert added and tu.encode(added) == name
-    assert not tokenctl.unlisted() and len(report(clock)["sessions"]) == 2
+def test_recording_in_a_subfolder_stays_in_its_project(desk, monkeypatch):
+    tmp_path, _, _ = desk
+    inner = state.codebase_dir() / "meta" / "app"
+    inner.mkdir(parents=True)
+    entry = json.loads(line("m", 1))
+    entry["cwd"] = str(inner)
+    write(tmp_path / ".claude" / "projects" / tu.encode(str(inner)) / "sid.jsonl", json.dumps(entry))
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(inner))
+    assert tokenctl.main(["start"]) == 0 and tokenctl.projects() == []
 
 
 def test_week_rolls_forward_after_reset(desk):

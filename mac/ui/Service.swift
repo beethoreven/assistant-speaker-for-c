@@ -145,7 +145,6 @@ struct Usage: Decodable {
     let official: Official
     let total: Total
     let promotion: Promotion?
-    let unlisted: [String]
     let weeks: [Week]
     let weekly_on: Bool
     let reset: Reset

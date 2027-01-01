@@ -322,7 +322,6 @@ def usage_state(period: str) -> dict:
     with state.FileLock("token.lock", wait=60):
         book = tokenctl.ledger()
         data = token_report.report(book, period, token_report.now())
-        data["unlisted"] = sorted(tokenctl.unlisted())
         tokenctl.save_weeks(book)
         data["weeks"] = token_report.read_weeks(tokenctl.weeks_path())
         data["weekly_on"] = features.enabled("token_weekly")
@@ -650,10 +649,6 @@ def act(path: str, body: dict) -> tuple[int, dict]:
         except (TypeError, ValueError) as error:
             return 400, {"error": str(error)}
         return 200, {"ok": True}
-    if path == "/api/usage/add":
-        with state.FileLock("token.lock", wait=60):
-            added = tokenctl.add_unlisted(str(body.get("name", "")))
-        return (200, {"ok": True, "folder": added}) if added else (400, {"error": "找不到這個資料夾。"})
     if path == "/api/todo/done":
         folder = str(body.get("folder", ""))
         index = body.get("index")
