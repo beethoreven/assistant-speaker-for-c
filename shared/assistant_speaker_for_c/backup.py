@@ -413,8 +413,7 @@ def _save(dest: Path, text: str) -> bool:
 
 def build(home: Path, out: Path) -> tuple[list[Item], list[str]]:
     """把備份寫到 out（整個重建）。回傳（項目, 跳過的原因清單）。"""
-    if out.exists():
-        shutil.rmtree(_long(out))
+    state.clear_tree(_long(out))
     out.mkdir(parents=True)
     home_str = str(home)
     skipped: list[str] = []
@@ -1007,8 +1006,7 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     target = f"{PROJECT_ROOT}/{slot}/{name}"
     out = ws / target
     before = _skipped_before(out)
-    if out.exists():
-        shutil.rmtree(_long(out))
+    state.clear_tree(_long(out))
     contents, skipped, external = _project_contents(project, home)
     copied = [stored for stored, text in contents.items() if _save(out / stored, text)]
     skipped += [f"{stored}：路徑太長" for stored in contents if stored not in copied]

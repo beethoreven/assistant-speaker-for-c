@@ -77,13 +77,13 @@ def save(folder: Path) -> dict[str, str]:
     """回傳放進去的每個檔案和內容。"""
     files, readme = settings(), folder.parent / "README.md"
     changed = files != _saved(folder)
-    shutil.rmtree(folder, ignore_errors=True)
+    state.clear_tree(folder)  # 刪不乾淨不能算了：已經拿掉的設定會留在備份裡，還原時又跑回來
     for name, text in files.items():
         path = folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
     if changed or not readme.exists():  # 兩台的版本不同時說明也不同，只為了換說明就提交的話，會每天互相換來換去
-        readme.write_text(README, encoding="utf-8", newline="\n")
+        state.patiently(lambda: readme.write_text(README, encoding="utf-8", newline="\n"))
     return files
 
 

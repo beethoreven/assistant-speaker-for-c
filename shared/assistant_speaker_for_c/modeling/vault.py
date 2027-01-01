@@ -385,11 +385,11 @@ def _give(unit: Unit, names: list[str]) -> None:
         source, target = unit.here / name, unit.saved / name
         target.parent.mkdir(parents=True, exist_ok=True)
         if name == VOICE:
-            target.write_bytes(unit.read(name))
+            state.patiently(lambda: target.write_bytes(unit.read(name)))
         elif source.is_file():
-            shutil.copyfile(source, target)
+            state.patiently(lambda: shutil.copyfile(source, target))
         else:
-            target.unlink(missing_ok=True)
+            state.patiently(lambda: target.unlink(missing_ok=True))
 
 
 NOT_SAVED = "個檔案沒有備份"

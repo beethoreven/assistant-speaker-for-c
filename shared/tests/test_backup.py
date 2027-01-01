@@ -70,6 +70,35 @@ def test_structure_and_skips(home, tmp_path):
     assert "my-mac" not in (out / "home/.gitconfig").read_text(encoding="utf-8")
 
 
+def test_a_file_in_use_for_a_moment_does_not_fail_the_backup(home, tmp_path):
+    """Windows 上別的程式（多半是防毒）開著檔案就刪不掉，等它放開就好。"""
+    out = tmp_path / "gb"
+    backup.build(home, out)
+    (home / ".claude" / "CLAUDE.md").write_text("# 改過\n", encoding="utf-8")
+    reading = open(out / "SKIPPED.md", "rb")
+    threading.Timer(.3, reading.close).start()
+    backup.build(home, out)
+    assert "改過" in (out / "claude/CLAUDE.md").read_text(encoding="utf-8")
+
+
+def test_waiting_for_a_file_has_a_limit():
+    tried = []
+
+    def fail(error):
+        tried.append(1)
+        raise error
+
+    for problem in (PermissionError(errno.EACCES, "使用中"), OSError(errno.ENOTEMPTY, "不是空的")):
+        tried.clear()
+        with pytest.raises(OSError):
+            state.patiently(lambda: fail(problem), wait=.1)
+        assert len(tried) > 1
+    tried.clear()
+    with pytest.raises(OSError):  # 磁碟滿了，等也沒有用
+        state.patiently(lambda: fail(OSError(errno.ENOSPC, "滿了")))
+    assert len(tried) == 1
+
+
 def test_no_home_path_anywhere(home, tmp_path):
     out = tmp_path / "gb"
     backup.build(home, out)

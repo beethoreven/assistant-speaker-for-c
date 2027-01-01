@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import errno
 import json
 import os
 import re
@@ -260,20 +261,33 @@ def read_text(path: Path, wait: float = 0.5) -> str:
             time.sleep(0.01)
 
 
-def move(source: Path, target: Path, wait: float = 1, check=None) -> None:
-    """改名（目標是檔案就蓋掉）。Windows 上有程式正開著它、或防毒正在掃描時會 PermissionError，等一下再試，最多等 wait 秒。
-    check 每次要換之前都會呼叫，它拋例外就不換。"""
+def patiently(do, wait: float = 5) -> None:
+    """做一件會換掉或刪掉檔案的事。Windows 上有程式正開著它、或防毒正在掃描時會 PermissionError，等一下再試，最多等 wait 秒。
+    剛刪掉的檔案還有人開著時，刪資料夾說的是「不是空的」，一樣要等。do 會整個重做一次。"""
     deadline = time.monotonic() + wait
     while True:
         try:
-            if check:
-                check()
-            source.replace(target)
+            do()
             return
-        except PermissionError:
-            if time.monotonic() > deadline:
+        except OSError as error:
+            if not (isinstance(error, PermissionError) or error.errno == errno.ENOTEMPTY) or time.monotonic() > deadline:
                 raise
             time.sleep(0.05)
+
+
+def move(source: Path, target: Path, wait: float = 1, check=None) -> None:
+    """改名（目標是檔案就蓋掉）。檔案正被使用就等一下再試，見 patiently。check 每次要換之前都會呼叫，它拋例外就不換。"""
+    def replace():
+        if check:
+            check()
+        source.replace(target)
+
+    patiently(replace, wait)
+
+
+def clear_tree(path: Path) -> None:
+    """整個資料夾刪掉，沒有就算了。檔案正被使用就等一下再試，還是刪不掉才拋例外。"""
+    patiently(lambda: path.exists() and shutil.rmtree(path))
 
 
 def remove_tree(path: Path) -> None:

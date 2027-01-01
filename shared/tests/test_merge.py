@@ -377,12 +377,12 @@ def when_git_runs(patch, command, error):
 
 
 def when_copying(patch, error):
-    """放進備份的第二個檔案出事，第一個已經放進去了。"""
+    """放進備份的第二個檔案出事，再試也一樣；第一個已經放進去了。"""
     real, copied = shutil.copyfile, []
 
     def copy(source, target):
         copied.append(source)
-        if len(copied) == 2:
+        if len(copied) >= 2:
             raise error
         return real(source, target)
 
@@ -544,6 +544,21 @@ def test_a_lock_that_may_be_in_use_stops_the_backup_and_says_so(at):
     assert lock.exists() and said("pending") == ["赤鬼"] and vault.status()["time"] == before
     lock.unlink()
     assert "已經備份到 GitHub：赤鬼" in vault.backup() and said("newer") == []
+
+
+def test_a_file_in_use_for_a_moment_does_not_fail_the_backup(at, monkeypatch):
+    at("mac")
+    make("第二版")
+    real, busy = shutil.copyfile, [1, 1]
+
+    def copy(source, target, **more):
+        if busy:
+            busy.pop()
+            raise PermissionError(13, "檔案正被使用")
+        return real(source, target, **more)
+
+    monkeypatch.setattr(vault.shutil, "copyfile", copy)
+    assert "已經備份到 GitHub：赤鬼" in vault.backup() and not busy and said("pending") == []
 
 
 @pytest.mark.skipif(not state.IS_WINDOWS, reason="只有 Windows 上檔案開著就換不掉")
