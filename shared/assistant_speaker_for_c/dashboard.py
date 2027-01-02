@@ -69,7 +69,7 @@ def _stamp(path: Path) -> tuple[int, int, int]:
 if __name__ == "__main__":  # 要在載入其他模組之前：套件不對、檔案被防毒收走時，載入就會失敗
     _keep_log()
 
-from assistant_speaker_for_c import backup, category_sync, credential_guard, features, full_restore, github, handoff, skills, speech, token_report, tokenctl, updates, voices
+from assistant_speaker_for_c import backup, category_sync, credential_guard, features, full_restore, github, handoff, project_files, skills, speech, token_report, tokenctl, updates, voices
 from assistant_speaker_for_c.modeling import ask_api, characters, projects, prompts, rig, seethrough, share, style, vault
 from assistant_speaker_for_c.modeling.ask import AskError
 
@@ -254,6 +254,8 @@ def backup_state() -> dict:
     ]
     with _backup_lock:
         job = dict(_backup_job)
+    if job["running"] and (sending := dict(project_files.progress))["name"]:  # 沒有用 git 的專案，整個資料夾可能要傳很久
+        job["what"] += f"（{sending['name']} 的檔案傳了 {project_files.amount(sending['done'])}，一共 {project_files.amount(sending['total'])}）"
     return {
         "last": last,
         "ok": bool(last) and "失敗" not in last and "略過" not in last,
@@ -830,7 +832,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/skills":  # 每次都重新讀 skill 資料夾，資訊永遠是最新的
             category_sync.start(every=60)  # 打開這頁就看另一台有沒有改；在背景做，這裡不等
             return self._json(200, {"skills": skills.list_skills(), "categories": skills.category_tree(), "editable": skills.editable_categories(), "sync": category_sync.status()})
-        if path == "/api/backup/check":  # 打開儀表板時檢查一次，不跟著輪詢跑
+        if path == "/api/backup/check":  # 畫面每分鐘問一次，不跟著每幾秒的輪詢跑
             started = time.monotonic()
             root = backup.output_root() / backup.project_dir()
             names = sorted(p.name for p in root.iterdir() if p.is_dir()) if root.is_dir() else []

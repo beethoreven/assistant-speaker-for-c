@@ -1,8 +1,9 @@
-"""從備份一次拿回全部：Claude Code 的全域設定、自己寫的 skill、記憶，加上人物和語音助教的設定。
+"""從備份一次拿回全部：Claude Code 的全域設定、自己寫的 skill、記憶、專案備份，加上人物和語音助教的設定。
 
 先用 preview() 列出會新增、會改到什麼給使用者看，再由 run() 做。
 - 這台沒有的檔案直接補上。這台有、內容不同的預設不動，使用者勾了才換，原本的留在狀態資料夾的 before-restore/。
 - settings.json 裡語音助教自己的 hook 記著備份那時程式的位置，一律換成現在這一份的。
+- 備份裡沒有內容、要使用者自己重做的（金鑰、MCP 連線、外掛等），列出這台還缺的，見 redo.py。
 - 只還原同一種系統的備份：另一種系統的路徑和 hook 寫法不同，放回來會壞。這台自己的優先，這台還沒備份過就用最近更新的。
 """
 
@@ -15,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from assistant_speaker_for_c import avatar, backup, credential_guard, features, github, install, settings_backup, state
+from assistant_speaker_for_c import avatar, backup, credential_guard, features, github, install, project_files, project_restore, settings_backup, state
 from assistant_speaker_for_c.modeling import vault
 
 LABELS = {"claude-md": "全域 CLAUDE.md", "settings": "Claude Code 的全域設定", "hooks": "全域 hook", "scheduled-tasks": "排程任務",
@@ -58,6 +59,8 @@ def _label(key: str) -> tuple[str, str]:
         return name, "skill"
     if kind == "memory":
         return name, "記憶"
+    if kind == "project":
+        return name, "專案"
     return LABELS.get(key, key), "設定"
 
 
@@ -134,6 +137,7 @@ def _computers() -> list[dict]:
 
 def units(wanted: str = "") -> tuple[list[Unit], list[str]]:
     """要放回來的，以及不能放的和原因。wanted：從哪一台的備份，見 github.source()。"""
+    computer = wanted
     folder, when = _source(wanted)
     if folder is None:
         return [], []
@@ -162,7 +166,34 @@ def units(wanted: str = "") -> tuple[list[Unit], list[str]]:
             refused.append(f"{unit.name}（內容看不懂）")  # 照放會做到一半出錯，後面的都拿不回來
             continue
         found.append(unit)
-    return found, refused
+    return found + _project_units(computer, home, when), refused
+
+
+def _projects(wanted: str) -> list[project_restore.Saved]:
+    return [one for one in project_restore.saved(backup.output_root(), wanted) if one.ready]
+
+
+def _project_units(wanted: str, home: Path, when: float) -> list[Unit]:
+    """專案自己的 CLAUDE.md、skill 和 hook。還沒下載的專案不列在這裡，在要自己重做的清單裡。"""
+    found = []
+    for one in _projects(wanted):
+        unit = Unit(f"project:{one.name}", *_label(f"project:{one.name}"), one.project)
+        for source, target in one.plan():
+            if not target.exists():
+                unit.missing.append((source, target))
+            elif backup._hide_home(backup._text(target) or "", home).replace("\r\n", "\n") != source.read_text(encoding="utf-8"):
+                unit.different.append((source, target))
+                unit.newer = unit.newer or target.stat().st_mtime > when
+        if unit.missing or unit.different:
+            found.append(unit)
+    return found
+
+
+def _whole(wanted: str) -> list[dict]:
+    """沒有用 git 的專案，這台沒有的檔案。"""
+    return [{"key": f"files:{one.name}", "name": f"{one.name}（{one.about(files)}）", "group": "專案檔案", "newer": False, "files": [],
+             "place": _short(one.project), "runs": [_seen(line) for line in one.unseen(files)], "diff": []}
+            for one in _projects(wanted) if (files := one.absent())]
 
 
 def preview(wanted: str = "") -> dict:
@@ -171,9 +202,12 @@ def preview(wanted: str = "") -> dict:
         with backup._backup_lock():  # 正在備份時不能同時對齊同一個工作區
             items, _ = units(wanted)
             new, changed = [_shown(unit) for unit in items if unit.missing], [_shown(unit) for unit in items if unit.different]
+            source, _ = _source(wanted)
+            new += _whole(wanted) if source else []
+            redo = [{**group, "items": [_seen(one) for one in group["items"]]} for group in project_restore.still_missing(source)] if source else []
     except TimeoutError as error:
         raise backup.BackupError("另一個備份正在執行，稍後再試。") from error
-    found = {"new": new, "changed": changed, "place": _short(state.state_dir()), "settings_problem": _settings_problem(), **vault.preview(wanted)}  # place：人物和語音助教的設定放在這裡
+    found = {"new": new, "changed": changed, "place": _short(state.state_dir()), "settings_problem": _settings_problem(), "redo": redo, **vault.preview(wanted)}  # place：人物和語音助教的設定放在這裡
     computers = _computers()  # 上面兩個都對齊過 GitHub 了才看
     if not wanted and len(computers) > 1:  # 每一種備份各自挑的話，清單裡可能混著兩台的
         return preview(computers[0]["key"])
@@ -203,8 +237,24 @@ def _settings_problem() -> str:
 def _shown(unit: Unit) -> dict:
     files = unit.missing + unit.different
     return {"key": unit.key, "name": unit.name, "group": unit.group, "newer": unit.newer, "files": [path.name for _, path in unit.different],
-            "place": _short(unit.place), "runs": _runs(*files[0]) if unit.key == "settings" else _git_runs(*files[0]) if unit.key == "gitconfig" else [],
-            "diff": _diff(unit) if unit.key in DIFFED else []}
+            "place": _short(unit.place), "runs": _unit_runs(unit), "diff": _diff(unit) if unit.key in DIFFED or unit.group == "專案" else []}
+
+
+def _unit_runs(unit: Unit) -> list[str]:
+    files = unit.missing + unit.different
+    if unit.key == "gitconfig":
+        return _git_runs(*files[0])
+    if unit.group == "專案":
+        files = [(source, target) for source, target in files if target.relative_to(unit.place).as_posix() in project_restore.RUNS]
+    elif unit.key != "settings":
+        return []
+    return [line for source, target in files for line in _runs(source, target)]
+
+
+def _decides(unit: Unit, target: Path) -> bool:
+    """專案裡能決定之後執行什麼的：設定檔和 hook。"""
+    rel = target.relative_to(unit.place).as_posix()
+    return rel in project_restore.RUNS or rel.startswith(f"{backup.PROJECT_HOOKS}/")
 
 
 def _seen(text: str) -> str:
@@ -264,6 +314,8 @@ def _diff(unit: Unit) -> list[str]:
     """完整的差異，每個檔案前面一行是檔名。settings.json 排成同一種樣子再比，也不含語音助教自己的 hook。"""
     home, found = backup._home(), []
     for source, target in unit.missing + unit.different:
+        if unit.group == "專案" and not _decides(unit, target):
+            continue
         old, new = backup._hide_home(backup._text(target) or "", home), source.read_text(encoding="utf-8")
         if unit.key == "settings":
             old, new = (text if (own := _own(text)) is None else json.dumps(own, ensure_ascii=False, indent=2, sort_keys=True) if own else "" for text in (old, new))
@@ -299,7 +351,7 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
         raise backup.BackupError("另一個備份正在執行，稍後再試。") from error
     if "設定" in counts:
         notes.append("、".join(counts["設定"]))
-    notes += [f"{len(counts[group])} {word}" for group, word in (("skill", "個 skill"), ("記憶", "個專案的記憶")) if group in counts]
+    notes += [f"{len(counts[group])} {word}" for group, word in (("skill", "個 skill"), ("記憶", "個專案的記憶"), ("專案", "個專案的設定")) if group in counts]
     result = vault.restore(settings_too=settings_too, wanted=wanted)
     if "設定" in counts and not settings_too:  # 換過 settings.json，跟人物對話的 hook 要照目前的開關補回去
         avatar.apply_chat(features.switched_on("avatar_chat"))
@@ -310,7 +362,27 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
             result += f" 金鑰檔防護沒有打開：{error}"
     if notes:
         result += f" Claude Code 的也拿回來了：{'，'.join(notes)}。"
-    return result + (f" 備份裡有 {len(refused)} 個沒有放回來：{'、'.join(refused[:3])}。" if refused else "")
+    source, _ = _source(wanted)
+    if source:
+        result += _bring_files(wanted)
+    left = sum(len(group["items"]) for group in project_restore.still_missing(source)) if source else 0
+    return result + (f" 備份裡有 {len(refused)} 個沒有放回來：{'、'.join(refused[:3])}。" if refused else "") + (
+        f" 還有 {left} 項備份裡沒有內容、要自己重做，到「設定」頁按「看看有什麼可以拿回來…」看清單。" if left else "")
+
+
+def _bring_files(wanted: str) -> str:
+    """沒有用 git 的專案，整個資料夾。要下載很久，放在最後，也不拿備份的鎖。一個專案失敗，其他的照樣拿。"""
+    said = ""
+    for one in _projects(wanted):
+        if not one.absent():
+            continue
+        try:
+            count, refused = project_files.restore(one.project, one.slot)
+            said += f" {one.name} 的檔案拿回來了（{count} 個）{f'，{len(refused)} 個沒辦法放' if refused else ''}。"
+        except (github.GitHubError, OSError) as error:
+            state.log_error("full_restore.files", error)
+            said += f" {one.name} 的檔案沒有拿回來，再按一次「拿回來」會接著補：{error}"
+    return said
 
 
 def _put(key: str, source: Path, target: Path, home: Path, old: Path) -> None:
@@ -321,4 +393,5 @@ def _put(key: str, source: Path, target: Path, home: Path, old: Path) -> None:
             install.merge_hooks(settings)
         install.keep_guard(settings, home)
         text = json.dumps(settings, ensure_ascii=False, indent=2) + "\n"
-    backup._put_back(target, text, backup._executable(source), old / target.relative_to(home))
+    kept = target.relative_to(home) if target.is_relative_to(home) else Path(*target.parts[1:])  # 專案可能放在家目錄以外
+    backup._put_back(target, text, backup._executable(source), old / kept)

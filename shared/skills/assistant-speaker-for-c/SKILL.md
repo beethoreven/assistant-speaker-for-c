@@ -1,6 +1,6 @@
 ---
 name: assistant-speaker-for-c
-description: assistant-speaker-for-c 外掛的控制台與總開關：列出所有外掛功能（開關狀態、做什麼、檔案在哪、上次執行時間），開或關單一功能，或全部關掉／打開；也負責查備份狀況與在新電腦還原設定（手動備份用 /assistant-speaker-for-c-backup）。使用者輸入 /assistant-speaker-for-c（可帶 list、on、off、all-off、all-on），或說「列出外掛」「有哪些外掛功能」「把某某功能關掉／打開」「外掛全部關掉」「全部打開」「備份狀況」「還原設定」「打開儀表板」時使用。
+description: assistant-speaker-for-c 外掛的控制台與總開關：列出所有外掛功能（開關狀態、做什麼、檔案在哪、上次執行時間），開或關單一功能，或全部關掉／打開；也負責查備份狀況與在新電腦還原設定（手動備份用 /assistant-speaker-for-c-backup）。使用者輸入 /assistant-speaker-for-c（可帶 list、on、off、all-off、all-on），或說「列出外掛」「有哪些外掛功能」「把某某功能關掉／打開」「外掛全部關掉」「全部打開」「備份狀況」「還原設定」「還原專案」「還缺什麼要自己重做」「打開儀表板」時使用。
 ---
 
 # assistant-speaker-for-c 控制台
@@ -34,5 +34,7 @@ description: assistant-speaker-for-c 外掛的控制台與總開關：列出所�
 |---|---|
 | 「上次備份的結果」「備份狀況」 | `backupctl status` |
 | 「在新電腦還原設定」 | 先 `backupctl restore` 預覽並把清單給使用者看，同意後才 `backupctl restore --apply` |
+| 「把某個專案拿回來」「還原專案」 | 先 `backupctl project-restore <專案名稱>` 預覽，同意後加 `--apply`。有用 git 的專案要先 `git clone` 下載回來；沒有用 git 的會整個拿回來，可能要下載很久，用背景執行 |
+| 「還缺什麼」「換電腦之後還有什麼要自己弄」 | `backupctl redo`，照輸出逐項告訴使用者怎麼重做 |
 
 新電腦還原的完整說明在備份裡的 `global_backup/<平台>/README.md`（每台電腦各一個資料夾：`mac/`、`windows/`，同一種系統的第二台是 `mac-2/`、`windows-2/`，各有自己的 README）。預設用這台自己的備份，這台還沒備份過就用同一種系統裡最近更新的，第一行會印出用了哪一份。要用別的用 `backupctl restore --from windows-2` 指定；不同系統的只能預覽。

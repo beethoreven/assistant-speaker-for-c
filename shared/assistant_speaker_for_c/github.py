@@ -41,13 +41,14 @@ README = """# 語音助教的備份
 由語音助教自動建立和更新，不要手改。這個 repo 要保持私人：裡面有你的設定、Claude 的記憶和角色圖。Claude Code 的設定、記憶、專案的 CLAUDE.md、交接與用量紀錄備份前會掃描，看起來有金鑰的檔案會跳過。
 
 - `global_backup/<平台>/`：Claude Code 的全域設定、自己寫的 skill、記憶
-- `project_backup/<平台>/`：各專案的 CLAUDE.md 和專案 skill
+- `project_backup/<平台>/`：各專案的 CLAUDE.md、專案 skill 和 hook
+- `refs/files/<平台>/<專案>`：沒有用 git 的專案，整個資料夾的檔案。不在分支上，下載這個 repo 時不會跟著下載
 - `characters/`、`style-dna/`：做好的角色和畫風規格
 - `settings/<平台>/`：語音助教的開關、聲音、外觀等設定
 - `records-<平台>` 分支：做到一半的角色，以及打開開關才有的交接和用量紀錄，只留最新一份
 - `machines/`：每個 `<平台>` 是哪一台電腦的。平台是 mac 或 windows，同一種系統的第二台是 mac-2、windows-2
 
-還原：裝好語音助教，在第一次設定時按「從備份拿回來」。
+還原：裝好語音助教，在第一次設定時按「從備份拿回來」。備份裡沒有內容、要自己重做的（金鑰、MCP 連線、外掛等）也會列出來。
 """
 
 
@@ -171,9 +172,9 @@ def transfer_budget():
         _budget.until, _budget.discarded = math.inf, False
 
 
-def git(*args: str, cwd: Path, check: bool = False) -> subprocess.CompletedProcess:
-    """check：一定要成功的指令，失敗就拋 GitHubError。不檢查的話，git 自己出錯會被當成「已經對齊」或「沒有變更」。"""
-    timeout = GIT_TIMEOUT
+def git(*args: str, cwd: Path, check: bool = False, text: str | None = None, env: dict[str, str] | None = None, timeout: float = GIT_TIMEOUT) -> subprocess.CompletedProcess:
+    """check：一定要成功的指令，失敗就拋 GitHubError。不檢查的話，git 自己出錯會被當成「已經對齊」或「沒有變更」。
+    text：從標準輸入給它的內容。env：另外加的環境變數。timeout 不管傳輸的指令，它們有自己的時限。"""
     if args[0] in TRANSFERS:
         timeout = max(0, min(TRANSFER_TIMEOUT, getattr(_budget, "until", math.inf) - time.monotonic()))
     try:
@@ -182,7 +183,7 @@ def git(*args: str, cwd: Path, check: bool = False) -> subprocess.CompletedProce
             # 編碼：使用者把 git 設成別種時，提交訊息在 GitHub 上會是亂碼
             ["git", "-C", str(cwd), "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "i18n.commitEncoding=UTF-8",
              *git_options(), *args], timeout=timeout,
-            env=_env(cwd),
+            env={**_env(cwd), **(env or {})}, **({} if text is None else {"text": text}),
         )
     except subprocess.TimeoutExpired:
         raise GitHubError(f"git {args[0]} 等太久還沒做完，先停下來了。可能是 GitHub 沒有回應，或網路太慢。") from None
@@ -229,6 +230,8 @@ def clear_stale_locks(tree: Path) -> bool:
     folder = tree / ".git"
     if folder.is_file():  # worktree：這裡只有一行字，真正的在它指到的地方
         folder = tree / folder.read_text(encoding="utf-8").removeprefix("gitdir:").strip()
+    elif (tree / "HEAD").is_file():  # 只有物件、沒有工作區的
+        folder = tree
     cleared = False
     for path in folder.rglob("*.lock"):
         try:

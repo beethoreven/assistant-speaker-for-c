@@ -94,7 +94,15 @@ struct Restorable: Decodable, Equatable {
         let key, name: String
         var id: String { key }
     }
+    /// 備份裡沒有內容、這台還缺的。`how` 是怎麼重做。
+    struct Redo: Decodable, Equatable, Identifiable {
+        let title, how: String
+        let items: [String]
+        var id: String { title }
+    }
     let new, changed: [Item]
+    /// 背景服務是舊版就是 `nil`。
+    let redo: [Redo]?
     /// 這台的 settings.json 改不了的原因；沒問題是空的。
     let settings_problem: String
     /// 同一種系統、備份過的每一台，和現在列的是哪一台。
@@ -222,6 +230,19 @@ struct RestoreList: View {
                     }
                     ForEach(groups, id: \.self) { group in list(group, found.new.filter { $0.group == group }) }
                 }
+                if let redo = found.redo, !redo.isEmpty {
+                    Text("備份裡沒有、要自己重做的").font(.headline).padding(.top, 4)
+                    ForEach(redo) { group in
+                        DisclosureGroup("\(group.title)（\(group.items.count)）") {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(verbatim: group.how).font(.caption).fixedSize(horizontal: false, vertical: true)
+                                ForEach(group.items, id: \.self) { item in small(item).textSelection(.enabled) }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .font(.callout)
+                    }
+                }
                 if !found.nothing {
                     Text("做到一半的角色、交接和用量紀錄，備份裡有的也會補上，放在 \(found.place)。").font(.callout).foregroundStyle(look.theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
@@ -231,7 +252,7 @@ struct RestoreList: View {
         }
     }
 
-    private var groups: [String] { ["設定", "skill", "記憶"].filter { group in found.new.contains { $0.group == group } } }
+    private var groups: [String] { ["設定", "skill", "記憶", "專案", "專案檔案"].filter { group in found.new.contains { $0.group == group } } }
 
     private func list(_ group: String, _ items: [Restorable.Item]) -> some View {
         VStack(alignment: .leading, spacing: 4) {

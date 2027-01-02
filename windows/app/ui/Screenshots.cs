@@ -93,6 +93,12 @@ static class Screenshots
         var nothing = new Restorable([], [], "~/.local/state/assistant-speaker-for-c", [], false, true);
         await Shoot(Setup.Stage.Choose, "-nothing", found: nothing);
         await Shoot(Setup.Stage.Choose, "-same", found: nothing with { Empty = false });
+        await Shoot(Setup.Stage.Choose, "-redo", found: nothing with
+        {
+            Empty = false,
+            New = [new("files:film", "film（2412 個檔案，2.1 GB）", "專案檔案", false, [], "~/Codebase/film", [], [])],
+            Redo = [new("還沒下載的專案", "用 git clone 下載到放專案的資料夾，再回來這裡拿一次，專案自己的 CLAUDE.md、skill 和 hook 才放得回去。", ["site：https://github.com/tester/site.git"]), new("要重新連的 MCP", "在 Claude 裡重新加入並登入。", ["notes", "db（site）"])],
+        });
         await Shoot(Setup.Stage.Choose, "-full", found: nothing with
         {
             New = [.. Enumerable.Range(1, 24).Select(n => Item($"skill-{n}", "skill", $"skills/skill-{n}")), Item("my-project", "記憶", "projects/C--Users-tester-Codebase-a-project-with-a-very-long-name/memory"), Item("全域 hook", "設定", "hooks")],

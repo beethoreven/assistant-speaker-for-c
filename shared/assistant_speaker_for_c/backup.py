@@ -5,9 +5,12 @@
 用法：backupctl [run|status|place|restore [--apply] [--from <平台>]|project [專案資料夾]]
   run      立刻備份一次；有變更才提交並推上 GitHub（每天中午由排程自動執行：Mac 用 launchd，Windows 用工作排程器）
   status   顯示上次備份的結果
+  redo     照備份裡記的，列出這台還缺什麼、要自己重做什麼（金鑰、MCP 連線、外掛等）
+  project-restore  把專案備份放回專案資料夾。預設只列出會做什麼；加 --apply 才真的寫入，已經有而不同的要再加 --replace
   place    選備份位置（用登入 gh 的帳號），並打開「備份」；新建 repo 時連「全域備份」一起打開
   manual   /assistant-speaker-for-c-backup 用：manual global 專案名稱…（global 是全域備份，其他是 Codebase 資料夾底下的專案）
-  project  把專案（給名稱或路徑，可以多個；預設目前資料夾）的 CLAUDE.md 與專案層級 skill 備份到 project_backup/<平台>/<名稱>/
+  project  把專案（給名稱或路徑，可以多個；預設目前資料夾）的 CLAUDE.md、專案層級 skill 和 hook 備份到 project_backup/<平台>/<名稱>/；
+           沒有用 git 的專案，整個資料夾的檔案也備份（見 project_files.py）
   restore  還原到這台電腦。預設只列出會做什麼；加 --apply 才真的寫入（覆蓋前先把原檔備份成 .bak-時間）。
            預設用這台自己的，這台還沒備份過就用同一種系統裡最近更新的；--from 指定要用哪一份。
            不同系統的只能預覽（兩台的路徑、settings.json 的 hook 指令不同，不能直接套用）
@@ -38,7 +41,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from assistant_speaker_for_c import confirm, features, github, state
+from assistant_speaker_for_c import confirm, features, github, project_files, redo, state
 
 REPO = state.REPO
 BACKUP_ROOT = "global_backup"
@@ -460,7 +463,12 @@ def build(home: Path, out: Path) -> tuple[list[Item], list[str]]:
         "請自己確認這些檔案；要保留的話，把裡面的敏感內容移到 repo 以外的地方。\n\n"
         + ("\n".join(f"- {s}" for s in skipped) if skipped else "目前沒有。") + "\n",
     )
+    by_hand = [one for one in redo.collect(home, skipped, out.parent.parent / PROJECT_ROOT / out.name) if not find_secret(one["name"])]
+    _write(out / redo.FILE, _hide_home(json.dumps({"items": by_hand}, ensure_ascii=False, indent=1), home) + "\n")
     return done, skipped
+
+
+GLOBAL_OURS = ("README.md", "MANIFEST.json", "SKIPPED.md", redo.FILE)  # 全域備份的資料夾裡，由程式產生的
 
 
 def _write_manifest(out: Path, done: list[Item]) -> None:
@@ -516,7 +524,8 @@ def _write_readme(out: Path, done: list[Item]) -> None:
    {ctl} restore --apply
    ```
 
-4. 還原後要人工處理的事，見下面「沒有備份、要重新設定的東西」。
+4. 專案用 git clone 下載回來之後，`{ctl} project-restore <專案名稱>` 把專案自己的 CLAUDE.md、skill 和 hook 放回去；沒有用 git 的專案會整個拿回來。
+5. `{ctl} redo` 列出這台還缺什麼、要怎麼重做，照著請使用者處理。大致的種類見下面「沒有備份、要重新設定的東西」。
 
 規則：
 - 備份裡所有家目錄路徑都換成了 `{HOME_TOKEN}`，編碼後的家目錄（`~/.claude/projects` 底下資料夾名稱的開頭，路徑裡英數字以外的字元換成 `-`）換成了 `{HOME_ENCODED_TOKEN}`，還原時會換回新電腦的值。手動複製時要自己換。
@@ -533,6 +542,7 @@ def _write_readme(out: Path, done: list[Item]) -> None:
 | `claude/memory/<專案名稱>/` | `~/.claude/projects/<編碼後的專案路徑>/memory/` | Claude 在各專案的記憶檔（使用者的習慣、決定、專案背景） | restore 依 MANIFEST.json 記的專案路徑自動算出資料夾名稱（路徑裡英數字以外的字元換成 `-`；`Codebase/` 開頭的接到那台放專案的資料夾） |
 | `MANIFEST.json` | — | 每個項目的來源、用途、還原方式與檔案清單，restore 讀這份 | — |
 | `SKIPPED.md` | — | 掃描到疑似祕密或本機資訊而沒有備份的檔案 | 使用者自己處理 |
+| `REDO.json` | — | 備份裡沒有內容、換電腦要自己重做的：只記名稱，例如有哪些金鑰檔、MCP 連線、外掛、專案從哪裡下載 | `{ctl} redo` 會列出這台還缺的 |
 
 ### 備份到的全域 skill
 
@@ -801,7 +811,7 @@ def _run_locked(push: bool) -> tuple[str, list[str]]:
         else:
             result = "已提交（沒有推送）。"
     if push and "失敗" not in result:
-        result += _confirm(target, sent, ("README.md", "MANIFEST.json", "SKIPPED.md"))
+        result += _confirm(target, sent, GLOBAL_OURS)
     if skipped:
         result += f" 有 {len(skipped)} 個檔案沒有備份（疑似祕密、本機資訊、連結等），見 {target}/SKIPPED.md。"
     return result, skipped
@@ -839,7 +849,8 @@ def _forget_skipped() -> None:
 # ---- 專案備份（使用者叫了才跑） ----
 
 PROJECT_ROOT = "project_backup"
-PROJECT_FILES = ("CLAUDE.md", "CLAUDE.local.md", "skills-lock.json")  # 專案根目錄的這些檔（skills-lock.json 是外部 skill 的安裝清單）
+PROJECT_FILES = ("CLAUDE.md", "CLAUDE.local.md", "skills-lock.json", ".claude/settings.json")  # skills-lock.json 是外部 skill 的安裝清單；settings.json 掛著專案的 hook 和權限
+PROJECT_HOOKS = ".claude/hooks"  # 專案的 hook 程式
 PROJECT_TIMES = "project-backups.json"  # 狀態資料夾裡，記各專案上次備份成功的時間
 PROJECT_SKILLS = ".claude/skills"  # 專案層級 skill
 
@@ -851,6 +862,19 @@ def _stored_path(rel: Path) -> Path:
     if parts and parts[0] == ".claude":
         return Path("claude", *parts[1:])
     return Path("CLAUDE.local.md.txt") if rel == Path("CLAUDE.local.md") else rel
+
+
+def _original_path(stored: str) -> str:
+    """_stored_path 反過來：備份裡的路徑 → 在專案裡的路徑。"""
+    return "CLAUDE.local.md" if stored == "CLAUDE.local.md.txt" else f".{stored}" if stored.startswith("claude/") else stored
+
+
+def left_out(project: Path) -> list[str]:
+    """專案的 .claude/ 裡沒有備份的。沒有用 git 的專案整個資料夾都備份，不算。"""
+    folder = project / ".claude"
+    if not folder.is_dir() or project_files.wanted(project):
+        return []
+    return sorted(f".claude/{path.name}" for path in folder.iterdir() if path.name not in ("skills", "hooks", "settings.json", "worktrees", ".DS_Store"))
 
 
 LOCAL_PATCH_FILES = ("LOCAL-PATCHES.md",)  # 外部 skill 裡記錄本機修改的檔，仍要備份
@@ -884,12 +908,14 @@ def external_skills(project: Path) -> dict[str, str]:
 
 
 def project_backup(project: Path, push: bool = True) -> str:
-    """把一個專案的 CLAUDE.md 與專案層級 skill 備份到 project_backup/<平台>/<專案資料夾名稱>/。只動自己這台的那一份。"""
+    """把一個專案的 CLAUDE.md、專案層級 skill 和 hook 備份到 project_backup/<平台>/<專案資料夾名稱>/。只動自己這台的那一份。
+    沒有用 git 的專案，整個資料夾的檔案也備份，見 project_files.py。"""
     try:
+        files = _files_backup(project.resolve()) if push else None
         with _backup_lock():
-            result = _project_backup_locked(project, push)
+            result = _project_backup_locked(project, push, files)
             if "失敗" in result and _discard_broken():
-                result = _project_backup_locked(project, push)
+                result = _project_backup_locked(project, push, files)
         _show(result)
     except TimeoutError:
         return f"{project.name}：另一個備份正在執行，這次略過，請稍後再試。"
@@ -898,6 +924,19 @@ def project_backup(project: Path, push: bool = True) -> str:
     if "失敗" in result:
         state.notify("語音助教：專案備份", result)
     return result
+
+
+def _files_backup(project: Path) -> dict | None:
+    """沒有用 git 的專案，整個資料夾的檔案。可能要傳很久，所以不拿備份的鎖，全域備份時間到了才不會略過。"""
+    if state.is_off_limits(project) or not project.is_dir() or project == REPO.parent.resolve() or not project_files.wanted(project):
+        return None
+    _require_private(origin())
+    with _backup_lock():
+        slot = github.slot(workspace())  # 對齊過才知道這台的位置
+    try:
+        return {**project_files.backup(project, slot), "slot": slot}
+    except github.GitHubError as error:
+        raise BackupError(str(error)) from error
 
 
 def project_backup_times() -> dict[str, float]:
@@ -920,7 +959,7 @@ def _project_contents(project: Path, home: Path) -> tuple[dict[str, str], list[s
     skipped: list[str] = []
     contents: dict[str, str] = {}
     external = external_skills(project)
-    sources = [project / f for f in PROJECT_FILES]
+    sources = [project / f for f in (*PROJECT_FILES, PROJECT_HOOKS)]
     skills_dir = project / PROJECT_SKILLS
     if skills_dir.is_dir():
         for skill in sorted(p for p in skills_dir.iterdir() if not p.name.startswith(".")):
@@ -932,7 +971,7 @@ def _project_contents(project: Path, home: Path) -> tuple[dict[str, str], list[s
                 sources.append(skill)
     for src in sources:
         files, refused = collect(src)
-        if src.is_file() and not src.resolve().is_relative_to(project):
+        if src.exists() and not src.resolve().is_relative_to(project):
             files, refused = [], [(src, "是連結，指到專案以外")]
         skipped += [f"{path.relative_to(project).as_posix()}：{why}" for path, why in refused]
         for path in files:
@@ -958,14 +997,17 @@ def project_changes(name: str) -> dict:
     saved_at = output_root() / project_dir() / name
     saved = {
         path.relative_to(saved_at).as_posix(): (_text(path) or "")
-        for path in saved_at.rglob("*") if path.is_file() and path.relative_to(saved_at).as_posix() != "README.md"
+        for path in saved_at.rglob("*") if path.is_file() and path.relative_to(saved_at).as_posix() not in OURS
     }
     files = sorted(rel for rel in contents.keys() | saved.keys()
                    if (contents.get(rel, "").replace("\r\n", "\n") != saved.get(rel, "") or (rel in contents) != (rel in saved))
                    and not (rel not in saved and _too_long(saved_at / rel)))  # 再備份一次也放不進去
+    if project_files.wanted(project.resolve()):
+        files = list(dict.fromkeys(files + project_files.changes(project.resolve())))
     return {"name": name, "state": "changed" if files else "same", "files": files}
 
 
+OURS = ("README.md", project_files.LISTING)  # 專案備份的資料夾裡，由程式產生的
 SKIPPED_TITLE = "## 沒有備份的檔案"
 SKIPPED_SHOWN = 3  # 結果裡最多寫出幾個，其他的看 README
 
@@ -989,7 +1031,7 @@ def _skipped_note(skipped: list[str], before: set[str], target: str) -> str:
     return f" 有 {len(skipped)} 個檔案沒有備份，這次新增的：{'；'.join(new[:SKIPPED_SHOWN])}{more}{where}"
 
 
-def _project_backup_locked(project: Path, push: bool) -> str:
+def _project_backup_locked(project: Path, push: bool, files: dict | None = None) -> str:
     project = project.resolve()
     home = _home()
     if state.is_off_limits(project):
@@ -1009,9 +1051,14 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     state.clear_tree(_long(out))
     contents, skipped, external = _project_contents(project, home)
     copied = [stored for stored, text in contents.items() if _save(out / stored, text)]
+    for stored in copied:
+        if _executable(project / _original_path(stored)):
+            (out / stored).chmod(0o755)
     skipped += [f"{stored}：路徑太長" for stored in contents if stored not in copied]
-    if not copied and not skipped and not external:
-        return f"{name} 沒有 CLAUDE.md 或專案層級 skill，沒有東西要備份。"
+    if files:
+        skipped = list(dict.fromkeys(skipped + [f"{rel}：{why}" for rel, why in files["refused"].items()]))
+    if not copied and not skipped and not external and not files:
+        return f"{name} 沒有 CLAUDE.md、專案層級 skill 或 hook，沒有東西要備份。"
     codebase = state.codebase_dir().resolve()
     if project.is_relative_to(codebase):
         rel_project = f"{CODEBASE_PREFIX}/{project.relative_to(codebase).as_posix()}（{CODEBASE_PREFIX} 是放專案的資料夾）"
@@ -1021,6 +1068,17 @@ def _project_backup_locked(project: Path, push: bool) -> str:
     listing = "\n".join(f"- `{c}`" for c in copied) or "- （無）"
     external_text = "\n".join(f"- `{n}`：{src}" for n, src in external.items()) or "- （無）"
     skipped_text = "\n".join(f"- {s_}" for s_ in skipped) or "- （無）"
+    left = "\n".join(f"- `{one}`" for one in left_out(project)) or "- （無）"
+    whole = ""
+    if files:
+        _write(out / project_files.LISTING, json.dumps({"bytes": files["bytes"], "files": files["files"]}, ensure_ascii=False, indent=0) + "\n")
+        whole = f"""## 整個專案的檔案
+
+這個專案沒有用 git，所以整個資料夾也備份了：{files["count"]} 個檔案，{project_files.amount(files["bytes"])}，清單在 `{project_files.LISTING}`。
+檔案在同一個 repo 的 `{project_files.ref(slot, name)}`，不在分支上，一般下載這個 repo 時不會跟著下載。可以重新安裝或產生的（node_modules、.venv 等）沒有放。
+還原：`backupctl project-restore {name}`，只補上沒有的檔案。或自己拿：`git fetch <這個 repo 的網址> {project_files.ref(slot, name)}`，再 `git checkout FETCH_HEAD`。
+
+"""
     machine = {"mac": "Mac", "windows": "Windows"}.get(slot, slot)
     _write(
         out / "README.md",
@@ -1030,14 +1088,18 @@ def _project_backup_locked(project: Path, push: bool) -> str:
 每台各自存：同一個 repo 底下 `project_backup/mac/`、`project_backup/windows/` 分開（同一種系統的第二台是 mac-2、windows-2），互不覆蓋。
 
 - 原本的位置：`{rel_project}`
-- 內容：專案根目錄的 CLAUDE.md（及 CLAUDE.local.md、skills-lock.json），以及使用者自己寫的專案層級 skill（專案的 `.claude/skills/`，在這裡存成 `claude/skills/`，因為 `.claude/` 會被全域 gitignore 擋掉）。
+- 內容：專案根目錄的 CLAUDE.md（及 CLAUDE.local.md、skills-lock.json）、專案的 hook 和設定（`.claude/hooks/`、`.claude/settings.json`），以及使用者自己寫的專案層級 skill（`.claude/skills/`）。`.claude/` 在這裡存成 `claude/`，因為原名會被全域 gitignore 擋掉。
   從外面安裝的 skill 不備份內容，只列在下面，還原時重新安裝；它們若有本機修改紀錄（LOCAL-PATCHES.md）則一併備份。
   這些檔案照規則不進專案自己的 git，所以備份在這裡。
-- 還原：把這個資料夾裡除了 README.md 以外的檔案，照相同的相對路徑放回專案資料夾，`claude/` 放回 `.claude/`，`CLAUDE.local.md.txt` 改回 `CLAUDE.local.md`（原名會被全域 gitignore 擋掉）；內容裡的 `{HOME_TOKEN}` 換成新電腦的家目錄。
+- 還原：先把專案下載回原本的位置，再執行 `backupctl project-restore {name}`：先列出會做什麼，加 `--apply` 才寫入。自己放的話，把這個資料夾裡除了 README.md 和 {project_files.LISTING} 以外的檔案，照相同的相對路徑放回專案資料夾，`claude/` 放回 `.claude/`，`CLAUDE.local.md.txt` 改回 `CLAUDE.local.md`（原名會被全域 gitignore 擋掉）；內容裡的 `{HOME_TOKEN}` 換成新電腦的家目錄。
 
-## 備份到的檔案
+{whole}## 備份到的檔案
 
 {listing}
+
+## `.claude/` 裡沒有備份的（還原後需要的話自己重做）
+
+{left}
 
 ## 外部安裝的 skill（沒有備份內容，要重新安裝）
 
@@ -1069,8 +1131,12 @@ def _project_backup_locked(project: Path, push: bool) -> str:
                 return f"{name}：備份失敗，沒有推上 GitHub，請稍後再備份一次：{problem}"
         result = f"{name}：已備份 {saved} 個檔案" + (f"（外部 skill {len(external)} 個只記來源）" if external else "") + (
             f"並{PUSHED}" if push else "（沒有推送）。")
+    if files and files["changed"]:
+        result += f"這個專案沒有用 git，整個資料夾也備份了：這次傳了 {project_files.amount(files['sent'])}，一共 {files['count']} 個檔案、{project_files.amount(files['bytes'])}，都從 GitHub 下載回來核對過。"
+    elif files:
+        result += f"整個資料夾的 {files['count']} 個檔案也沒有變更。"
     if push:
-        result += _confirm(target, sent, ("README.md",))  # 不一樣會拋錯，不能記成備份過了
+        result += _confirm(target, sent, OURS)  # 不一樣會拋錯，不能記成備份過了
     _mark_project_backup(name)
     result += _skipped_note(skipped, before, target)
     if ignored:  # README 寫好之後才知道，清單裡沒有，所以每次都寫出來
@@ -1267,7 +1333,28 @@ def _restore_locked(home: Path, source: str | None, apply: bool) -> int:
         print("\n以上只是預覽，沒有寫入任何檔案。確認後加 --apply 執行。")
     if left:
         print(f"\n有 {left} 個檔案沒有放回去，處理好再執行一次。")
+    if github.system(source) == state.platform_name():
+        from assistant_speaker_for_c import project_restore
+
+        project_restore.print_missing(backup)
     return 1 if left else 0
+
+
+def show_redo() -> int:
+    """列出這台還缺什麼、要自己重做什麼。"""
+    from assistant_speaker_for_c import project_restore
+
+    try:
+        with _backup_lock():
+            tree = workspace()
+            project_restore.print_missing(tree / BACKUP_ROOT / github.source(tree, BACKUP_ROOT))
+    except TimeoutError:
+        print("另一個備份正在執行，請稍後再試。")
+        return 1
+    except BackupError as error:
+        print(error)
+        return 1
+    return 0
 
 
 # ---- 每天中午的排程（Mac：launchd；Windows：工作排程器） ----
@@ -1344,6 +1431,12 @@ def main(argv: list[str]) -> int:
     elif command == "restore":
         source = argv[argv.index("--from") + 1] if "--from" in argv and argv.index("--from") + 1 < len(argv) else None
         return restore(apply="--apply" in argv, source=source)
+    elif command == "redo":
+        return show_redo()
+    elif command == "project-restore":
+        from assistant_speaker_for_c import project_restore
+
+        return project_restore.main(argv[1:])
     elif command == "project":
         names = [a for a in argv[1:] if not a.startswith("--")]
         for target in [project_path(n) for n in names] or [Path.cwd()]:

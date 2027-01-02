@@ -220,6 +220,9 @@ sealed class Dashboard : Window
     /// <summary>多久更新一次（秒）：說話、備份中每秒；沒在看，或停在用不到這些資料的頁就放慢。連不上時照常試，恢復了才看得到。</summary>
     internal static int Pace(bool busy, bool seen, Page page, bool offline) => busy ? 1 : seen && (offline || page is Page.Overview or Page.Interaction) ? 5 : 60;
 
+    /// <summary>該不該重新看各專案有沒有改過。要比對每個專案，所以一分鐘一次，沒在看、正在備份時不看。</summary>
+    internal static bool Due(long elapsed, bool running, bool seen) => seen && !running && elapsed >= 60_000;
+
     /// <summary>等到下次該更新的時候。換頁、從縮小回來時會提早結束，視窗關掉也是。</summary>
     public static Task Rest(int seconds) => Task.WhenAny(waking.Task, Task.Delay(TimeSpan.FromSeconds(seconds)));
 
@@ -236,10 +239,14 @@ sealed class Dashboard : Window
         App.Browse();
         await Service.Refresh();
         await Service.CheckProjects();
-        var backing = false;
+        var (backing, looked) = (false, Environment.TickCount64);
         while (!closed)
         {
-            if (backing && !Service.BackingUp) await Service.CheckProjects(); // 剛備份完，重新看一次
+            if ((backing && !Service.BackingUp) || Due(Environment.TickCount64 - looked, Service.BackingUp, Seen)) // 剛備份完就重新看一次；視窗一直開著，也要看得到後來的改動
+            {
+                await Service.CheckProjects();
+                looked = Environment.TickCount64;
+            }
             backing = Service.BackingUp;
             await Rest(Pace(Service.BackingUp || Service.Speaking, Seen, page, Service.Offline is not null));
             if (!closed) await Service.Refresh();
@@ -428,8 +435,9 @@ static class OverviewPage
                 var fine = all.Where(p => Found(p)?.State == "same").ToArray();
                 return Kit.Column(14, [
                     Kit.Row(8, Kit.Column(3, Kit.Head("專案備份"), Kit.Caption(Service.Check is { } check ? $"剛才檢查過 {check.Projects.Length} 個專案，花了 {check.Seconds:0.0} 秒。"
-                        : Service.CheckProblem.Length == 0 ? "正在檢查有沒有改動。" : $"沒查到有沒有改動（{Service.CheckProblem}），下次打開控制台會再查。").Muted()).Fill().Top(),
+                        : Service.CheckProblem.Length == 0 ? "正在檢查有沒有改動。" : $"沒查到有沒有改動（{Service.CheckProblem}），等一下會再查。").Muted()).Fill().Top(),
                         changed.Length == 0 ? null : Kit.Main($"備份有改動的 {changed.Length} 個", () => Back(changed)).With(b => b.IsEnabled = !Service.BackingUp).Top()),
+                    Kit.Caption("備份的是 CLAUDE.md、自己寫的 skill 和 hook；沒有用 git 的專案，整個資料夾都會備份。").Muted(),
                     .. all.Except(fine).Select(Line), // 要處理的才攤開
                     fine.Length == 0 ? null : Kit.Fold("backup-fine", Kit.Label($"{fine.Length} 個都是最新的", Sign.Done, "Good"), () => Kit.Column(10, [.. fine.Select(Line)])),
                 ]);

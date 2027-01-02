@@ -1,6 +1,6 @@
 [package]
 name = "assistant-speaker-for-c-desktop"
-version = "3.0.4"
+version = "3.1.0"
 edition = "2024"
 rust-version = "1.100"
 description = "Floating 2D character for assistant-speaker-for-c"

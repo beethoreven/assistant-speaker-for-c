@@ -739,6 +739,7 @@ def test_knows_which_projects_need_a_backup(home, tmp_path, monkeypatch):
     proj = tmp_path / "code" / "my-project"
     (proj / ".claude" / "skills" / "mine").mkdir(parents=True)
     (proj / "CLAUDE.md").write_text("規則\n", encoding="utf-8")
+    (proj / ".git").mkdir()  # 有用 git 的只比這幾個檔案
     (proj / ".claude" / "skills" / "mine" / "SKILL.md").write_text("做法\n", encoding="utf-8")
     saved = repo / backup.project_dir() / "my-project"
     contents, _, _ = backup._project_contents(proj.resolve(), home)
@@ -828,6 +829,7 @@ def test_a_project_with_a_path_that_is_too_long(home, tmp_path, monkeypatch):
     repo = _git_repo(tmp_path / "a-repo-folder-that-is-a-lot-longer-than-the-home-folder")
     use(monkeypatch, repo)
     proj = home / "Codebase" / "my-project"
+    (proj / ".git").mkdir()
     (proj / "CLAUDE.md").write_text("# 專案\n", encoding="utf-8")
     long_name = _just_fits(proj / ".claude" / "skills" / "deploy", 255)
     result = backup.project_backup(proj, push=False)
@@ -1045,10 +1047,10 @@ def test_transfers_get_more_time_and_only_the_main_branch(home, pushed, tmp_path
 def test_a_push_that_never_ends_is_not_a_project_backup(home, pushed, monkeypatch):
     real = state.run_limited
 
-    def slow(args, timeout, env=None):
+    def slow(args, timeout, **more):
         if "push" in args:
             raise subprocess.TimeoutExpired(args, timeout)
-        return real(args, timeout=timeout, env=env)
+        return real(args, timeout=timeout, **more)
 
     monkeypatch.setattr(state, "run_limited", slow)
     assert "備份失敗" in backup.project_backup(home / "Codebase" / "my-project")

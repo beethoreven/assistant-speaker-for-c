@@ -49,6 +49,11 @@ import SwiftUI
         return seen && (offline || page == .overview || page == .interaction) ? 5 : 60
     }
 
+    /// 該不該重新看各專案有沒有改過。要比對每個專案，所以一分鐘一次，沒在看、正在備份時不看。
+    static func due(since checked: ContinuousClock.Instant, now: ContinuousClock.Instant = .now, running: Bool, seen: Bool) -> Bool {
+        seen && !running && now - checked >= .seconds(60)
+    }
+
     /// 等到下次該更新的時候。換頁、從縮小回來時會提早結束，視窗關掉也是。
     func rest(_ seconds: Int) async {
         let nap = Task { _ = try? await Task.sleep(for: .seconds(seconds)) }
@@ -117,10 +122,13 @@ private struct DashboardView: View {
             App.shared.send("browse")
             await service.refresh()
             await service.checkProjects()
-            var backingUp = false
+            var backingUp = false, checked = ContinuousClock.now
             while !Task.isCancelled {
                 let running = service.state?.backup.job.running ?? false
-                if backingUp, !running { await service.checkProjects() } // 剛備份完，重新看一次
+                if (backingUp && !running) || Dashboard.due(since: checked, running: running, seen: dashboard.seen) { // 剛備份完就重新看一次；視窗一直開著，也要看得到後來的改動
+                    await service.checkProjects()
+                    checked = .now
+                }
                 backingUp = running
                 await dashboard.rest(Dashboard.pace(busy: running || service.state?.speech.speaking == true, seen: dashboard.seen, page: dashboard.page, offline: service.offline != nil))
                 await service.refresh()
@@ -368,6 +376,7 @@ private struct OverviewPage: View {
                 Button("備份有改動的 \(changed.count) 個") { back(changed) }.buttonStyle(.main).disabled(backup.job.running)
             }
         } content: {
+            Text("備份的是 CLAUDE.md、自己寫的 skill 和 hook；沒有用 git 的專案，整個資料夾都會備份。").font(.caption).foregroundStyle(Look.shared.theme.muted).fixedSize(horizontal: false, vertical: true)
             let fine = backup.projects.filter { state($0) == "same" }
             ForEach(backup.projects.filter { state($0) != "same" }) { row($0, busy: backup.job.running) } // 要處理的才攤開
             if !fine.isEmpty {

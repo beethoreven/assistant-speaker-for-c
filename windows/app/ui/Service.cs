@@ -254,7 +254,7 @@ static class Service
         Ui.Refresh();
     }
 
-    /// <summary>看哪些專案改過、還沒備份。只在打開控制台和備份完的時候做。</summary>
+    /// <summary>看哪些專案改過、還沒備份。打開控制台、備份完，以及視窗開著時每分鐘做一次。</summary>
     public static async Task CheckProjects()
     {
         try

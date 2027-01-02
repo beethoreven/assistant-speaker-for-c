@@ -127,15 +127,15 @@ def run_hidden(args: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(args, **kwargs)
 
 
-def run_limited(args: list[str], timeout: float, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
-    """有時限的 run_hidden（一律收輸出、UTF-8）。時間到就連同它開的子程序一起結束，再拋 TimeoutExpired。
+def run_limited(args: list[str], timeout: float, env: dict[str, str] | None = None, text: str | None = None) -> subprocess.CompletedProcess:
+    """有時限的 run_hidden（一律收輸出、UTF-8）。時間到就連同它開的子程序一起結束，再拋 TimeoutExpired。text：從標準輸入給它的內容。
 
     subprocess.run 的 timeout 只結束第一層：git 底下的 ssh、git-remote-https 還握著輸出管線，照樣會一直等。"""
     group = {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WINDOWS else {"start_new_session": True}
-    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    proc = subprocess.Popen(args, stdin=subprocess.DEVNULL if text is None else subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             encoding="utf-8", errors="replace", env=env, **group)
     try:
-        out, err = proc.communicate(timeout=timeout)
+        out, err = proc.communicate(text, timeout=timeout)
     except subprocess.TimeoutExpired:
         if IS_WINDOWS:
             run_hidden([system_tool("taskkill"), "/PID", str(proc.pid), "/T", "/F"], capture_output=True)

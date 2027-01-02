@@ -95,10 +95,14 @@ static class BackupPlace
 /// <param name="SettingsProblem">這台的 settings.json 改不了的原因；沒問題是空的。</param>
 /// <param name="Computers">同一種系統、備份過的每一台。</param>
 /// <param name="From">現在列的是哪一台。</param>
+/// <param name="Redo">備份裡沒有內容、這台還缺的。背景服務是舊版就是 null。</param>
 record Restorable(Restorable.Item[] New, Restorable.Item[] Changed, string Place, string[] Characters, bool Settings, bool Empty,
-    string SettingsProblem = "", Restorable.Computer[]? Computers = null, string From = "")
+    string SettingsProblem = "", Restorable.Computer[]? Computers = null, string From = "", Restorable.ByHand[]? Redo = null)
 {
     public record Computer(string Key, string Name);
+
+    /// <summary>How：怎麼重做。</summary>
+    public record ByHand(string Title, string How, string[] Items);
 
     /// <summary>Newer：這台的在備份之後又改過。Place：要放在哪裡。Runs：放回來之後會自動執行、改變連線或放行權限，而這台原本沒有的。
     /// Diff：能決定之後執行什麼的那幾項，會改到哪幾行。</summary>
@@ -152,7 +156,7 @@ static class PlaceView
 
 static class RestoreList
 {
-    private static readonly string[] Groups = ["設定", "skill", "記憶"];
+    private static readonly string[] Groups = ["設定", "skill", "記憶", "專案", "專案檔案"];
 
     /// <param name="replace">這台已經有、使用者勾了要換成備份的。</param>
     /// <param name="pick">換成看另一台的備份。</param>
@@ -186,7 +190,9 @@ static class RestoreList
                 : found.Computers is [var only] ? Kit.Callout($"用的是{only.Name}").Muted() : null,
             found.SettingsProblem.Length > 0 ? Kit.Warn(found.SettingsProblem) : null,
         ];
-        if (found.Nothing) return Kit.Column(12, [.. top, Kit.Text("備份裡沒有這種電腦可以拿回來的東西。")]);
+        var redo = found.Redo is not { Length: > 0 } groups ? [] : new UIElement?[] { Kit.Head("備份裡沒有、要自己重做的").Space(0, 6, 0, 0) }.Concat(groups.Select(group =>
+            Kit.Fold($"redo-{group.Title}", Kit.Callout($"{group.Title}（{group.Items.Length}）"), () => Kit.Column(4, Kit.Caption(group.How), Kit.Copyable(string.Join("\n", group.Items), 12))).Named(group.Title))).ToArray();
+        if (found.Nothing) return Kit.Column(12, [.. top, Kit.Text("備份裡沒有這種電腦可以拿回來的東西。"), .. redo]);
         // 要使用者決定的放最上面，不用捲動就看得到
         var asks = found.Settings || found.Changed.Length > 0;
         var adds = found.Characters.Length > 0 || found.New.Length > 0;
@@ -200,6 +206,7 @@ static class RestoreList
             adds ? Kit.Head("會補上這台沒有的").Space(0, 6, 0, 0) : null,
             found.Characters.Length > 0 ? Kit.Column(4, Kit.Callout($"人物（{found.Characters.Length}）：{string.Join("、", found.Characters)}"), Kit.Caption(found.Place).Muted()) : null,
             .. Groups.Select(Group),
+            .. redo,
             Kit.Callout($"做到一半的角色、交接和用量紀錄，備份裡有的也會補上，放在 {found.Place}。").Muted(),
         ]);
     }

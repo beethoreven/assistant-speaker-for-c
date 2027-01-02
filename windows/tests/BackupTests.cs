@@ -54,6 +54,33 @@ public class BackupTests
     }
 
     [STATestMethod]
+    public void What_has_to_be_done_again_is_listed_even_when_there_is_nothing_to_bring_back()
+    {
+        var nothing = new Restorable([], [], "~/state", [], false, true, Redo: [new("要重新連的 MCP", "在 Claude 裡重新加入並登入。", ["notes", "db（site）"])]);
+        foreach (var found in new[] { nothing, nothing with { Empty = false } })
+        {
+            var view = RestoreList.Build(found, () => true, _ => { }, [], _ => { });
+            Parts(view).OfType<System.Windows.Controls.Expander>().Single().IsExpanded = true;
+            CollectionAssert.IsSubsetOf(new[] { "備份裡沒有、要自己重做的", "要重新連的 MCP（2）", "在 Claude 裡重新加入並登入。", "notes\ndb（site）" }, Words(view).ToArray());
+        }
+        Assert.IsFalse(Words(RestoreList.Build(nothing with { Redo = null }, () => true, _ => { }, [], _ => { })).Any(word => word.Contains("重做"))); // 背景服務是舊版
+    }
+
+    [STATestMethod]
+    public void Projects_that_come_back_are_listed()
+    {
+        var found = new Restorable([new("project:site", "site", "專案", false, ["CLAUDE.md"], "~/Codebase/site", ["echo 排版"], []), new("files:film", "film（7 個檔案，1.3 GB）", "專案檔案", false, [], "~/Codebase/film", [], [])], [], "~/state", [], false, false);
+        CollectionAssert.IsSubsetOf(new[] { "專案（1）", "site：~/Codebase/site", "echo 排版", "專案檔案（1）", "film（7 個檔案，1.3 GB）：~/Codebase/film" }, Words(RestoreList.Build(found, () => true, _ => { }, [], _ => { })).ToArray());
+    }
+
+    [TestMethod]
+    [DataRow(59_999, false, true, false)]
+    [DataRow(60_000, false, true, true)]
+    [DataRow(600_000, true, true, false)]
+    [DataRow(600_000, false, false, false)]
+    public void Projects_are_checked_again_every_minute_while_someone_is_looking(int elapsed, bool running, bool seen, bool due) => Assert.AreEqual(due, Dashboard.Due(elapsed, running, seen));
+
+    [STATestMethod]
     public void Another_computer_can_be_picked_even_when_this_one_has_nothing_to_bring_back()
     {
         var picked = "";

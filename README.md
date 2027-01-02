@@ -45,7 +45,7 @@
 | 金鑰檔防護 | PreToolUse hook＋`/auto-block-credential` | 預設關。Claude 可以找 `.env`、簽章檔、SSH 私鑰這些檔案（檔名、在不在、哪裡提到），不能打開、複製或修改；真的需要時由你暫時開放一段時間 |
 | token 紀錄 | `/start-record-token`、`/stop-record-token` | 記錄一段工作花了多少 token，估計約占 5 小時上限與週上限多少，寫進 `token_record.md` |
 | 全域備份 | 排程＋`backupctl` | 每天中午 12:00 把全域設定整理進 `global_backup/<平台>/`（每台電腦一份：mac、windows，同一種系統的第二台是 mac-2、windows-2），有變更才提交並推送 |
-| 手動備份 | `/assistant-speaker-for-c-backup` | `global` 是全域備份；給專案名稱就把那些專案的 CLAUDE.md 和專案層級 skill 備份到 `project_backup/<平台>/`，可以一次帶多個 |
+| 手動備份 | `/assistant-speaker-for-c-backup` | `global` 是全域備份；給專案名稱就把那些專案的 CLAUDE.md、專案層級 skill 和 hook 備份到 `project_backup/<平台>/`，可以一次帶多個；沒有用 git 的專案，整個資料夾都備份 |
 
 ### 系統架構
 
@@ -147,6 +147,8 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 - **下載回來比對過才算成功**：推上去之後，從 GitHub 重新下載，逐檔跟這台的原檔比。全部一樣才會說備份成功，並寫出核對了幾個檔案；有不一樣或不見的，就說失敗並列出檔名。
 - **只推到私人的 repo**：備份位置由你自己選，沒選就不備份，也不會改推到程式自己的 repo。每次推送前都再確認一次目的地還是私人的，是公開的或確認不了就停下來。
 - **刻意不備份**：對話紀錄（太大也太私人）、快取、`~/.claude.json`（可能含權杖）、你填的金鑰（微軟語音、Claude API、Hugging Face）。
+- **沒有用 git 的專案整個備份**：這種專案的檔案只有這台電腦有，所以備份專案時整個資料夾都放上去。放在同一個 repo 的 `refs/files/<平台>/<專案>`，不在分支上，下載 repo 時不會多抓好幾 GB。只傳改過的檔案，分批傳，中斷了下次接著做；可以重新安裝的（node_modules、.venv 等）、看起來有金鑰的、超過 90 MB 的檔案不放，一個專案最多 5 GB。
+- **漏了什麼也要留下紀錄**：電腦壞了就查不到原本有什麼，所以全域備份時同時寫下 `REDO.json`：有哪些專案和下載的網址、哪些地方有金鑰檔、連了哪些 MCP、裝了哪些外掛。只記名稱，不記內容。還原時列出這台還缺的，也可以用 `backupctl redo` 看。
 
 ### 檔案結構
 
@@ -171,6 +173,7 @@ Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後�
 | `shared/assistant_speaker_for_c/avatar.py` | 跟桌面人物 App 的接點 |
 | `shared/assistant_speaker_for_c/modeling/` | 建模：提示詞、檢查圖、切圖、修圖、綁定、角色個性 |
 | `shared/assistant_speaker_for_c/github.py`、`full_restore.py` | 登入 GitHub、選備份位置；從備份一次拿回全部 |
+| `shared/assistant_speaker_for_c/project_files.py`、`project_restore.py`、`redo.py` | 沒有用 git 的專案整個備份；把專案備份放回專案資料夾；換電腦要自己重做的清單 |
 | `shared/assistant_speaker_for_c/modeling/merge.py` | 兩台電腦共用一份人物備份時，逐檔判斷是哪一邊改的：備份比較新就不蓋掉，兩邊都改過就請使用者選 |
 | `shared/assistant_speaker_for_c/category_sync.py` | skill 分類在幾台電腦之間自動同步：逐個 skill 判斷是哪一台改的，同一個 skill 兩台放得不一樣就請使用者選 |
 | `mac/`、`windows/` | 桌面人物、控制台與第一次設定的 App，說明見 [shared/README.md](shared/README.md) |
@@ -470,7 +473,7 @@ The two parts are deliberately separate: the report is background, the guide is 
 | Key file guard | PreToolUse hook + `/auto-block-credential` | Off by default. Claude may look for `.env` files, signing files and SSH private keys (names, whether they exist, where they are mentioned) but cannot open, copy or change them; you can allow it for a limited time when it is really needed |
 | Token record | `/start-record-token`, `/stop-record-token` | Records how many tokens a stretch of work used, estimates its share of the 5-hour and weekly limits, and appends it to `token_record.md` |
 | Global backup | scheduler + `backupctl` | At 12:00 every day, organizes the global configuration into `global_backup/<platform>/` (one per computer: mac, windows, and mac-2 or windows-2 for a second computer with the same system), committing and pushing only when something changed |
-| Manual backup | `/assistant-speaker-for-c-backup` | `global` runs the global backup; project names back up those projects' CLAUDE.md and project-level skills into `project_backup/<platform>/`; several can be given at once |
+| Manual backup | `/assistant-speaker-for-c-backup` | `global` runs the global backup; project names back up those projects' CLAUDE.md, project-level skills and hooks into `project_backup/<platform>/`; several can be given at once. A project that does not use git is backed up as a whole folder |
 
 ### Architecture
 
@@ -571,6 +574,8 @@ The point of the backup is that Claude on a new machine can read it and know how
 - **One copy per machine**: `mac/` and `windows/` live side by side in the same repo, a second computer with the same system automatically gets `mac-2/` or `windows-2/`, and each machine rebuilds and commits only its own folder. Backups are built in a dedicated clone in the state folder that tracks the remote main and pushes straight to it, so none of your working folders are ever touched; if the other machine pushed first, the backup is replayed on top and pushed again. A backup from another computer with the same system can be restored; one from a different system can only be previewed (`restore --from`), because paths and hook commands differ.
 - **Only to a private repo**: you choose where backups go. Nothing is backed up until you do, and it never falls back to the program's own repo. Every push first checks that the destination is still private and stops if it is public or cannot be checked.
 - **Deliberately not backed up**: conversation transcripts (too large and too private), caches, `~/.claude.json` (may contain tokens), and the keys you enter (Microsoft speech, Claude API, Hugging Face).
+- **Projects without git are backed up whole**: their files exist on this computer only, so the whole folder goes up. It lives at `refs/files/<platform>/<project>` in the same repo, not on a branch, so cloning the repo does not pull gigabytes. Only changed files are sent, in batches, and an interrupted upload picks up where it stopped. Anything that can be reinstalled (node_modules, .venv and so on), files that look like they hold keys, and files over 90 MB are left out; one project can be at most 5 GB.
+- **What is missing is written down too**: once a computer breaks there is no way to look up what it had, so the global backup also writes `REDO.json`: the projects and where to clone them from, where key files were, which MCP connections and plugins were set up. Names only, never contents. Restoring lists what this computer still lacks, and so does `backupctl redo`.
 
 ### File Layout
 
@@ -595,6 +600,7 @@ The point of the backup is that Claude on a new machine can read it and know how
 | `shared/assistant_speaker_for_c/avatar.py` | Connection to the desktop character app |
 | `shared/assistant_speaker_for_c/modeling/` | Character making: prompts, picture checks, cutting, repairing, rigging, personality |
 | `shared/assistant_speaker_for_c/github.py`, `full_restore.py` | GitHub sign-in and backup location; restoring everything from a backup |
+| `shared/assistant_speaker_for_c/project_files.py`, `project_restore.py`, `redo.py` | Backing up projects without git as a whole; putting a project backup back into its folder; the list of what has to be redone by hand on a new computer |
 | `shared/assistant_speaker_for_c/modeling/merge.py` | When two computers share a character backup, decides file by file which side changed: a newer backup is never overwritten, and the user picks when both changed |
 | `shared/assistant_speaker_for_c/category_sync.py` | Keeps skill categories in sync between the user's computers: decides skill by skill which side changed, and the user picks when both moved the same one |
 | `mac/`, `windows/` | The app: desktop character, control panel and first-time setup; see [shared/README.md](shared/README.md) |
