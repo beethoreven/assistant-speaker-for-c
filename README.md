@@ -128,11 +128,13 @@ hook 寫在 Claude Code 的全域設定檔裡就是開著，拿掉就是關著�
 Anthropic 沒有公布方案上限等於多少 token，官方只給整個帳號的百分比，而且只有整數。所以分兩步算，全程是純計算，不呼叫模型：
 
 1. **這段工作用了多少**：加總這個對話（含子代理）紀錄檔裡的用量，照 API 價目換算成美元當共同單位，因為讀快取、寫快取和輸出的價格差很多。同時開著的其他對話不會混進來。
-2. **1% 等於多少**：開始和停止時各記一次官方百分比，跟這台電腦同期的總用量相比。官方多出來的部分算「別處用的」（另一台電腦、網頁版），不會拿來調低比例；只採用最近 28 天的樣本。
+2. **官方的百分比分給誰**：對話開著時，Claude Code 每一輪結束都會主動提供官方百分比，外掛把它記下來（不另外問，不花額度；要打開「跟人物對話」）。官方每增加一段，就照那段時間各次呼叫的用量分下去，所以對話加起來等於專案，專案加起來再加「別處」等於官方的數字。
 
-估算有誤差，顯示時取範圍裡最大的值，寫成小數，1 代表整個上限。限制：只有桌面 App 查得到官方百分比，在終端機使用時只記 token；對話紀錄的格式不是公開介面，Claude Code 改版後可能要跟著修；部分背景呼叫不寫進紀錄，token 會少算一些。換方案後要執行 `tokenctl plan-changed` 重新校正。
+占比寫成小數，1 代表整個上限。不拿過去的比例推算，因為同樣的用量，不同時候占的百分比可以差兩成以上；只有還沒收到官方百分比的期間才用比例估。官方增加了、這裡卻沒有用量，就算「別處」（例如 Claude 的聊天）；聊天和 Claude Code 同時用的時候分不出來。限制：對話紀錄的格式不是公開介面，Claude Code 改版後可能要跟著修；部分背景呼叫不寫進紀錄，token 會少算一些。換方案後要執行 `tokenctl plan-changed` 重新校正。
 
-控制台的「用量」頁用同一套計算，打開時才讀檔，不花 token。Codebase 資料夾底下的每個專案都會自動算進去，子資料夾、submodule 裡的對話算在同一個專案；放在別處的專案，用過 `/start-record-token` 才會算。列為不碰的資料夾不讀。「最忙 5 小時」照官方規則模擬 5 小時窗口（第一則訊息起算，滿 5 小時後重開）；一個窗口最多用到 100%，這也用來修正「1% 等於多少」的下限。
+官方百分比是整個帳號的，所以有好幾台電腦在用時，要每台都打開「用量在幾台電腦之間同步」，不然別台用掉的會算到這台的對話上。它把每個對話的標題、專案名稱和每 10 分鐘的用量放在備份的私人 repo（`refs/usage/<電腦代號>`，不是分支，只留最新一份），不含對話內容。每小時檢查一次，有新用量才上傳；失敗就下一個小時再試，每次都是最近 31 天的整份，成功一次就全部補齊。同名的資料夾算同一個專案。
+
+控制台的「用量」頁用同一套計算，打開時才讀檔，不花 token。Codebase 資料夾底下的每個專案都會自動算進去，子資料夾、submodule 裡的對話算在同一個專案；放在別處的專案，用過 `/start-record-token` 才會算。列為不碰的資料夾不讀。沒有官方百分比的時候，「最忙 5 小時」照官方規則模擬 5 小時窗口（第一則訊息起算，滿 5 小時後重開）。
 
 Claude Code 預設約 30 天會清掉舊的對話紀錄，所以每週結束後會把用量存成小摘要永久保留（總開關的「每週用量總結」，預設關閉）。
 
@@ -556,11 +558,13 @@ The background service is a small server that listens only on the local machine 
 Anthropic does not publish how many tokens a plan limit equals; it only reports whole-number percentages for the entire account. The estimate therefore takes two steps, both plain arithmetic with no model calls:
 
 1. **What this work used**: the usage in this conversation's transcript (subagents included) is summed and converted to US dollars at API prices as a common unit, because cache reads, cache writes and output are priced very differently. Other conversations running at the same time are not mixed in.
-2. **What 1% equals**: the official percentages are sampled at start and stop, then compared with everything this computer used over the same period. Any excess on the official side is treated as used elsewhere (another computer, the web app) and never lowers the rate. Only samples from the last 28 days count.
+2. **Who the official percentage belongs to**: while a conversation is open, Claude Code reports the official percentages at the end of every turn and the mod writes them down (nothing extra is asked, so it costs nothing; "跟人物對話" (Talk to the character) must be on). Each increase is divided among the calls made during that period in proportion to their usage, so conversations add up to their project, and projects plus "別處" (elsewhere) add up to the official number.
 
-The estimate has a margin of error; the largest value in the range is shown as a decimal, where 1 means the whole limit. Limitations: the official percentages are only available in the desktop app, so terminal sessions record tokens only; the transcript format is not a public interface and may need fixes after a Claude Code update; some background calls are not written to the transcript, so tokens are slightly undercounted. After switching plans, run `tokenctl plan-changed` to recalibrate.
+Shares are shown as decimals, where 1 means the whole limit. Past rates are not used for this, because the same usage can take 20% more or less of the limit at different times; they only fill in periods without an official reading. Growth while nothing ran here counts as "elsewhere" (Claude chat, for example); chat used at the same time as Claude Code cannot be told apart. Limitations: the transcript format is not a public interface and may need fixes after a Claude Code update; some background calls are not written to the transcript, so tokens are slightly undercounted. After switching plans, run `tokenctl plan-changed` to recalibrate.
 
-The control panel's Usage tab uses the same calculation, reads the files only when opened, and costs no tokens. Only listed folders are read: folders where `/start-record-token` was used are added automatically, and recently used folders that are not listed appear on the page with a button to add them. "Busiest 5 hours" simulates the official 5-hour windows (each starts at the first message and reopens after 5 hours); since a window can never exceed 100%, it also sets a floor for what 1% equals.
+The official percentages cover the whole account, so with several computers, turn on "用量在幾台電腦之間同步" (Sync usage between computers) on each of them; otherwise what the others used is attributed to this one's conversations. It puts each conversation's title, project name and usage per 10 minutes in the private backup repo (`refs/usage/<computer id>`, not a branch, latest copy only), never the conversation itself. It checks once an hour and uploads only when there is new usage; after a failure it tries again the next hour, and since every upload holds the full last 31 days, one success fills every gap. Folders with the same name count as one project.
+
+The control panel's Usage tab uses the same calculation, reads the files only when opened, and costs no tokens. Every project in the Codebase folder is included automatically, with conversations in subfolders and submodules counted under the same project; projects kept elsewhere are included once `/start-record-token` has been used there. Folders listed as off limits are not read. Without official readings, "Busiest 5 hours" simulates the official 5-hour windows (each starts at the first message and reopens after 5 hours).
 
 Claude Code deletes old transcripts after about 30 days by default, so each finished week is saved as a small permanent summary (the "每週用量總結" switch, off by default).
 

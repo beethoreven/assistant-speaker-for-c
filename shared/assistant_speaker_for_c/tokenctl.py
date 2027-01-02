@@ -5,6 +5,8 @@
   observations.jsonl         官方百分比的原始樣本。這台電腦同期的用量每次重算，專案名單或規則改了不用搬資料
   index.json                 每個紀錄檔的用量摘要（快取，刪掉會自動重建）
   records.jsonl              結算過的紀錄（給儀表板讀；token_record.md 是給人看的同一份內容）
+  official/                  外掛剛收到的官方百分比，算用量時收進 observations.jsonl（見 token_official.py）
+  usage.json、others/        這台和別台整理好的用量（見 usage_sync.py）
   weekly.json                每週總結，永久保留（對話紀錄約 30 天後會被 Claude Code 清掉）
   projects.txt               不在 Codebase 資料夾底下、也要加總的專案，一行一個
 """
@@ -18,7 +20,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from assistant_speaker_for_c import features, state, token_report, token_usage as tu
+from assistant_speaker_for_c import features, state, token_official, token_report, token_usage as tu, usage_sync
 
 
 def record_file() -> Path:
@@ -29,7 +31,7 @@ def record_file() -> Path:
 HEADER = """# Token 使用紀錄
 
 由 `/stop-record-token` 自動附加。「加權用量」是把各種 token 照 API 價目換算成美元，只用來比較大小，不是實際要付的錢。
-「約占」是估算的最大值，1 代表整個上限；「官方」是當時整個帳號用掉多少，包含同時在跑的其他對話。
+「約占」是照官方的百分比分配的，1 代表整個上限；「官方」是當時整個帳號用掉多少，包含同時在跑的其他對話。
 
 | 開始 | 結束 | 專案_對話 | 模型 | 輸出 | 寫快取 | 讀快取 | 未快取輸入 | 加權用量 | 約占 5 小時上限 | 約占週上限 | 官方 5 小時 | 官方週 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -137,6 +139,18 @@ def observe(found: dict[str, dict], at: datetime) -> None:
         _append(folder() / "observations.jsonl", json.dumps({"time": at.isoformat(), **found}, ensure_ascii=False))
 
 
+def take_official() -> None:
+    """收外掛記下的官方百分比。要拿著 token.lock 叫。"""
+    fresh, done = token_official.collect(folder() / "official", observations())
+    for one in fresh:
+        _append(folder() / "observations.jsonl", json.dumps(one, ensure_ascii=False))
+    for path in done:  # 存好了才刪。剛好被占用的下次會再看到，不會重複存
+        try:
+            path.unlink()
+        except OSError:
+            continue
+
+
 def plan_changed_at() -> datetime | None:
     try:
         return tu.parse_time(state.read_text(folder() / "plan-changed").strip())
@@ -145,8 +159,15 @@ def plan_changed_at() -> datetime | None:
 
 
 def ledger() -> token_report.Ledger:
-    """這台電腦所有專案的用量，加上官方百分比樣本。"""
-    return token_report.Ledger(counted(), observations(), folder() / "index.json", plan_changed_at())
+    """所有專案的用量，加上官方百分比。有同步的話包含別台電腦的。要拿著 token.lock 叫。"""
+    take_official()
+    seen = sorted([*observations(), *usage_sync.observations()], key=lambda o: tu.parse_time(o["time"]))
+    return token_report.Ledger(counted(), seen, folder() / "index.json", plan_changed_at(), usage_sync.sessions())
+
+
+def save_usage() -> None:
+    """整理這台的用量，給別台用，也留著對話紀錄被清掉之後用。要拿著 token.lock 叫。"""
+    usage_sync.save(ledger(), observations())
 
 
 def weeks_path() -> Path:
@@ -240,7 +261,9 @@ def cmd_stop(args) -> int:
     book = ledger()
     usage = tu.collect(tu.session_files(transcript), tu.parse_time(begun["start"]), at, book.load)
     current = book.rates(at)
-    shares = {kind: token_report.largest(usage.counted, current[kind]) for kind in tu.KINDS}
+    begin, end = tu.parse_time(begun["start"]).timestamp(), at.timestamp()
+    mine = {c.id for path in tu.session_files(transcript) for c in book.load(path).calls if begin < c.time <= end}
+    shares = {kind: book.share(kind, mine, at) for kind in tu.KINDS}
     name = f"{Path(begun['cwd']).name}_{short(book.load(transcript).title or session[:8])}"
     models = sorted(usage.models, key=usage.models.get, reverse=True)
     record = {
@@ -291,9 +314,9 @@ def elsewhere(book, begun: dict, after: dict, at: datetime, cost: float, current
         others = max(local - cost, 0) / current[kind][0]
         rest = delta - 1 - local / current[kind][0]  # 用最寬鬆的估計扣完還有剩，才說是別處用的
         if others >= 1:
-            result.append(f"同一段時間，這台電腦的其他對話約占{label}上限 {others / 100:.2f}。")
+            result.append(f"同一段時間，其他對話約占{label}上限 {others / 100:.2f}。")
         if rest >= 1:
-            result.append(f"另外至少約 {rest / 100:.2f} 的{label}上限來自別處（另一台電腦、網頁版 Claude，或不在 Codebase 資料夾底下的專案）。")
+            result.append(f"另外至少約 {rest / 100:.2f} 的{label}上限來自別處（沒有同步的電腦、網頁版 Claude，或不在 Codebase 資料夾底下的專案）。")
     return result
 
 

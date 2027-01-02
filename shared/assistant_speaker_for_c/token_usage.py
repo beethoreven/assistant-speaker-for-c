@@ -66,6 +66,7 @@ def price(model: str) -> tuple[float, float, float, float, float] | None:
 
 NUMBERS = ("fresh", "write", "read", "output", "cost", "calls",
            "cost_fresh", "cost_write", "cost_read", "cost_output", "counted", "advisor")
+COUNTS = ("fresh", "write", "read", "output", "calls")  # 其中是整數的
 
 
 @dataclass
@@ -236,6 +237,10 @@ def active_promotion(at: datetime) -> dict | None:
 
 def may_have_reset(start: datetime, end: datetime) -> bool:
     return any(start < parse_time(b) and end > parse_time(a) for a, b in RESET_OFFERS)
+
+
+def reset_offered(at: datetime) -> bool:
+    return any(parse_time(a) <= at < parse_time(b) for a, b in RESET_OFFERS)
 
 
 def collect(paths: Iterable[Path], since: datetime, until: datetime, load=parse_file) -> Usage:

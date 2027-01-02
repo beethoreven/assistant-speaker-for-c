@@ -60,13 +60,16 @@ record Part(string Name, double Cost, double Share, long? Tokens = null)
     [System.Text.Json.Serialization.JsonPropertyName("part")] public double Share { get; init; } = Share;
 }
 
-record Usage(double Since, Usage.Session[] Sessions, Usage.OfficialUse Official, Usage.Sum Total, Usage.Week[] Weeks, bool WeeklyOn, Usage.Clock Reset, Usage.Offer? Promotion = null)
+/// <summary>Elsewhere：官方算進去、但這幾台電腦的紀錄說明不了的，占一週上限多少。</summary>
+record Usage(double Since, Usage.Session[] Sessions, Usage.Sum Total, double Elsewhere, Usage.Syncing Sync, Usage.Week[] Weeks, bool WeeklyOn, Usage.Clock Reset, Usage.Offer? Promotion = null)
 {
     public record Ratio(double? Five = null, double? Week = null);
     public record Detail(Part[] Sources, Part[] Kinds, Part[] Models, Part[] Days);
-    public record Session(string Id, string Project, string Title, long Tokens, int Calls, double Cost, double Last, Ratio Share, Detail Detail, double? Peak = null);
-    public record Reading(double Percent, double Time, bool Expired);
-    public record OfficialUse(Reading? Five = null, Reading? Week = null);
+    /// <summary>Machine：哪一台電腦的，空的就是這台。</summary>
+    public record Session(string Id, string Project, string Title, string Machine, long Tokens, int Calls, double Cost, double Last, Ratio Share, Detail Detail, double? Peak = null);
+    /// <summary>跟使用者的別台電腦同步。Machines 是拿得到資料的別台，Last 是它最後一次用量的時間；Here 是這台的名稱。</summary>
+    public record Syncing(bool On, string Problem, string Here, Computer[] Machines);
+    public record Computer(string Name, double Last);
     public record Sum(long Tokens, Ratio Share, double? Peak = null);
     public record Offer(string Name, double Factor, double End);
     /// <summary>每週額度什麼時候重設。Weekday 0 是星期一；Source 是 official、own（使用者填的）或 unknown。</summary>

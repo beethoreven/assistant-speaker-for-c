@@ -9,7 +9,7 @@ from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from assistant_speaker_for_c import state, token_usage as tu
+from assistant_speaker_for_c import state, token_share, token_usage as tu
 
 INDEX_VERSION = 3  # 價目或解析方式改了就加一，讓快取重建
 KEEP_DAYS = 31
@@ -74,9 +74,12 @@ class Index:
 
 
 class Ledger:
-    """所有專案的每一次呼叫，去重後依時間排好。"""
+    """所有專案的每一次呼叫，去重後依時間排好，並照官方的百分比分好每一次占多少。
 
-    def __init__(self, folders: Iterable[str], observations: list[dict], index_path: Path, plan_changed: datetime | None = None):
+    others：這台的對話紀錄裡沒有的對話（別台電腦的、紀錄已經被清掉的），格式跟 sessions 一樣。"""
+
+    def __init__(self, folders: Iterable[str], observations: list[dict], index_path: Path, plan_changed: datetime | None = None,
+                 others: Iterable[dict] = ()):
         self.observations = observations
         self.plan_changed = plan_changed
         index = Index(index_path)
@@ -98,37 +101,95 @@ class Ledger:
                     if call.id not in seen:
                         seen.add(call.id)
                         calls.append((call, path != main))
-            self.sessions.append({"id": main.stem, "folder": folder, "title": self.load(main).title, "calls": calls})
+            self.sessions.append({"id": main.stem, "folder": folder, "title": self.load(main).title, "calls": calls, "machine": ""})
         index.save()
-        ordered = sorted((call.time, call.usage.counted) for s in self.sessions for call, _ in s["calls"])
-        self._times = [t for t, _ in ordered]
+        here = {s["id"] for s in self.sessions}
+        self.sessions += [s for s in others if s["machine"] or s["id"] not in here]
+        ordered = sorted(((call.time, call.usage.counted, call.id) for s in self.sessions for call, _ in s["calls"]), key=lambda c: c[:2])
+        self._times = [t for t, _, _ in ordered]
+        self._costs = [c for _, c, _ in ordered]
+        self._ids = [i for _, _, i in ordered]
         self._sums = [0.0]
-        for _, cost in ordered:
+        for cost in self._costs:
             self._sums.append(self._sums[-1] + cost)
-        self.five_starts = self._five_starts()
+        self.five_windows = self._windows("five")
+        self.five_starts = [start for start, _, _ in self.five_windows]
+        self._shared: dict[datetime, tuple[dict, dict]] = {}
 
     def local(self, since: datetime, until: datetime) -> float:
-        """(since, until] 之間這台電腦一共用了多少計入上限的美元。"""
+        """(since, until] 之間一共用了多少計入上限的美元。"""
         a, b = (bisect.bisect_right(self._times, t.timestamp()) for t in (since, until))
         return max(self._sums[b] - self._sums[a], 0.0)
 
-    def _five_starts(self) -> list[float]:
-        """模擬官方 5 小時窗口的起點：第一次呼叫起算（往前取整到 10 分鐘），滿 5 小時後的下一次呼叫開新窗口。
+    def _windows(self, kind: str) -> list[tuple[float, float, list[tuple[float, float]]]]:
+        """每個窗口的（起點, 終點, 官方數字），由舊到新，包含每一次呼叫。
 
-        跟官方的重設時間比對過，是吻合的。別台電腦先開了窗口時會有出入。"""
-        span, starts = tu.KINDS["five"].total_seconds(), []
+        有官方數字的照官方的起點。5 小時的沒有官方數字就模擬：第一次呼叫起算（往前取整到 10 分鐘），滿 5 小時後的下一次呼叫
+        開新窗口，跟官方的重設時間比對過是吻合的。每週的照重設的時間往前後推。"""
+        span, known = tu.KINDS[kind].total_seconds(), {}
+        for one in self.observations:
+            if one.get(kind):
+                start, moment = tu.window_start(kind, one[kind]["resets_at"]).timestamp(), tu.parse_time(one["time"]).timestamp()
+                if start <= moment <= start + span:
+                    known.setdefault(start, []).append((moment, one[kind]["percent"]))
+        marks, result = sorted(known), []
+
+        def add(start: float) -> None:
+            after = bisect.bisect_right(marks, start)
+            end = min(start + span, marks[after] if after < len(marks) else start + span)  # 官方中途重設過，舊的窗口到那裡為止
+            result.append((start, end, [r for r in sorted(known.get(start, ())) if r[0] <= end]))
+
         for moment in self._times:
-            if not starts or moment >= starts[-1] + span:
-                starts.append(moment // 600 * 600)
-        return starts
+            if result and moment < result[-1][1]:
+                continue
+            at = bisect.bisect_right(marks, moment) - 1
+            if at >= 0 and moment < marks[at] + span:
+                add(marks[at])
+            else:
+                start = moment // 600 * 600 if kind == "five" else self.week_start(datetime.fromtimestamp(moment, timezone.utc)).timestamp()
+                add(max(start, result[-1][1]) if result else start)
+        have = {start for start, _, _ in result}
+        for start in marks:  # 這裡完全沒有用量的窗口：全部是別處用的
+            if start not in have:
+                add(start)
+        return sorted(result)
 
-    def by_window(self, calls: Iterable[tuple[float, float]]) -> dict[float, float]:
-        """把（時間, 美元）依所在的 5 小時窗口加總：窗口起點 → 美元。"""
-        result: dict[float, float] = {}
-        for moment, cost in calls:
-            start = self.five_starts[bisect.bisect_right(self.five_starts, moment) - 1]
-            result[start] = result.get(start, 0) + cost
+    def split(self, at: datetime) -> tuple[dict[str, dict[str, float | None]], dict[str, list[tuple[float, float]]]]:
+        """每一次呼叫占上限的百分比（種類 → 呼叫 → 百分比），和別處用掉的（種類 → 時間與百分比）。"""
+        if at not in self._shared:
+            rates, shares, elsewhere = self.rates(at), {}, {}
+            for kind in tu.KINDS:
+                shares[kind], elsewhere[kind] = {}, []
+                for start, end, readings in self._windows(kind):
+                    a, b = bisect.bisect_left(self._times, start), bisect.bisect_left(self._times, end)
+                    found = token_share.split(
+                        self._times[a:b], self._costs[a:b], readings, start, usual=sum(rates[kind]) / 2 if rates[kind] else None,
+                        may_drop=tu.may_have_reset(datetime.fromtimestamp(start, timezone.utc), datetime.fromtimestamp(end, timezone.utc)))
+                    shares[kind].update(zip(self._ids[a:b], found.shares))
+                    elsewhere[kind] += found.elsewhere
+            self._shared[at] = shares, elsewhere
+        return self._shared[at]
+
+    def share(self, kind: str, ids: Iterable[str], at: datetime) -> float | None:
+        """這些呼叫合計約占上限多少，1 代表整個上限。有一次算不出來，合計就算不出來。"""
+        found = self.split(at)[0][kind]
+        values = [found.get(i) for i in ids]
+        return None if any(v is None for v in values) else sum(values) / 100
+
+    def by_window(self, calls: Iterable[tu.Call]) -> dict[float, list[str]]:
+        """把呼叫依所在的 5 小時窗口分開：窗口起點 → 呼叫。"""
+        result: dict[float, list[str]] = {}
+        for call in calls:
+            result.setdefault(self.five_starts[bisect.bisect_right(self.five_starts, call.time) - 1], []).append(call.id)
         return result
+
+    def fullest(self, calls: Iterable[tu.Call], at: datetime) -> tuple[float | None, float | None]:
+        """這些呼叫在哪一個 5 小時窗口占得最多：（占多少, 窗口起點）。"""
+        found = {start: self.share("five", ids, at) for start, ids in self.by_window(calls).items()}
+        if not found or None in found.values():
+            return (None, None) if found else (0.0, None)
+        start = max(found, key=found.get)
+        return found[start], start
 
     def _fullest(self, kind: str, at: datetime) -> float:
         """最近幾週（換方案後）用得最多的一個窗口花了多少美元。"""
@@ -207,12 +268,6 @@ def _own_week_reset() -> str:
         return DEFAULT_WEEK_RESET
 
 
-def largest(cost: float, rates: tuple[float, float] | None) -> float | None:
-    """約占上限多少，取估算範圍裡最大的那個值，1 代表整個上限（使用者要單一數字，不要範圍）。"""
-    value = tu.share(cost, rates)
-    return None if value is None else value[1] / 100
-
-
 def show(value: float | None) -> str:
     """占比一律寫成小數，例如 0.56，不寫百分比：同一頁還有官方的百分比，寫法一樣會看混。儀表板的 ratio() 規則相同。"""
     if value is None:
@@ -255,8 +310,8 @@ def _detail(calls: list) -> tuple[tu.Usage, dict]:
     }
 
 
-def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = None, rates: dict | None = None) -> dict:
-    """儀表板「用量」頁的資料：這段期間每個對話一列，附展開用的細節。"""
+def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = None, now: datetime | None = None) -> dict:
+    """儀表板「用量」頁的資料：since（或這段期間的開頭）到 at 為止，每個對話一列，附展開用的細節。now：算比例用的時間，預設是 at。"""
     if since:
         pass
     elif period == "today":
@@ -265,12 +320,12 @@ def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = N
         since = at - timedelta(days=30)
     else:
         period, since = "week", ledger.week_start(at)
-    rates = rates or ledger.rates(at)
+    now = now or at
 
-    def shares(cost: float) -> dict:
-        return {kind: largest(cost, rates[kind]) for kind in tu.KINDS}
+    def shares(calls: list[tu.Call]) -> dict:
+        return {kind: ledger.share(kind, [c.id for c in calls], now) for kind in tu.KINDS}
 
-    rows, unknown = [], {}
+    rows, unknown, everything = [], {}, []
     for session in ledger.sessions:
         calls = [(c, sub) for c, sub in session["calls"] if since.timestamp() < c.time <= at.timestamp()]
         if not calls:
@@ -278,19 +333,17 @@ def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = N
         usage, detail = _detail(calls)
         for model, count in usage.unknown.items():
             unknown[model] = unknown.get(model, 0) + count
+        own = [c for c, _ in calls]
+        everything += own
         rows.append({
-            "id": session["id"], "project": Path(session["folder"]).name, "folder": session["folder"],
+            "id": session["id"], "project": Path(session["folder"]).name, "folder": session["folder"], "machine": session["machine"],
             "title": session["title"] or f"（沒有標題）{session['id'][:8]}",
             "tokens": usage.fresh + usage.write + usage.read + usage.output, "cost": usage.cost, "calls": usage.calls,
-            "share": shares(usage.counted), "counted": usage.counted,
-            "peak": shares(max(ledger.by_window((c.time, c.usage.counted) for c, _ in calls).values()))["five"],
-            "last": max(c.time for c, _ in calls), "detail": detail,
+            "share": shares(own), "counted": usage.counted, "peak": ledger.fullest(own, now)[0],
+            "last": max(c.time for c in own), "detail": detail,
         })
     rows.sort(key=lambda r: -r["cost"])
-    windows = ledger.by_window((c.time, c.usage.counted) for s in ledger.sessions for c, _ in s["calls"]
-                               if since.timestamp() < c.time <= at.timestamp())
-    busiest_at = max(windows, key=windows.get, default=None)
-    total = sum(r["cost"] for r in rows)
+    peak, peak_at = ledger.fullest(everything, now)
     official = {}
     for kind in tu.KINDS:
         last = ledger.latest(kind)
@@ -301,8 +354,9 @@ def report(ledger: Ledger, period: str, at: datetime, since: datetime | None = N
             }
     return {
         "period": period, "since": since.timestamp(), "sessions": rows, "official": official,
-        "total": {"cost": total, "tokens": sum(r["tokens"] for r in rows), "share": shares(sum(r["counted"] for r in rows)),
-                  "peak": shares(windows.get(busiest_at, 0.0))["five"], "peak_at": busiest_at},
+        "total": {"cost": sum(r["cost"] for r in rows), "tokens": sum(r["tokens"] for r in rows), "share": shares(everything),
+                  "peak": peak, "peak_at": peak_at},
+        "elsewhere": sum(p for t, p in ledger.split(now)[1]["week"] if since.timestamp() < t <= at.timestamp()) / 100,
         "unknown_models": unknown, "promotion": tu.active_promotion(at),
     }
 
@@ -358,7 +412,7 @@ def save_weeks(ledger: Ledger, path: Path, at: datetime) -> int:
 
 
 def _week(ledger: Ledger, start: datetime, end: datetime, at: datetime) -> dict:
-    data = report(ledger, "week", end, since=start, rates=ledger.rates(at))
+    data = report(ledger, "week", end, since=start, now=at)
     folders: dict[str, dict] = {}
     for row in data["sessions"]:
         item = folders.setdefault(row["project"], {"name": row["project"], "tokens": 0, "cost": 0.0})

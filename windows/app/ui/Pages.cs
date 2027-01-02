@@ -41,7 +41,7 @@ static class UsagePage
         }
 
         again = Kit.Button("重新計算", Load);
-        var board = Kit.Board("用量", () => "占比是估算的最大值，1 代表整個上限", Kit.Row(10, Kit.Segments(Periods, period, p => { period = p; Load(); }), again), place);
+        var board = Kit.Board("用量", () => "占比照官方的百分比分配，1 代表整個上限", Kit.Row(10, Kit.Segments(Periods, period, p => { period = p; Load(); }), again), place);
         Load();
         return board;
     }
@@ -49,15 +49,22 @@ static class UsagePage
     private static IEnumerable<UIElement> Summary(Usage usage)
     {
         yield return new Tiles { Columns = 3, Gap = 14 }.Sized([
-            Kit.Tile(Sign.Sum, "這台電腦合計", Show.Tokens(usage.Total.Tokens), "token"),
-            Kit.Tile(Sign.Calendar, "占一週上限", Show.Ratio(usage.Total.Share.Week), Official(usage.Official.Week)),
-            Kit.Tile(Sign.Flame, "最忙的 5 小時", Show.Ratio(usage.Total.Peak), Official(usage.Official.Five)),
+            Kit.Tile(Sign.Sum, usage.Sync.Machines.Length == 0 ? "這台電腦合計" : "所有電腦合計", Show.Tokens(usage.Total.Tokens), "token"),
+            Kit.Tile(Sign.Calendar, "占一週上限", Show.Ratio(usage.Total.Share.Week)),
+            Kit.Tile(Sign.Flame, "最忙的 5 小時", Show.Ratio(usage.Total.Peak)),
         ]);
         if (usage.Promotion is { } offer)
             yield return Kit.Callout($"{offer.Name}進行中（到 {Show.Moment(offer.End)}），這期間的用量只算 {offer.Factor.ToString(CultureInfo.InvariantCulture)}，占比已經折算。").Muted();
+        yield return Kit.Callout(Sync(usage.Sync)).Muted();
     }
 
-    private static string Official(Usage.Reading? reading) => reading is null || reading.Expired ? "" : $"官方數字：已用 {Show.Ratio(reading.Percent / 100)}";
+    /// <summary>別台電腦的用量拿到哪裡了。</summary>
+    internal static string Sync(Usage.Syncing sync)
+    {
+        if (!sync.On) return "「用量在幾台電腦之間同步」是關的，只看得到這台。還有別台也在用 Claude 的話，它用掉的會算到這台的對話上；到總覽打開，每台都要開。";
+        var said = sync.Machines.Length == 0 ? "還沒有別台電腦的用量。另一台也要打開同步，它每小時傳一次。" : string.Concat(sync.Machines.Select(m => $"{m.Name} 最後一次用量：{Show.Moment(m.Last)}。"));
+        return sync.Problem.Length == 0 ? said : $"{said}這次沒有同步成功，先用上次的：{sync.Problem}";
+    }
 
     /// <summary>每天花了多少（照 API 價目折算，只用來比較大小）、哪個專案用最多。</summary>
     private static UIElement Charts(Usage usage)
@@ -71,11 +78,15 @@ static class UsagePage
             if (session.Detail.Days.Length == 0) days[Show.Day(session.Last)] = days.GetValueOrDefault(Show.Day(session.Last)) + session.Cost;
             foreach (var day in session.Detail.Days) days[day.Name] = days.GetValueOrDefault(day.Name) + day.Cost;
         }
-        var top = projects.OrderByDescending(p => p.Value.Cost).Take(6).ToArray();
+        var outside = usage.Elsewhere >= 0.001;
+        if (outside) projects["別處"] = (0, usage.Elsewhere);
+        var top = projects.OrderByDescending(p => p.Value.Share ?? 0).ThenByDescending(p => p.Value.Cost).Take(6).ToArray();
+        // 算不出占比時用金額比長短
+        double Size((double Cost, double? Share) one) => top[0].Value.Share is null or 0 ? one.Cost : one.Share ?? 0;
         return new Tiles { Least = 330 }.Sized([
             Kit.Card("每天的用量", "照 API 價目折算成美元，只用來比較大小，不是要付的錢。", null, new Bars([.. days.Select(d => (d.Key[^5..], d.Value))]) { Height = 176 }),
-            Kit.Card("哪個專案用最多", "占一週上限", null, [.. top.Select(p => Kit.Column(6,
-                Kit.Row(8, Kit.Callout(p.Key).One().Fill(), Kit.Callout(Show.Ratio(p.Value.Share)).With(t => t.FontWeight = FontWeights.SemiBold)), Kit.Meter(p.Value.Cost / Math.Max(top[0].Value.Cost, 0.0001))))]),
+            Kit.Card("哪個專案用最多", outside ? "占一週上限。「別處」是這裡沒有紀錄的用量，例如 Claude 的聊天。" : "占一週上限", null, [.. top.Select(p => Kit.Column(6,
+                Kit.Row(8, Kit.Callout(p.Key).One().Fill(), Kit.Callout(Show.Ratio(p.Value.Share)).With(t => t.FontWeight = FontWeights.SemiBold)), Kit.Meter(Size(p.Value) / Math.Max(Size(top[0].Value), 0.0001))))]),
         ]);
     }
 
@@ -90,7 +101,7 @@ static class UsagePage
             count.Text = $"{shown.Length} 個";
             var column = Kit.Column(14, shown.Length == 0 ? Kit.Text("這段期間沒有用量。").Muted() : null);
             list.Content = column;
-            Slowly(column, shown.Select(Line).GetEnumerator());
+            Slowly(column, shown.Select(s => Line(s, usage.Sync)).GetEnumerator());
         }
 
         Fill();
@@ -109,8 +120,8 @@ static class UsagePage
         panel.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () => { if (panel.Parent is not null) Slowly(panel, items); });
     }
 
-    private static UIElement Line(Usage.Session session) => Kit.Fold($"usage-{session.Id}",
-        Kit.Row(6, Kit.Column(2, Kit.Text(session.Title).One().Tip(session.Title), Kit.Caption($"{session.Project}　{Show.Day(session.Last)}").Muted().One()).Fill(),
+    private static UIElement Line(Usage.Session session, Usage.Syncing sync) => Kit.Fold($"usage-{session.Id}",
+        Kit.Row(6, Kit.Column(2, Kit.Text(session.Title).One().Tip(session.Title), Kit.Caption($"{session.Project}　{(sync.Machines.Length == 0 ? "" : (session.Machine.Length == 0 ? sync.Here : session.Machine) + "　")}{Show.Day(session.Last)}").Muted().One()).Fill(),
             Number("token", Show.Tokens(session.Tokens)), Number("最忙 5 小時", Show.Ratio(session.Peak)), Number("一週", Show.Ratio(session.Share.Week))),
         () => Kit.Column(10,
             Breakdown("誰用掉的", session.Detail.Sources), Breakdown("用在哪一種 token", session.Detail.Kinds), Breakdown("哪個模型", session.Detail.Models),

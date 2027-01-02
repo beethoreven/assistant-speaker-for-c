@@ -118,6 +118,15 @@ FEATURES: tuple[Feature, ...] = (
         skills=("start-record-token", "stop-record-token"),
     ),
     Feature(
+        "usage_sync",
+        "用量在幾台電腦之間同步",
+        "把每個對話的標題、專案名稱和用量放到備份的私人 repo，每台的用量頁就看得到全部的對話；沒有對話內容。"
+        "每台都要打開，也要先選好備份放在哪裡。每小時檢查一次，有新用量才上傳，不花 token",
+        "assistant_speaker_for_c/usage_sync.py、私人 repo 的 refs/usage/",
+        False,
+        parent="usage",
+    ),
+    Feature(
         "token_weekly",
         "每週用量總結",
         "把每週的 token 用量存成小摘要，永久保留，舊的對話紀錄被清掉後還能比較；純計算，不花 token",

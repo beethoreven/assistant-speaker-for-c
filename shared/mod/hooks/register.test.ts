@@ -124,3 +124,36 @@ test('the line stays when the conversation does', async ($, on) => {
   expect(seen.opened.length).toBe(1)
   expect(seen.closed).toEqual([])
 })
+
+/** 讓外掛收到一次 Claude Code 主動給的用量，回傳它寫了哪些檔。 */
+function measured(on: Parameters<TestBody>[1], variables: Record<string, string>) {
+  const files: [string, string][] = []
+  on('session.measure', (_, e) => ({ changed: e.changed }))
+  on('session.id', () => ({ value: 'ab-12' }))
+  on('clock.now', () => ({ value: 1000 }) as never)
+  on('env.get', (_, e) => ({ value: variables[e.name] }) as never)
+  on('fs.write', (_, e) => {
+    files.push([e.path, e.text])
+    return { value: undefined } as never
+  })
+  return files
+}
+
+const limits = (percent: number) => [
+  { kind: 'five_hour', percentUsed: percent, resetsAt: '2027-01-02T10:00:00.000Z' },
+  { kind: 'seven_day', percentUsed: 25, resetsAt: '2027-01-09T00:00:00.000Z' },
+  { kind: 'spend_limit', percentUsed: 1 },
+]
+const measure = (percent: number, changed = ['rateLimits']) => ({ context: {}, rateLimits: limits(percent), changed }) as never
+
+test('the official percentages are written down once, only when they change', async ($, on) => {
+  const files = measured(on, { HOME: '/home/a' })
+
+  await $.session.measure(measure(7))
+  await $.session.measure(measure(7))
+  await $.session.measure(measure(8, ['context']))
+  await $.session.measure(measure(8))
+
+  expect(files.map(([path]) => path)).toEqual(Array(2).fill('/home/a/.local/state/assistant-speaker-for-c/token/official/1000-ab12.json'))
+  expect(JSON.parse(files[0]?.[1] ?? '{}')).toEqual({ time: 1000, limits: limits(7).slice(0, 2) })
+})

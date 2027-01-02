@@ -69,7 +69,7 @@ def _stamp(path: Path) -> tuple[int, int, int]:
 if __name__ == "__main__":  # 要在載入其他模組之前：套件不對、檔案被防毒收走時，載入就會失敗
     _keep_log()
 
-from assistant_speaker_for_c import backup, category_sync, credential_guard, features, full_restore, github, handoff, project_files, skills, speech, token_report, tokenctl, updates, voices
+from assistant_speaker_for_c import backup, category_sync, credential_guard, features, full_restore, github, handoff, project_files, skills, speech, token_report, tokenctl, updates, usage_sync, voices
 from assistant_speaker_for_c.modeling import ask_api, characters, projects, prompts, rig, seethrough, share, style, vault
 from assistant_speaker_for_c.modeling.ask import AskError
 
@@ -321,6 +321,7 @@ def errors_state() -> list[str]:
 
 def usage_state(period: str) -> dict:
     """「用量」頁：打開才算，不跟著每幾秒的輪詢跑。跟 tokenctl 用同一把鎖，免得同時改快取。"""
+    usage_sync.refresh()
     with state.FileLock("token.lock", wait=60):
         book = tokenctl.ledger()
         data = token_report.report(book, period, token_report.now())
@@ -328,6 +329,7 @@ def usage_state(period: str) -> dict:
         data["weeks"] = token_report.read_weeks(tokenctl.weeks_path())
         data["weekly_on"] = features.enabled("token_weekly")
         data["reset"] = token_report.week_reset(book, token_report.now())
+        data["sync"] = {**usage_sync.status(), "here": usage_sync.LABELS[state.platform_name()]}
     return data
 
 
@@ -355,6 +357,20 @@ def _chores_loop() -> None:
             except Exception as error:  # 這次失敗下次再試：執行緒停掉的話，全部都不會再做，畫面上也看不出來
                 _log_error(name, error)
         time.sleep(CHORES_SECONDS)
+
+
+def _usage_loop() -> None:
+    """每小時的半點整理一次用量，避開整點的排程（全域備份在中午 12:00）。電腦睡過頭就醒來時補做；剛啟動時也做一次，補上關機前沒上傳的。"""
+    done = None
+    while True:
+        hour = int((time.time() - 1800) // 3600)
+        if hour != done:
+            done = hour
+            try:
+                usage_sync.hourly()
+            except Exception as error:  # 執行緒不能停掉，不然之後都不會再同步
+                _log_error("usage-sync", error)
+        time.sleep(60)
 
 
 def features_state() -> list[dict]:
@@ -931,6 +947,7 @@ def serve(port: int = PORT) -> None:
     server = _listen(port)
     print(f"背景服務：127.0.0.1:{port}", flush=True)
     threading.Thread(target=_chores_loop, daemon=True).start()
+    threading.Thread(target=_usage_loop, daemon=True).start()
     projects.start()
     server.serve_forever()
 

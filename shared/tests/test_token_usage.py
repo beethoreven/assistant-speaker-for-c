@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from assistant_speaker_for_c import features, state, token_report, token_usage as tu, tokenctl
+from assistant_speaker_for_c import features, state, token_report, token_share, token_usage as tu, tokenctl
 
 T0 = datetime(2026, 12, 20, 1, 0, tzinfo=timezone.utc)
 RESET = "2026-12-26T00:00:00.000Z"
@@ -154,6 +154,8 @@ def test_start_then_stop_writes_one_row(desk, capsys):
 def test_works_without_official_percent(desk, capsys):
     tmp_path, _, clock = desk
     tokenctl.main(["start"])
+    with (desk[1] / "sid.jsonl").open("a", encoding="utf-8") as fh:
+        fh.write(line("main", 2) + "\n")
     clock["now"] = T0 + timedelta(minutes=5)
     assert tokenctl.main(["stop"]) == 0
     assert "資料不足" in (tmp_path / "token_record.md").read_text(encoding="utf-8")
@@ -315,10 +317,13 @@ def test_five_hour_windows_follow_the_official_rule(desk):
 
 
 def test_report_peak_uses_the_fullest_window(desk):
+    tokenctl.observe({"five": {"percent": 40, "resets_at": (T0 + timedelta(hours=5)).isoformat()}}, T0 + timedelta(minutes=40))
     book = book_of(desk, ("sid", 3), ("other", 30), ("sid", 60 * 20))
-    data = token_report.report(book, "month", T0 + timedelta(hours=30), rates={"five": (1, 1), "week": None})
+    data = token_report.report(book, "month", T0 + timedelta(hours=30))
     assert data["total"]["peak"] == pytest.approx(0.4) and data["total"]["peak_at"] == T0.timestamp()
-    assert {s["id"]: s["peak"] for s in data["sessions"]} == {"sid": pytest.approx(0.2), "other": pytest.approx(0.2)}
+    assert data["total"]["share"]["week"] is None  # 每週的還沒有官方數字
+    peaks = {s["id"]: s["peak"] for s in data["sessions"]}
+    assert peaks["other"] == pytest.approx(0.2) and 0.2 <= peaks["sid"] < 0.3  # sid 後來那個窗口沒有官方數字，用比例估
 
 
 def test_a_window_never_exceeds_one_hundred_percent():
@@ -326,6 +331,85 @@ def test_a_window_never_exceeds_one_hundred_percent():
     assert tu.rate(samples, "week", now, fullest=500) == tu.rate(samples, "week", now)  # 本來就低於 100%
     low, high = tu.rate(samples, "week", now, fullest=2000)
     assert low == pytest.approx(20) and high > low
+
+
+def test_projects_add_up_to_their_conversations_and_to_the_official_number(desk):
+    tokenctl.observe({"week": {"percent": 30, "resets_at": RESET}}, T0 + timedelta(hours=2))
+    tokenctl.observe({"week": {"percent": 50, "resets_at": RESET}}, T0 + timedelta(hours=20, minutes=5))
+    book = book_of(desk, ("sid", 3), ("other", 30), ("sid", 60 * 20))
+    data = token_report.report(book, "week", T0 + timedelta(hours=30))
+    rows = {s["id"]: s["share"]["week"] for s in data["sessions"]}
+    assert rows == {"sid": pytest.approx(0.35), "other": pytest.approx(0.15)}  # 30% 一人一半，後來的 20% 只有一個在用
+    assert sum(rows.values()) == pytest.approx(data["total"]["share"]["week"]) == pytest.approx(0.5) and data["elsewhere"] == 0
+
+
+# ---- 分配一個窗口 ----
+
+def split(costs, readings, usual=None, **more):
+    """每小時一次呼叫，第一次在 0.5。"""
+    return token_share.split([i + 0.5 for i in range(len(costs))], costs, readings, 0, usual, **more)
+
+
+def test_this_weeks_own_numbers_decide_not_the_past_rate():
+    assert split([30, 10], [(2, 10)], usual=5).shares == [pytest.approx(7.5), pytest.approx(2.5)]
+
+
+def test_growth_while_nothing_ran_here_is_elsewhere():
+    found = split([10], [(0.4, 6), (1, 10)], usual=2)
+    assert found.elsewhere == [(0.4, 6)] and found.shares == [pytest.approx(4)]
+
+
+def test_far_too_little_use_does_not_take_the_whole_growth():
+    found = split([1], [(1, 20)], usual=10)  # 平常 20% 要 200，這裡只用了 1
+    assert found.shares == [pytest.approx(0.2)] and found.elsewhere == [(1, pytest.approx(19.8))]
+
+
+def test_stale_numbers_from_an_idle_conversation_are_ignored():
+    assert split([10, 10], [(1, 10), (1.2, 4), (2, 20)]) == split([10, 10], [(1, 10), (2, 20)])
+
+
+def test_use_after_the_last_official_number_follows_this_window():
+    assert split([10, 10, 5], [(2, 20)], usual=1.5).shares[2] == pytest.approx(5)
+
+
+def test_the_last_few_percent_stay_within_what_the_official_number_allows():
+    found = split([10, 10, 9], [(2, 20), (3, 21)])  # 照比例是 9%，但官方只說 21 到 22 之間
+    assert found.shares[2] == pytest.approx(2)
+
+
+def test_nothing_is_claimed_before_any_official_number():
+    assert split([10], []).shares == [None] and split([10], [(1, 0)]).shares == [None]
+    assert split([10], [], usual=5).shares == [pytest.approx(2)]
+
+
+def test_a_used_reset_starts_over():
+    found = split([10, 10], [(1, 50), (1.2, 0), (2, 10)], may_drop=True)
+    assert found.shares == [pytest.approx(50), pytest.approx(10)]
+
+
+# ---- 外掛收到的官方百分比 ----
+
+def drop(moment, five=None, week=None, session="a", reset=RESET):
+    folder = tokenctl.folder() / "official"
+    folder.mkdir(exist_ok=True)
+    limits = [{"kind": kind, "percentUsed": percent, "resetsAt": at} for kind, percent, at in (
+        ("five_hour", five, (T0 + timedelta(hours=5)).isoformat()), ("seven_day", week, reset)) if percent is not None]
+    ms = int((T0 + timedelta(minutes=moment)).timestamp() * 1000)
+    (folder / f"{ms}-{session}.json").write_text(json.dumps({"time": ms, "limits": limits}), encoding="utf-8")
+
+
+def test_official_numbers_from_the_plugin_are_kept_once(desk):
+    drop(1, five=3, week=10)
+    drop(2, five=3, week=10, session="b")  # 別的對話報同一組
+    drop(3, five=5, week=9, session="idle")  # 每週的是舊數字
+    drop(4, week=50, reset="2026-12-19T00:00:00.000Z")  # 已經重設過的窗口
+    (tokenctl.folder() / "official" / "x.json").write_text("{", encoding="utf-8")  # 可能還在寫
+    tokenctl.take_official()
+    assert [(o.get("five", {}).get("percent"), o.get("week", {}).get("percent")) for o in tokenctl.observations()] == [(3, 10), (5, None)]
+    assert [p.name for p in (tokenctl.folder() / "official").glob("*")] == ["x.json"]
+    drop(5, five=5, week=10)
+    tokenctl.take_official()
+    assert len(tokenctl.observations()) == 2
 
 
 def weeks(clock, days):
@@ -395,8 +479,7 @@ def test_files_being_replaced_are_read_again(desk, capsys, monkeypatch):
     assert {"plan-changed", "projects.txt", "weekly.json", "observations.jsonl", "index.json", "week-reset.txt", "sid.json"} <= names
 
 
-def test_share_is_the_largest_estimate_as_a_decimal():
-    assert token_report.largest(56, (1, 2)) == pytest.approx(0.56)
+def test_share_is_shown_as_a_decimal():
     assert [token_report.show(v) for v in (None, 0, 0.0004, 0.0084, 0.56, 1.934)] == [
         "資料不足", "0.00", "不到 0.001", "0.008", "0.56", "1.93"]
 

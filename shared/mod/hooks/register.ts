@@ -1,6 +1,7 @@
 // 把這個對話接到桌面人物：使用者在 App 裡說的話送進來，忙碌與否送出去。
 // App 沒安裝或沒打開時什麼都不做，不影響對話。
-import type { Child, EngineInterface, Register } from 'claude-code'
+// 另外記下官方的用量百分比，給「用量」頁分配各個對話占多少；這一段跟 App 有沒有開著無關。
+import type { Child, EngineInterface, Register, SessionRateLimit } from 'claude-code'
 
 /** 更新 App 時，安裝程式會把這條線結束掉：過一會兒再接，最多試這麼多次。 */
 const AGAIN_MS = 30_000
@@ -93,7 +94,27 @@ async function connect($: EngineInterface, from?: string) {
   })
 }
 
+/** 上次記下的官方百分比。沒有變就不再寫。 */
+let told = ''
+
+/** Claude Code 每一輪結束時主動給的數字，不另外問，所以不花額度。一次一個小檔，由背景服務收走（assistant_speaker_for_c/token_official.py）。 */
+async function remember($: EngineInterface, limits: readonly SessionRateLimit[]) {
+  const found = limits.filter((one) => one.resetsAt !== undefined && (one.kind === 'five_hour' || one.kind === 'seven_day'))
+  const text = JSON.stringify(found.map(({ kind, percentUsed, resetsAt }) => ({ kind, percentUsed, resetsAt })))
+  if (found.length === 0 || text === told) return
+  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
+  const root = (await $.env.get('XDG_STATE_HOME')) ?? `${home}/.local/state`
+  const now = await $.clock.now()
+  const name = `${now}-${(await $.session.id()).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}.json`
+  await $.fs.write(`${root}/assistant-speaker-for-c/token/official/${name}`, JSON.stringify({ time: now, limits: found }))
+  told = text
+}
+
 export const register: Register = (on) => {
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('rateLimits')) await remember($, e.rateLimits).catch(() => {}) // 寫不進去只是少一筆，不能影響對話
+    return next(e)
+  })
   on('session.start', async ($, e, next) => {
     const started = await next(e)
     void connect($)

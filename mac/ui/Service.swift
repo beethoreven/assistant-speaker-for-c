@@ -117,15 +117,20 @@ struct Usage: Decodable {
     struct Session: Decodable, Identifiable {
         struct Detail: Decodable { let sources, kinds, models, days: [Part] }
         let id, project, title: String
+        /// 哪一台電腦的，空的就是這台。
+        let machine: String
         let tokens, calls: Int
         let cost, last: Double
         let share: Share
         let peak: Double?
         let detail: Detail
     }
-    struct Official: Decodable {
-        struct Reading: Decodable { let percent, time: Double; let expired: Bool }
-        let five, week: Reading?
+    /// 跟使用者的別台電腦同步。machines 是拿得到資料的別台，last 是它最後一次用量的時間；here 是這台的名稱。
+    struct Sync: Decodable {
+        struct Machine: Decodable, Identifiable { let name: String; let last: Double; var id: String { "\(name) \(last)" } }
+        let on: Bool
+        let problem, here: String
+        let machines: [Machine]
     }
     struct Total: Decodable { let tokens: Int; let share: Share; let peak: Double? }
     struct Promotion: Decodable { let name: String; let factor, end: Double }
@@ -142,8 +147,10 @@ struct Usage: Decodable {
     }
     let since: Double
     let sessions: [Session]
-    let official: Official
     let total: Total
+    /// 官方算進去、但這幾台電腦的紀錄說明不了的，占一週上限多少。
+    let elsewhere: Double
+    let sync: Sync
     let promotion: Promotion?
     let weeks: [Week]
     let weekly_on: Bool

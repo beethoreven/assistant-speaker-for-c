@@ -17,7 +17,7 @@ struct UsagePage: View {
     private static let periods = [("today", "今天"), ("week", "這一週"), ("month", "近 30 天")]
 
     var body: some View {
-        Board(title: "用量", subtitle: "占比是估算的最大值，1 代表整個上限") {
+        Board(title: "用量", subtitle: "占比照官方的百分比分配，1 代表整個上限") {
             Picker("期間", selection: $period) { ForEach(Self.periods, id: \.0) { Text($0.1).tag($0.0) } }.pickerStyle(.segmented).labelsHidden().fixedSize()
             Button("重新計算") { round += 1 }.disabled(usage == nil && problem.isEmpty)
         } content: {
@@ -48,18 +48,23 @@ struct UsagePage: View {
 
     @ViewBuilder private func summary(_ usage: Usage) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 14), count: 3), spacing: 14) {
-            Tile(icon: "sum", label: "這台電腦合計", value: Show.tokens(usage.total.tokens), note: "token")
-            Tile(icon: "calendar", label: "占一週上限", value: Show.ratio(usage.total.share.week), note: official(usage.official.week))
-            Tile(icon: "flame.fill", label: "最忙的 5 小時", value: Show.ratio(usage.total.peak), note: official(usage.official.five))
+            Tile(icon: "sum", label: usage.sync.machines.isEmpty ? "這台電腦合計" : "所有電腦合計", value: Show.tokens(usage.total.tokens), note: "token")
+            Tile(icon: "calendar", label: "占一週上限", value: Show.ratio(usage.total.share.week))
+            Tile(icon: "flame.fill", label: "最忙的 5 小時", value: Show.ratio(usage.total.peak))
         }
         if let promotion = usage.promotion {
             Text("\(promotion.name)進行中（到 \(Show.moment(promotion.end))），這期間的用量只算 \(promotion.factor.formatted())，占比已經折算。").font(.callout).foregroundStyle(Look.shared.theme.muted)
         }
+        Text(sync(usage)).font(.callout).foregroundStyle(Look.shared.theme.muted)
     }
 
-    private func official(_ reading: Usage.Official.Reading?) -> String {
-        guard let reading, !reading.expired else { return "" }
-        return "官方數字：已用 \(Show.ratio(reading.percent / 100))"
+    /// 別台電腦的用量拿到哪裡了。
+    private func sync(_ usage: Usage) -> String {
+        if !usage.sync.on { return "「用量在幾台電腦之間同步」是關的，只看得到這台。還有別台也在用 Claude 的話，它用掉的會算到這台的對話上；到總覽打開，每台都要開。" }
+        var said = usage.sync.machines.map { "\($0.name) 最後一次用量：\(Show.moment($0.last))。" }
+        if said.isEmpty { said = ["還沒有別台電腦的用量。另一台也要打開同步，它每小時傳一次。"] }
+        if !usage.sync.problem.isEmpty { said.append("這次沒有同步成功，先用上次的：\(usage.sync.problem)") }
+        return said.joined()
     }
 
     private struct Bar: Identifiable { let id: String; let value: Double }
@@ -72,6 +77,7 @@ struct UsagePage: View {
             if session.detail.days.isEmpty { days[Show.day(session.last), default: 0] += session.cost }
             for day in session.detail.days { days[day.name, default: 0] += day.cost }
         }
+        if usage.elsewhere >= 0.001 { projects["別處"] = usage.elsewhere }
         let daily = days.sorted { $0.key < $1.key }.map { Bar(id: String($0.key.suffix(5)), value: $0.value) }
         let top = projects.sorted { $0.value > $1.value }.prefix(6)
         let theme = Look.shared.theme
@@ -84,7 +90,7 @@ struct UsagePage: View {
                 .chartXAxis { AxisMarks { AxisValueLabel().foregroundStyle(theme.muted) } }
                 .frame(height: 170)
             }
-            Card("哪個專案用最多", note: "占一週上限") {
+            Card("哪個專案用最多", note: usage.elsewhere >= 0.001 ? "占一週上限。「別處」是這裡沒有紀錄的用量，例如 Claude 的聊天。" : "占一週上限") {
                 ForEach(Array(top), id: \.key) { name, share in
                     VStack(spacing: 6) {
                         HStack { Text(name).font(.callout).lineLimit(1); Spacer(); Text(Show.ratio(share)).font(.callout.weight(.semibold)).monospacedDigit() }
@@ -116,7 +122,7 @@ struct UsagePage: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(session.title).lineLimit(1)
-                            Text("\(session.project)　\(Show.day(session.last))").font(.caption).foregroundStyle(Look.shared.theme.muted)
+                            Text("\(session.project)　\(usage.sync.machines.isEmpty ? "" : (session.machine.isEmpty ? usage.sync.here : session.machine) + "　")\(Show.day(session.last))").font(.caption).foregroundStyle(Look.shared.theme.muted)
                         }
                         Spacer()
                         Number(name: "token", value: Show.tokens(session.tokens))
