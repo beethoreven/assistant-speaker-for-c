@@ -225,6 +225,23 @@ def test_everything_comes_back_on_an_empty_computer(home, pushed, film, tmp_path
     assert not [one for one in full_restore.preview()["new"] if "film" in one["key"]]
 
 
+def test_projects_come_back_without_a_global_backup(home, film, pushed, tmp_path, monkeypatch):  # noqa: F811
+    """關掉全域備份、只按過專案備份的人。"""
+    empty = tmp_path / "only-projects.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(empty)], check=True)
+    connect(monkeypatch, empty)
+    github._start(str(empty))
+    assert "失敗" not in again(film)
+    wanted = {name: content for name, content in contents(film).items() if not name.startswith(("node_modules", "環境"))}
+    shutil.rmtree(film)
+    shown = full_restore.preview()
+    assert {"project:film", "files:film"} <= {one["key"] for one in shown["new"]} and shown["redo"] == []
+    assert [one["name"].partition(" 備份")[2] for one in shown["computers"]] == ["，只有專案）"]
+    said = full_restore.run(False, [], shown["from"])
+    assert "film 的檔案拿回來了" in said and "都有了" not in said
+    assert contents(film) == wanted
+
+
 # ---- 要自己重做的 ----
 
 @pytest.fixture

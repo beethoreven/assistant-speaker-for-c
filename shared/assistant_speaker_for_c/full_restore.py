@@ -121,16 +121,18 @@ def _source(wanted: str) -> tuple[Path | None, float]:
 
 
 def _computers() -> list[dict]:
-    """可以從哪幾台的備份拿回來，這台的排第一，其他的先列兩種都有的，再照新舊。
+    """可以從哪幾台的備份拿回來，這台的排第一，其他的先列設定都齊的，再照新舊。
 
     這台的一定要列在一起：新電腦還沒拿回來就先備份過的話，這台已經有自己的一份，使用者要的卻是另一台的。
-    只有一種的要說出來，不然拿回來會少東西卻看不出來。"""
+    Claude Code 的和語音助教的設定少了一種，要說出來，不然拿回來會少東西卻看不出來。"""
     tree, found = vault.folder(), {}
-    for area, only in ((backup.BACKUP_ROOT, "，只有 Claude Code 的"), ("settings", "，只有語音助教的設定")):
+    for area, what in ((backup.BACKUP_ROOT, " Claude Code 的"), ("settings", "語音助教的設定"), (backup.PROJECT_ROOT, "專案")):
         for key, slot in github.computers(tree, area).items():
-            known = key in found
-            one = found.setdefault(key, {"key": key, "slot": slot, "time": 0, "only": only})
-            one.update(time=max(one["time"], github.saved_at(tree, area, slot)), only="" if known else only)
+            one = found.setdefault(key, {"key": key, "slot": slot, "time": 0, "has": []})
+            one["has"].append(what)
+            one["time"] = max(one["time"], github.saved_at(tree, area, slot))
+    for one in found.values():
+        one["only"] = "" if len(set(one["has"]) - {"專案"}) == 2 else f"，只有{'和'.join(one['has'])}"
     mine = github.machine()["id"]
     return [{"key": one["key"], "name": f"{'這台' if one['key'] == mine else '另一台'}（{one['slot']}，{time.strftime('%Y-%m-%d %H:%M', time.localtime(one['time']))} 備份{one['only']}）"}
             for one in sorted(found.values(), key=lambda one: (one["key"] != mine, one["only"] != "", -one["time"]))]
@@ -140,11 +142,9 @@ def units(wanted: str = "") -> tuple[list[Unit], list[str]]:
     """要放回來的，以及不能放的和原因。wanted：從哪一台的備份，見 github.source()。"""
     computer = wanted
     folder, when = _source(wanted)
-    if folder is None:
-        return [], []
     home = backup._home()
     found, refused = [], []
-    for entry in json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))["items"]:
+    for entry in json.loads((folder / "MANIFEST.json").read_text(encoding="utf-8"))["items"] if folder else ():  # 也可能只備份過專案
         plan, wrong = backup.entry_plan(entry, home, folder)
         refused += wrong
         if not plan:
@@ -206,7 +206,7 @@ def preview(wanted: str = "") -> dict:
             items, _ = units(wanted)
             new, changed = [_shown(unit) for unit in items if unit.missing], [_shown(unit) for unit in items if unit.different]
             source, _ = _source(wanted)
-            new += _whole(wanted) if source else []
+            new += _whole(wanted)
             redo = [{**group, "items": [_seen(one) for one in group["items"]]} for group in project_restore.still_missing(source)] if source else []
     except TimeoutError as error:
         raise backup.BackupError("另一個備份正在執行，稍後再試。") from error
@@ -366,8 +366,10 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
     if notes:
         result += f" Claude Code 的也拿回來了：{'，'.join(notes)}。"
     source, _ = _source(wanted)
-    if source:
-        result += _bring_files(wanted)
+    files = _bring_files(wanted)
+    if notes or files:  # 前面那一句只說人物和設定
+        result = result.removeprefix("備份裡的這台都有了。")
+    result = (result + files).lstrip()
     left = sum(len(group["items"]) for group in project_restore.still_missing(source)) if source else 0
     return result + (f" 備份裡有 {len(refused)} 個沒有放回來：{'、'.join(refused[:3])}。" if refused else "") + (
         f" 還有 {left} 項備份裡沒有內容、要自己重做，到「設定」頁按「看看有什麼可以拿回來…」看清單。" if left else "")
