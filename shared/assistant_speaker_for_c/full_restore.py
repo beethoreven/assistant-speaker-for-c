@@ -51,6 +51,7 @@ class Unit:
     missing: list[tuple[Path, Path]] = field(default_factory=list)
     different: list[tuple[Path, Path]] = field(default_factory=list)
     newer: bool = False  # 這台的在備份之後又改過
+    later: set[Path] = field(default_factory=set)  # 列出來給使用者看，但由整個資料夾的備份放
 
 
 def _label(key: str) -> tuple[str, str]:
@@ -181,6 +182,8 @@ def _project_units(wanted: str, home: Path, when: float) -> list[Unit]:
         for source, target in one.plan():
             if not target.exists():
                 unit.missing.append((source, target))
+                if one.later(source, target):
+                    unit.later.add(target)
             elif backup._hide_home(backup._text(target) or "", home).replace("\r\n", "\n") != source.read_text(encoding="utf-8"):
                 unit.different.append((source, target))
                 unit.newer = unit.newer or target.stat().st_mtime > when
@@ -336,7 +339,7 @@ def run(settings_too: bool, replace: list[str], wanted: str = "") -> str:
             found, refused = units(wanted)
             guarded = settings_too and _guarded(wanted)
             for unit in found:
-                chosen = unit.missing + (unit.different if unit.key in replace else [])
+                chosen = [pair for pair in unit.missing if pair[1] not in unit.later] + (unit.different if unit.key in replace else [])
                 done = 0
                 for source, target in chosen:
                     try:

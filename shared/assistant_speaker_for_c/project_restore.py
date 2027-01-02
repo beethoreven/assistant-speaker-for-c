@@ -41,6 +41,11 @@ class Saved:
                 found.append((path, target))
         return found
 
+    def later(self, source: Path, target: Path) -> bool:
+        """這台沒有、整個資料夾的備份裡也有的，由那一份放：那是原檔，這裡的換行已經統一過。裡面有家目錄的不算，那要換成這台的。"""
+        return bool(self.listing) and target.relative_to(self.project).as_posix() in self.listing["files"] and not target.exists() and (
+            not any(token in source.read_text(encoding="utf-8") for token in (backup.HOME_TOKEN, backup.HOME_ENCODED_TOKEN)))
+
     def absent(self) -> list[str]:
         """整個資料夾的備份裡有、這台沒有的。"""
         return project_files.absent(self.project, self.listing["files"]) if self.listing else []
@@ -117,7 +122,7 @@ def _restore(one: Saved, apply: bool, replace: bool) -> int:
         print(f"{one.name}：{'換掉（原本的另外留一份）' if target.exists() else '新增'} {rel}")
         if rel in RUNS or rel.startswith(f"{backup.PROJECT_HOOKS}/"):
             backup._show_diff(here or "", backup._show_home(text, home))
-        if apply:
+        if apply and not one.later(source, target):
             try:
                 backup._put_back(target, backup._show_home(text, home), backup._executable(source), old / rel)
             except PermissionError:

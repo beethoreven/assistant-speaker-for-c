@@ -84,6 +84,9 @@ def _secrets(project: Path, until: float) -> list[str]:
         here = Path(root)
         deep = len(here.relative_to(project).parts)
         dirs[:] = [name for name in dirs if name not in NOT_INSIDE and deep < DEEP and not (here / name / "pyvenv.cfg").is_file() and not state.is_off_limits(here / name)]
+        if here.name == "ephemeral" and here.parent.name.lower() == "flutter":  # Flutter 每次建置自己產生的
+            dirs.clear()
+            continue
         found += [(here / name).relative_to(project).as_posix() for name in names if _SECRET_FILE.match(name)]
     return sorted(found)
 

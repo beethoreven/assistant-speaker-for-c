@@ -132,6 +132,46 @@ def test_files_that_are_already_here_are_never_replaced(home, pushed, film, caps
     assert [path.read_text(encoding="utf-8") for path in (state.state_dir() / "before-restore").rglob("CLAUDE.md")] == ["我改過的"]
 
 
+@pytest.mark.parametrize("way", ["app", "command"])
+def test_what_came_back_is_the_original_and_counts_as_backed_up(home, pushed, film, monkeypatch, way):  # noqa: F811
+    """換行要跟原本的一樣；檔案時間變了，也不能一拿回來就說有改動。"""
+    monkeypatch.setattr(vault, "restore", lambda settings_too, wanted: "拿回來了。")
+    (film / "CLAUDE.md").write_bytes("# 影片\r\n規則\r\n".encode())
+    again(film)
+    wanted = {name: content for name, content in contents(film).items() if not name.startswith(("node_modules", "環境"))}
+    shutil.rmtree(film)
+    (state.state_dir() / project_files.FOLDER / "film.json").unlink()
+    if way == "app":
+        full_restore.run(False, [])
+    else:
+        project_restore.main(["film", "--apply"])
+    assert contents(film) == wanted
+    assert backup.project_changes("film") == {"name": "film", "state": "same", "files": []}
+    (film / "CLAUDE.md").write_text("改了", encoding="utf-8")
+    (film / "空的.txt").write_text("改了", encoding="utf-8")
+    assert backup.project_changes("film")["files"] == ["CLAUDE.md", "空的.txt"]
+
+
+def test_only_what_is_the_same_counts_as_backed_up(home, pushed, film):  # noqa: F811
+    again(film)
+    (state.state_dir() / project_files.FOLDER / "film.json").unlink()
+    (film / "第一集/build.sh").write_text("這台的不一樣", encoding="utf-8")
+    (film / "空的.txt").unlink()
+    project_restore.main(["film", "--apply"])
+    assert backup.project_changes("film")["files"] == ["第一集/build.sh"]
+
+
+def test_home_in_project_files_becomes_the_one_of_this_computer(home, pushed, film, tmp_path, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(vault, "restore", lambda settings_too, wanted: "拿回來了。")
+    (film / "CLAUDE.md").write_text(f"見 {home}/Codebase\n", encoding="utf-8")
+    again(film)
+    shutil.rmtree(film)
+    new = tmp_path / "new" / "me"
+    monkeypatch.setenv("ASSISTANT_SPEAKER_FOR_C_HOME", str(new))
+    full_restore.run(False, [])
+    assert (film / "CLAUDE.md").read_text(encoding="utf-8").replace("\\", "/") == f"見 {new.as_posix()}/Codebase\n"
+
+
 def test_deep_folders_come_back_too(home, pushed, film):  # noqa: F811
     """Windows 預設的路徑上限是 260 個字，專案裡很容易超過。"""
     deep = backup._long(film).joinpath(*["很深的資料夾" * 8] * 4)
@@ -193,7 +233,7 @@ def lived_in(home, pushed, monkeypatch):  # noqa: F811
     project = home / "Codebase" / "site"
     subprocess.run(["git", "init", "-q", str(project)], check=True)
     subprocess.run(["git", "-C", str(project), "remote", "add", "origin", "https://me:hunter2@github.com/me/site.git"], check=True)
-    put(project, {"server/.env": "SECRET_VALUE=1", "server/.env.example": "範本", "node_modules/x/.env": "別人的", ".claude/agents/a.md": "代理"})
+    put(project, {"server/.env": "SECRET_VALUE=1", "server/.env.example": "範本", "node_modules/x/.env": "別人的", "app/macos/Flutter/ephemeral/flutter_native_integration.env": "建置產生的", ".claude/agents/a.md": "代理"})
     put(home, {".claude.json": json.dumps({"oauthAccount": {"token": "TOKEN_VALUE"}, "mcpServers": {"notes": {"url": "https://x/?key=URL_VALUE"}},
                                            "projects": {str(project): {"mcpServers": {"db": {"env": {"PASSWORD": "PW_VALUE"}}}}}}),
                ".claude/plugins/installed_plugins.json": json.dumps({"plugins": {"tool@shop": [{}]}}), ".claude/scheduled-tasks/daily/SKILL.md": "每天"})
@@ -207,7 +247,7 @@ def test_the_list_of_what_to_redo_has_names_only(home, lived_in):  # noqa: F811
     found = {(one["kind"], one["name"]) for one in redo.read(folder)}
     assert {("project", "site：https://github.com/me/site.git"), ("secret", "site/server/.env"), ("setting", "site/.claude/agents"), ("mcp", "notes"), ("mcp", "db（site）"),
             ("plugin", "tool@shop"), ("schedule", "daily"), ("key", "微軟語音的金鑰（azure.env）"), ("local", "my-project（沒有用 git，也沒有備份過）")} <= found
-    assert not any("node_modules" in name or "example" in name for _, name in found)
+    assert not any("node_modules" in name or "example" in name or "ephemeral" in name for _, name in found)
     text = "".join(path.read_text(encoding="utf-8") for path in folder.rglob("*") if path.is_file())
     for value in ("VALUE", "hunter2", "https://x/"):
         assert value not in text

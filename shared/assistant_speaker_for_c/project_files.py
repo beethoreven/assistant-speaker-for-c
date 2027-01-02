@@ -239,7 +239,7 @@ def _backup(project: Path, url: str, name: str) -> dict:
             now = goal if last else saved | {rel: goal[rel] for rel in batch}
             saved = _send(store, url, name, now, {rel: (sending[rel].path, goal[rel][1]) for rel in batch})
             progress["done"] += sum(sending[rel].size for rel in batch)
-    state.write_atomic(_root() / f"{_slug(project.name)}.json", json.dumps({"url": url, "files": files, "refused": unread}, ensure_ascii=False))
+    _write_known(project.name, files, unread)
     return {"count": len(files), "bytes": sum(one[0] for one in files.values()), "changed": changed, "sent": sum(one.size for one in sending.values()),
             "files": {rel: [one[0], one[2]] for rel, one in sorted(files.items())},
             "refused": dict(sorted((refused | {rel: one[2] for rel, one in unread.items()}).items()))}
@@ -319,6 +319,7 @@ def _here(target: Path) -> bool:
 
 def restore(project: Path, slot: str) -> tuple[int, list[str]]:
     """補上這台沒有的檔案，已經有的一律不動。回傳補了幾個，和沒辦法放的。"""
+    from assistant_speaker_for_c import backup
     from assistant_speaker_for_c.backup import _long
 
     name = ref(slot, project.name)
@@ -353,4 +354,27 @@ def restore(project: Path, slot: str) -> tuple[int, list[str]]:
                 if mode == EXECUTABLE and not state.IS_WINDOWS:
                     target.chmod(0o755)
             reader.stdin.close()
+        if slot == github.slot(backup.output_root()):  # 別台電腦的備份，不算這台備份過
+            _remember(project, tree, {one[0] for one in todo} - set(refused))
     return len(todo) - len([rel for rel in refused if rel in {one[0] for one in todo}]), refused
+
+
+def _remember(project: Path, tree: dict[str, tuple[str, str]], written: set[str]) -> None:
+    """拿回來的跟備份一樣，記成備份過了：檔案時間變了，不記的話會一直說有改動。本來就在的，讀了內容一樣才算。"""
+    from assistant_speaker_for_c.backup import _long
+
+    known, files = _known(project.name), {}
+    for rel, (mode, content) in tree.items():
+        try:
+            path = _long(place(project, rel) or project / rel)
+            info = path.stat()
+            stamp = [info.st_size, info.st_mtime_ns]
+            if rel in written or known["files"].get(rel, [])[:3] == [*stamp, content] or confirm.blob(path.read_bytes()) == content:
+                files[rel] = [*stamp, content, mode]
+        except OSError:  # 沒有放回來的
+            continue
+    _write_known(project.name, files, known["refused"])
+
+
+def _write_known(name: str, files: dict, refused: dict) -> None:
+    state.write_atomic(_root() / f"{_slug(name)}.json", json.dumps({"url": _address(), "files": files, "refused": refused}, ensure_ascii=False))
