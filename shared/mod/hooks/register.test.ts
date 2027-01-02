@@ -146,6 +146,14 @@ const limits = (percent: number) => [
 ]
 const measure = (percent: number, changed = ['rateLimits']) => ({ context: {}, rateLimits: limits(percent), changed }) as never
 
+test('on Windows they go where the background service looks, even when HOME points elsewhere', async ($, on) => {
+  const files = measured(on, { HOME: 'H:\\other', USERPROFILE: 'C:\\Users\\a', XDG_STATE_HOME: '' })
+
+  await $.session.measure(measure(7))
+
+  expect(files.map(([path]) => path)).toEqual(['C:\\Users\\a/.local/state/assistant-speaker-for-c/token/official/1000-ab12.json'])
+})
+
 test('the official percentages are written down once, only when they change', async ($, on) => {
   const files = measured(on, { HOME: '/home/a' })
 

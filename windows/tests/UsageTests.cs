@@ -5,11 +5,11 @@ namespace AssistantSpeakerForCDesktop;
 public class UsageTests
 {
     private static Usage Read(string sync, string machine = "") => Service.Read<Usage>(System.Text.Encoding.UTF8.GetBytes(
-        $$"""
+        $$$"""
         {"period": "week", "since": 1.0, "official": {}, "unknown_models": {}, "promotion": null, "weeks": [], "weekly_on": false,
          "total": {"cost": 3.5, "tokens": 12, "share": {"five": null, "week": 0.25}, "peak": null, "peak_at": null}, "elsewhere": 0.02,
-         "reset": {"weekday": 5, "time": "08:00", "source": "official"}, "sync": {{sync}},
-         "sessions": [{"id": "a", "project": "demo", "folder": "/x", "machine": "{{machine}}", "title": "標題", "tokens": 12, "cost": 3.5, "calls": 2, "counted": 3.5,
+         "reset": {"weekday": 5, "time": "08:00", "source": "official"}, "sync": {{{sync}}},
+         "sessions": [{"id": "a", "project": "demo", "folder": "/x", "machine": "{{{machine}}}", "title": "標題", "tokens": 12, "cost": 3.5, "calls": 2, "counted": 3.5,
                        "share": {"five": null, "week": 0.25}, "peak": null, "last": 2.0, "detail": {"sources": [], "kinds": [], "models": [], "days": []}}]}
         """));
 

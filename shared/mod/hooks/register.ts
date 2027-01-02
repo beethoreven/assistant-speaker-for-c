@@ -102,8 +102,9 @@ async function remember($: EngineInterface, limits: readonly SessionRateLimit[])
   const found = limits.filter((one) => one.resetsAt !== undefined && (one.kind === 'five_hour' || one.kind === 'seven_day'))
   const text = JSON.stringify(found.map(({ kind, percentUsed, resetsAt }) => ({ kind, percentUsed, resetsAt })))
   if (found.length === 0 || text === told) return
-  const home = (await $.env.get('HOME')) ?? (await $.env.get('USERPROFILE'))
-  const root = (await $.env.get('XDG_STATE_HOME')) ?? `${home}/.local/state`
+  // 跟主程式的 state_dir 同一個規則：Windows 只看 USERPROFILE，那裡的 HOME 可能指到別的地方；空的當成沒有設
+  const home = (await $.env.get('USERPROFILE')) || (await $.env.get('HOME'))
+  const root = (await $.env.get('XDG_STATE_HOME')) || `${home}/.local/state`
   const now = await $.clock.now()
   const name = `${now}-${(await $.session.id()).replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}.json`
   await $.fs.write(`${root}/assistant-speaker-for-c/token/official/${name}`, JSON.stringify({ time: now, limits: found }))
